@@ -10,14 +10,15 @@ import { MessagesContainer } from "../components/messages-container";
 import { Suspense, useState } from "react";
 import { Fragment } from "@/generated/client";
 import { ProjectHeader } from "../components/project-header";
-import { FragmentWeb } from "../components/fragment-web";
+import { ChangeView } from "../components/change-view";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Code2Icon, CrownIcon, EyeIcon } from "lucide-react";
+import { Code2Icon, CrownIcon, GitPullRequestIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import Link from "next/link";
 import { CodeView } from "@/components/code-view/";
 import { FileExplorer } from "@/components/file-explorer"
 import { UserControl } from "@/components/user-components";
+import { SettingsDialog } from "@/modules/settings/ui/settings-dialog";
 import { useAuth } from "@clerk/nextjs";
 import { ErrorBoundary } from "react-error-boundary";
 
@@ -31,7 +32,7 @@ export const ProjectView = ({ projectId }: Props) => {
     const isFreeTier = has?.({ plan: "free_user"})
 
     const [activeFragment, setActiveFragment] = useState<Fragment | null>(null);
-    const [tabState, setTabState] = useState<"preview" | "code">("preview");
+    const [tabState, setTabState] = useState<"diff" | "code">("diff");
 
     return (
         <div className="h-screen">
@@ -59,20 +60,21 @@ export const ProjectView = ({ projectId }: Props) => {
                 >
                     <Tabs
                         className="h-full gap-y-0"
-                        defaultValue="preview"
+                        defaultValue="diff"
                         value={tabState}
-                        onValueChange={(value) => setTabState(value as "preview" | "code")}
+                        onValueChange={(value) => setTabState(value as "diff" | "code")}
                     >
                         <div className="w-full flex items-center p-2 border-b gap-x-2">
                             <TabsList className="h-8 p-0 border rounded-md">
-                                <TabsTrigger value="preview" className="rounded-md">
-                                    <EyeIcon /> <span>Demo</span>
+                                <TabsTrigger value="diff" className="rounded-md">
+                                    <GitPullRequestIcon /> <span>Diff</span>
                                 </TabsTrigger>
                                 <TabsTrigger value="code" className="rounded-md">
-                                    <Code2Icon /> <span>Code</span>
+                                    <Code2Icon /> <span>Files</span>
                                 </TabsTrigger>
                             </TabsList>
                             <div className="ml-auto flex items-center gap-x-2">
+                                <SettingsDialog />
                                 {!hasProAccess && (
                                 <Button asChild size="sm" variant="tertiary">
                                     <Link href="/pricing">
@@ -83,8 +85,8 @@ export const ProjectView = ({ projectId }: Props) => {
                                 <UserControl />
                             </div>
                         </div>
-                        <TabsContent value="preview">
-                            {!!activeFragment && <FragmentWeb data={activeFragment} />}
+                        <TabsContent value="diff">
+                            {!!activeFragment && <ChangeView data={activeFragment} />}
                         </TabsContent>
                         <TabsContent value="code" className="min-h-0">
                             {!!activeFragment?.files && (

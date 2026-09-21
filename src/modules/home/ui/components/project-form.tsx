@@ -18,10 +18,19 @@ import { PROJECT_TEMPLATES } from "../../constants";
 import { useClerk } from "@clerk/nextjs";
 
 const formSchema = z.object({
+    repoUrl: z.string()
+        .min(1, { message: "A repository URL is required" })
+        .max(500)
+        .refine(
+            (v) => {
+                const t = v.trim();
+                return t.startsWith("http") || t.startsWith("git@");
+            },
+            { message: "Enter an https:// or git@ repository URL" }
+        ),
     value: z.string()
-        .min(1, { message: "Value is required" })
+        .min(1, { message: "Describe the change you want" })
         .max(10000, { message: "Value is too long" }),
-    
 });
 
 export const ProjectForm = () => {
@@ -32,6 +41,7 @@ export const ProjectForm = () => {
     const form = useForm<z.infer<typeof formSchema>> ({
         resolver: zodResolver(formSchema),
         defaultValues: {
+            repoUrl: "",
             value: "",
         }
     })
@@ -60,6 +70,7 @@ export const ProjectForm = () => {
 
     const onSubmit = async (values: z.infer<typeof formSchema>) => {
         await createProject.mutateAsync({
+            repoUrl: values.repoUrl,
             value: values.value,
         });
     };
@@ -87,7 +98,22 @@ export const ProjectForm = () => {
                     isFocused && "shadow-xs",
                 )}
             >
-                <FormField 
+                <FormField
+                    control={form.control}
+                    name="repoUrl"
+                    render={({ field }) => (
+                        <input
+                            {...field}
+                            disabled={isPending}
+                            spellCheck={false}
+                            autoComplete="off"
+                            className="w-full pt-4 pb-1 bg-transparent border-none outline-none font-mono text-sm text-muted-foreground placeholder:text-muted-foreground/60"
+                            placeholder="https://github.com/owner/repo"
+                        />
+                    )}
+                />
+                <div className="border-t -mx-4" />
+                <FormField
                     control={form.control}
                     name="value"
                     render={({ field }) => (
@@ -99,7 +125,7 @@ export const ProjectForm = () => {
                             minRows={2}
                             maxRows={8}
                             className="pt-4 resize-none border-none w-full outline-none bg-transparent"
-                            placeholder="What would you like to build?"
+                            placeholder="What should the agent change in this repo?"
                             onKeyDown={(e) => {
                                 if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
                                     e.preventDefault();

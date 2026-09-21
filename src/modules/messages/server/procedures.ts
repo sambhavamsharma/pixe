@@ -1,4 +1,4 @@
-import { inngest } from "@/inngest/client";
+import { runAgentTask } from "@/agent/run-task";
 import { prisma } from "@/lib/db"
 import { consumeCredits } from "@/lib/usage";
 import { createTRPCRouter, protectedProcedure } from "@/trpc/init"
@@ -74,13 +74,12 @@ export const messagesRouter = createTRPCRouter({
                 },
             });
 
-            await inngest.send({
-                name: "code-agent/run",
-                data: {
-                    value: input.value,
-                    projectId: input.projectId,
-                }
-            })
+            // Run the agent in the background; the client follows progress via
+            // the activity feed and the messages list, so we do not await it.
+            void runAgentTask({
+                projectId: input.projectId,
+                value: input.value,
+            }).catch((e) => console.error("agent task failed", e));
 
             return createdMessage;
         }),

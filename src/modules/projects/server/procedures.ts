@@ -1,4 +1,4 @@
-import { inngest } from "@/inngest/client";
+import { runAgentTask } from "@/agent/run-task";
 import { prisma } from "@/lib/db"
 import { consumeCredits } from "@/lib/usage";
 import { createTRPCRouter, protectedProcedure } from "@/trpc/init"
@@ -6,6 +6,18 @@ import { TRPCError } from "@trpc/server";
 import { generateSlug } from "random-word-slugs"
 
 import { z } from "zod"
+
+
+/** owner/repo from a clone URL, used as the project name. */
+const repoName = (url: string): string | null => {
+    let cleaned = url.trim();
+    if (cleaned.endsWith(".git")) cleaned = cleaned.slice(0, -4);
+    if (cleaned.endsWith("/")) cleaned = cleaned.slice(0, -1);
+    // Works for both https://host/owner/repo and git@host:owner/repo
+    const parts = cleaned.split("/").flatMap((p) => p.split(":")).filter(Boolean);
+    if (parts.length < 2) return null;
+    return parts.slice(-2).join("/");
+};
 
 export const projectsRouter = createTRPCRouter({
     getOne: protectedProcedure
@@ -39,12 +51,39 @@ export const projectsRouter = createTRPCRouter({
 
         return projects;
     }),
+    // Live trace of the current run, polled by the UI so the user can see
+    // what the agent is doing instead of staring at a spinner.
+    activity: protectedProcedure
+        .input(z.object({ projectId: z.string().min(1) }))
+        .query(async ({ input, ctx }) => {
+            const project = await prisma.project.findFirst({
+                where: { id: input.projectId, userId: ctx.auth.userId },
+                select: { id: true },
+            });
+            if (!project) {
+                throw new TRPCError({ code: "NOT_FOUND", message: "Project not found" });
+            }
+
+            return prisma.activityEvent.findMany({
+                where: { projectId: input.projectId },
+                orderBy: { createdAt: "asc" },
+                take: 100,
+            });
+        }),
     create: protectedProcedure
         .input(
             z.object({
                 value: z.string()
                     .min(1, { message: "Value is required" })
-                    .max(10000, { message: "Value is too long" })
+                    .max(10000, { message: "Value is too long" }),
+                repoUrl: z.string()
+                    .min(1, { message: "A repository URL is required" })
+                    .max(500)
+                    .refine(
+                        (v) => { const t = v.trim(); return t.startsWith("http") || t.startsWith("git@"); },
+                        { message: "Enter an https:// or git@ repository URL" }
+                    ),
+                baseBranch: z.string().max(200).optional(),
             }),
         )
         .mutation(async ({ input,ctx }) => {
@@ -66,9 +105,9 @@ export const projectsRouter = createTRPCRouter({
             const createdProject = await prisma.project.create({
                 data: {
                     userId: ctx.auth.userId,
-                    name: generateSlug(2, {
-                        format: "kebab",
-                    }),
+                    name: repoName(input.repoUrl) ?? generateSlug(2, { format: "kebab" }),
+                    repoUrl: input.repoUrl.trim(),
+                    baseBranch: input.baseBranch?.trim() || "main",
                     messages: {
                         create: {
                             content: input.value,
@@ -79,13 +118,12 @@ export const projectsRouter = createTRPCRouter({
                 }
             });
 
-            await inngest.send({
-                name: "code-agent/run",
-                data: {
-                    value: input.value,
-                    projectId: createdProject.id,
-                }
-            })
+            // Run the agent in the background; the client follows progress via
+            // the activity feed and the messages list, so we do not await it.
+            void runAgentTask({
+                projectId: createdProject.id,
+                value: input.value,
+            }).catch((e) => console.error("agent task failed", e));
 
             return createdProject;
         }),

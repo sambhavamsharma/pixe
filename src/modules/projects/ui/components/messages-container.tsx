@@ -7,6 +7,7 @@ import { MessageForm } from "./message-form";
 import { useEffect, useRef } from "react";
 import { Fragment } from "@/generated/client";
 import { MessageLoading } from "./message-loading";
+import { AgentActivity } from "./agent-activity";
 
 interface Props {
   projectId: string;
@@ -67,7 +68,12 @@ export const MessagesContainer = ({
               type={message.type}
             />
           ))}
-          {isLastMessageUser && <MessageLoading />}
+          {isLastMessageUser && (
+            <>
+              <MessageLoading />
+              <AgentActivity projectId={projectId} />
+            </>
+          )}
           <div ref={bottomRef} />
         </div>
       </div>

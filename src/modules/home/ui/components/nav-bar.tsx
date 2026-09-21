@@ -6,6 +6,7 @@ import { SignedIn, SignedOut, SignInButton, SignOutButton, SignUpButton } from "
 
 import { Button } from "@/components/ui/button";
 import { UserControl } from "@/components/user-components";
+import { SettingsDialog } from "@/modules/settings/ui/settings-dialog";
 import { useScroll } from "@/hooks/use-scroll";
 import { cn } from "@/lib/utils";
 
@@ -38,7 +39,10 @@ export const Navbar = () => {
                     </div>
                 </SignedOut>
                 <SignedIn>
-                    <UserControl showName/>
+                    <div className="flex items-center gap-2">
+                        <SettingsDialog />
+                        <UserControl showName/>
+                    </div>
                 </SignedIn>
             </div>
         </nav>

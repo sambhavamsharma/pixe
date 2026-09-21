@@ -60,7 +60,17 @@ export type Message = Prisma.MessageModel
  */
 export type Fragment = Prisma.FragmentModel
 /**
+ * Model ActivityEvent
+ * 
+ */
+export type ActivityEvent = Prisma.ActivityEventModel
+/**
  * Model Usage
  * 
  */
 export type Usage = Prisma.UsageModel
+/**
+ * Model Settings
+ * 
+ */
+export type Settings = Prisma.SettingsModel

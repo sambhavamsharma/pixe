@@ -1,0 +1,194 @@
+/**
+ * Model provider registry.
+ *
+ * Shared by the Settings UI (client) and the agent pipeline (server), so both
+ * agree on the available providers, their endpoints, and sensible defaults.
+ *
+ * Ollama, OpenRouter and Foundry Local all speak the OpenAI-compatible chat
+ * API, so they only differ by base URL, auth, and model ids.
+ */
+
+export const PROVIDERS = ["ollama", "openrouter", "foundry", "anthropic"] as const;
+
+export type ProviderId = (typeof PROVIDERS)[number];
+
+export interface ProviderInfo {
+  id: ProviderId;
+  label: string;
+  /** One-line description shown in the settings dialog. */
+  description: string;
+  /** Runs on the user's own machine (no account, no cost). */
+  local: boolean;
+  /** Whether an API key is required for this provider. */
+  needsApiKey: boolean;
+  /** OpenAI-compatible endpoint (unused for the native Anthropic adapter). */
+  defaultBaseUrl: string;
+  /** Where to find/manage models, shown as a hint. */
+  hint: string;
+  /** Curated model ids known to support tool calling. */
+  recommended: string[];
+  defaults: {
+    reasoning: string;
+    coding: string;
+    utility: string;
+  };
+}
+
+export const PROVIDER_INFO: Record<ProviderId, ProviderInfo> = {
+  ollama: {
+    id: "ollama",
+    label: "Ollama",
+    description: "Models running locally via Ollama. No account or API key.",
+    local: true,
+    needsApiKey: false,
+    defaultBaseUrl: "http://localhost:11434/v1",
+    hint: 'Pull models with "ollama pull <model>" first. The model must emit structured tool calls — llama3.1 does; qwen2.5-coder does NOT (it prints them as text).',
+    recommended: ["llama3.1:8b", "llama3.1:70b", "qwen3:4b"],
+    defaults: {
+      reasoning: "llama3.1:8b",
+      coding: "llama3.1:8b",
+      utility: "llama3.1:8b",
+    },
+  },
+  openrouter: {
+    id: "openrouter",
+    label: "OpenRouter",
+    description: "One API key for many hosted models. Usage is billed by OpenRouter.",
+    local: false,
+    needsApiKey: true,
+    defaultBaseUrl: "https://openrouter.ai/api/v1",
+    hint: "Get a key at openrouter.ai/keys. All listed models support tool calling.",
+    recommended: [
+      "google/gemini-2.5-flash-lite",
+      "openai/gpt-4.1-nano",
+      "deepseek/deepseek-v4-flash",
+      "mistralai/mistral-small-3.2-24b-instruct",
+      "anthropic/claude-sonnet-4.5",
+    ],
+    defaults: {
+      reasoning: "google/gemini-2.5-flash-lite",
+      coding: "google/gemini-2.5-flash-lite",
+      utility: "google/gemini-2.5-flash-lite",
+    },
+  },
+  foundry: {
+    id: "foundry",
+    label: "Foundry Local",
+    description: "Microsoft Foundry Local — on-device models, no account or API key.",
+    local: true,
+    needsApiKey: false,
+    defaultBaseUrl: "http://localhost:5273/v1",
+    hint: 'Start it with "foundry service start", then "foundry model run <model>".',
+    recommended: [
+      "qwen2.5-coder-7b-instruct-generic-gpu",
+      "qwen2.5-0.5b-instruct-generic-gpu",
+    ],
+    defaults: {
+      reasoning: "qwen2.5-coder-7b-instruct-generic-gpu",
+      coding: "qwen2.5-coder-7b-instruct-generic-gpu",
+      utility: "qwen2.5-0.5b-instruct-generic-gpu",
+    },
+  },
+  anthropic: {
+    id: "anthropic",
+    label: "Anthropic (Claude)",
+    description: "Claude models from Anthropic. Requires an API key.",
+    local: false,
+    needsApiKey: true,
+    defaultBaseUrl: "https://api.anthropic.com/v1/",
+    hint: "Get a key at console.anthropic.com. Highest quality, but each run is billed.",
+    recommended: ["claude-sonnet-5", "claude-opus-4-8", "claude-haiku-4-5-20251001"],
+    defaults: {
+      reasoning: "claude-opus-4-8",
+      coding: "claude-sonnet-5",
+      utility: "claude-haiku-4-5-20251001",
+    },
+  },
+};
+
+export function isProviderId(value: string): value is ProviderId {
+  return (PROVIDERS as readonly string[]).includes(value);
+}
+
+/** Resolved, ready-to-use configuration for the agent pipeline. */
+export interface ResolvedProviderConfig {
+  provider: ProviderId;
+  baseUrl: string;
+  apiKey: string;
+  reasoningModel: string;
+  codingModel: string;
+  utilityModel: string;
+}
+
+/**
+ * Merge a stored settings row over the environment defaults. Every field is
+ * optional in the DB, so anything blank falls back to env, then to the
+ * provider's own defaults.
+ */
+export function resolveProviderConfig(
+  settings?: {
+    provider?: string | null;
+    baseUrl?: string | null;
+    apiKey?: string | null;
+    reasoningModel?: string | null;
+    codingModel?: string | null;
+    utilityModel?: string | null;
+  } | null,
+  env: Record<string, string | undefined> = {}
+): ResolvedProviderConfig {
+  const candidate = settings?.provider || env.MODEL_PROVIDER || "ollama";
+  const provider: ProviderId = isProviderId(candidate) ? candidate : "ollama";
+  const info = PROVIDER_INFO[provider];
+
+  const pick = (...values: (string | null | undefined)[]) =>
+    values.find((v) => typeof v === "string" && v.trim().length > 0)?.trim() ?? "";
+
+  // Environment overrides describe ONE provider (the one MODEL_PROVIDER names).
+  // Applying them to a different provider would send e.g. an Ollama model id
+  // like "qwen3:4b" to OpenRouter, which only accepts ids like
+  // "qwen/qwen-2.5-coder-32b-instruct". So env values are only consulted when
+  // the selected provider matches the one the environment was configured for.
+  const envProvider =
+    env.MODEL_PROVIDER && isProviderId(env.MODEL_PROVIDER)
+      ? env.MODEL_PROVIDER
+      : "ollama";
+  const useEnv = envProvider === provider;
+  const fromEnv = (value: string | undefined) => (useEnv ? value : undefined);
+
+  const apiKeyEnv: Partial<Record<ProviderId, string | undefined>> = {
+    anthropic: env.ANTHROPIC_API_KEY,
+    openrouter: env.OPENROUTER_API_KEY,
+  };
+
+  return {
+    provider,
+    baseUrl: pick(
+      settings?.baseUrl,
+      fromEnv(env.MODEL_BASE_URL ?? env.OLLAMA_BASE_URL),
+      info.defaultBaseUrl
+    ),
+    apiKey: pick(
+      settings?.apiKey,
+      // An API key is provider-specific, so it is always safe to read the
+      // matching variable regardless of MODEL_PROVIDER.
+      apiKeyEnv[provider],
+      // Local providers ignore the key, but the SDK requires a non-empty value.
+      info.needsApiKey ? undefined : "local"
+    ),
+    reasoningModel: pick(
+      settings?.reasoningModel,
+      fromEnv(env.REASONING_MODEL),
+      info.defaults.reasoning
+    ),
+    codingModel: pick(
+      settings?.codingModel,
+      fromEnv(env.CODING_MODEL),
+      info.defaults.coding
+    ),
+    utilityModel: pick(
+      settings?.utilityModel,
+      fromEnv(env.UTILITY_MODEL),
+      info.defaults.utility
+    ),
+  };
+}

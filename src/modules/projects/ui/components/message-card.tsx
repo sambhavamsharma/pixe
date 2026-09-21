@@ -1,7 +1,9 @@
 import { Card } from "@/components/ui/card";
 import { Fragment } from "@/generated/client";
-import { MessageRole, MessageType } from "@/generated/enums";
 import { cn } from "@/lib/utils";
+
+// SQLite stores these as plain strings (no native enums):
+//   role: "USER" | "ASSISTANT"    type: "RESULT" | "ERROR"
 import { format } from "date-fns";
 import { ChevronRightIcon, Code2Icon } from "lucide-react";
 import { Crafty_Girls } from "next/font/google";
@@ -61,7 +63,7 @@ interface AssistantMessageProps {
     createdAt: Date;
     isActiveFragment: boolean;
     onFragmentClick: (Fragment: Fragment) => void;
-    type: MessageType;
+    type: string;
 }
 
 const AssistantMessage = ({
@@ -105,12 +107,12 @@ const AssistantMessage = ({
 
 interface MessageCardProps {
     content: string;
-    role: MessageRole
+    role: string
     fragment: Fragment | null;
     createdAt: Date;
     isActiveFragment: boolean;
     onFragmentClick: (fragment: Fragment) => void;
-    type: MessageType;
+    type: string;
 }
 
 export const MessageCard = ({

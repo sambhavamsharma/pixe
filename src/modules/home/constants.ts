@@ -1,50 +1,50 @@
 export const PROJECT_TEMPLATES = [
   {
-    emoji: "🎬",
-    title: "Build a Netflix clone",
+    emoji: "🐛",
+    title: "Fix a bug",
     prompt:
-      "Build a Netflix-style homepage with a hero banner (use a nice, dark-mode compatible gradient here), movie sections, responsive cards, and a modal for viewing details using mock data and local state. Use dark mode.",
+      "Find and fix the bug described in the most recent open issue. Add a regression test that fails before the fix and passes after it.",
   },
   {
-    emoji: "📦",
-    title: "Build an admin dashboard",
+    emoji: "🧪",
+    title: "Add tests",
     prompt:
-      "Create an admin dashboard with a sidebar, stat cards, a chart placeholder, and a basic table with filter and pagination using local state. Use clear visual grouping and balance in your design for a modern, professional look.",
+      "Find the most important module that has no test coverage and add meaningful unit tests for it, following the testing conventions already used in this repo.",
   },
   {
-    emoji: "📋",
-    title: "Build a kanban board",
+    emoji: "📝",
+    title: "Improve the README",
     prompt:
-      "Build a kanban board with drag-and-drop using react-beautiful-dnd and support for adding and removing tasks with local state. Use consistent spacing, column widths, and hover effects for a polished UI.",
+      "Update the README so a new contributor can get running: accurate setup steps, how to run the tests, and a short explanation of the project structure. Only document what the code actually does.",
   },
   {
-    emoji: "🗂️",
-    title: "Build a file manager",
+    emoji: "♻️",
+    title: "Refactor a module",
     prompt:
-      "Build a file manager with folder list, file grid, and options to rename or delete items using mock data and local state. Focus on spacing, clear icons, and visual distinction between folders and files.",
+      "Identify the file with the most tangled logic and refactor it for clarity — extract well-named helpers and remove duplication — without changing behaviour. The existing tests must still pass.",
   },
   {
-    emoji: "📺",
-    title: "Build a YouTube clone",
+    emoji: "⚡",
+    title: "Add a feature",
     prompt:
-      "Build a YouTube-style homepage with mock video thumbnails, a category sidebar, and a modal preview with title and description using local state. Ensure clean alignment and a well-organized grid layout.",
+      "Add a small, well-scoped feature that fits the project's existing architecture and conventions. Include tests and update any docs that describe the behaviour you changed.",
   },
   {
-    emoji: "🛍️",
-    title: "Build a store page",
+    emoji: "🔒",
+    title: "Harden input handling",
     prompt:
-      "Build a store page with category filters, a product grid, and local cart logic to add and remove items. Focus on clear typography, spacing, and button states for a great e-commerce UI.",
+      "Review how untrusted input is validated at the project's entry points, and fix any missing or weak validation. Add tests covering the edge cases you find.",
   },
   {
-    emoji: "🏡",
-    title: "Build an Airbnb clone",
+    emoji: "🧹",
+    title: "Remove dead code",
     prompt:
-      "Build an Airbnb-style listings grid with mock data, filter sidebar, and a modal with property details using local state. Use card spacing, soft shadows, and clean layout for a welcoming design.",
+      "Find code that is genuinely unreachable or unused — unused exports, dead branches, orphaned files — and remove it. Be conservative: only remove what you can prove is unused.",
   },
   {
-    emoji: "🎵",
-    title: "Build a Spotify clone",
+    emoji: "🏷️",
+    title: "Improve types",
     prompt:
-      "Build a Spotify-style music player with a sidebar for playlists, a main area for song details, and playback controls. Use local state for managing playback and song selection. Prioritize layout balance and intuitive control placement for a smooth user experience. Use dark mode.",
-  }
+      "Find the weakest typing in the codebase (any, untyped params, missing return types) and tighten it without changing runtime behaviour. Make sure the type checker passes.",
+  },
 ] as const;

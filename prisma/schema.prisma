@@ -10,35 +10,34 @@ generator client {
 }
 
 datasource db {
-  provider = "postgresql"
+  provider = "sqlite"
   url      = env("DATABASE_URL")
 }
 
+// A project is a repository the agent works on. Its sandbox workspace is a
+// clone of repoUrl that persists across messages, so follow-up requests build
+// on the previous change instead of starting from scratch.
 model Project {
   id String @id @default(uuid())
   name String
   userId String
+
+  repoUrl String?
+  baseBranch String @default("main")
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   messages Message[]
 }
 
-enum MessageRole {
-  USER
-  ASSISTANT
-}
-
-enum MessageType {
-  RESULT
-  ERROR
-}
-
+// NOTE: SQLite has no native enums, so these are plain strings.
+// role: "USER" | "ASSISTANT"   type: "RESULT" | "ERROR"
 model Message {
   id String @id @default(uuid())
   content String
-  role MessageRole
-  type MessageType
+  role String
+  type String
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -48,21 +47,63 @@ model Message {
   fragment Fragment?
 }
 
-model Fragment{
+// The result of one agent run against the repo: a working branch plus the diff
+// it produced and the outcome of the repo's own checks. Nothing is pushed —
+// publishing a branch or opening a PR is an explicit, user-initiated action.
+model Fragment {
   id String @id @default(uuid())
   messageId String @unique
   message Message @relation(fields: [messageId], references: [id], onDelete: Cascade)
 
-  sandboxUrl String
   title String
+  // Changed file contents, keyed by repo-relative path.
   files Json
+  // Unified diff against the base branch.
+  diff String @default("")
+  branch String?
+
+  checksPassed Boolean?
+  checksOutput String?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+}
+
+// A step-by-step trace of what the agent is doing right now, so the UI can show
+// real progress instead of a spinner. Written as the run happens and polled by
+// the client.
+// phase: "setup" | "explore" | "plan" | "edit" | "verify" | "done"
+model ActivityEvent {
+  id String @id @default(uuid())
+  projectId String
+  phase String
+  label String
+  detail String?
+  createdAt DateTime @default(now())
+
+  @@index([projectId, createdAt])
 }
 
 model Usage {
   key String @id
   points Int
   expire DateTime?
+}
+
+// Per-user model provider configuration, editable from the in-app Settings
+// dialog. Falls back to the environment defaults when a row is absent.
+// provider: "ollama" | "openrouter" | "foundry" | "anthropic"
+model Settings {
+  userId String @id
+
+  provider String @default("ollama")
+  baseUrl String?
+  apiKey String?
+
+  reasoningModel String?
+  codingModel String?
+  utilityModel String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 }

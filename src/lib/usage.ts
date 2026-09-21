@@ -2,9 +2,12 @@ import { RateLimiterPrisma } from "rate-limiter-flexible";
 import { auth } from "@clerk/nextjs/server";
 import { prisma } from "@/lib/db";
 
-const FREE_POINTS = 5;
-const PRO_POINTS = 100;
-const DURATION = 30 * 24 * 60 * 60;
+// Generation credits cap cost on a hosted deployment. A local install pays
+// nothing (Ollama) or pays its provider directly (OpenRouter), so these are
+// env-configurable and can be set arbitrarily high.
+const FREE_POINTS = Number(process.env.FREE_CREDITS ?? 5);
+const PRO_POINTS = Number(process.env.PRO_CREDITS ?? 100);
+const DURATION = Number(process.env.CREDITS_WINDOW_SECONDS ?? 30 * 24 * 60 * 60);
 const GENERATION_COST = 1;
 
 export async function getUsageTracker() {

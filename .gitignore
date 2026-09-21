@@ -41,3 +41,19 @@ yarn-error.log*
 next-env.d.ts
 
 /src/generated/prisma
+
+# clerk configuration (can include secrets)
+/.clerk/
+
+# local sandbox runner workspace
+.local-sandbox/
+
+# repository checkouts the agent works in
+.workspaces/
+
+# local SQLite database (contains API keys — never commit)
+prisma/*.db
+prisma/*.db-journal
+
+# prisma engine temp artifacts
+src/generated/*.tmp*
