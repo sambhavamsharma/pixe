@@ -10,7 +10,7 @@ import { parseKeys, pickKey } from "./key-pool";
  * API, so they only differ by base URL, auth, and model ids.
  */
 
-export const PROVIDERS = ["ollama", "openrouter", "foundry", "anthropic"] as const;
+export const PROVIDERS = ["ollama", "openrouter", "foundry", "anthropic", "custom"] as const;
 
 export type ProviderId = (typeof PROVIDERS)[number];
 
@@ -104,6 +104,22 @@ export const PROVIDER_INFO: Record<ProviderId, ProviderInfo> = {
       reasoning: "claude-opus-4-8",
       coding: "claude-sonnet-5",
       utility: "claude-haiku-4-5-20251001",
+    },
+  },
+  custom: {
+    id: "custom",
+    label: "Custom (OpenAI-compatible)",
+    description:
+      "Any other OpenAI-compatible cloud endpoint — Shakti Studio (shakticloud.ai), Groq, Together AI, Fireworks, DeepInfra, your own vLLM/LiteLLM server, and the like.",
+    local: false,
+    needsApiKey: true,
+    defaultBaseUrl: "",
+    hint: 'Fill in the endpoint and model ids from that provider\'s dashboard — e.g. Shakti Studio gives you both after you deploy a model at shakticloud.ai. Must expose an OpenAI-compatible "/chat/completions" route and support tool calling.',
+    recommended: [],
+    defaults: {
+      reasoning: "",
+      coding: "",
+      utility: "",
     },
   },
 };

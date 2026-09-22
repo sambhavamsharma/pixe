@@ -104,7 +104,7 @@ model Usage {
 
 // Per-user model provider configuration, editable from the in-app Settings
 // dialog. Falls back to the environment defaults when a row is absent.
-// provider: "ollama" | "openrouter" | "foundry" | "anthropic"
+// provider: "ollama" | "openrouter" | "foundry" | "anthropic" | "custom"
 model Settings {
   userId String @id
 

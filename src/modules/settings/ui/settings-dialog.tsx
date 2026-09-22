@@ -3,7 +3,14 @@
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CheckIcon, Loader2Icon, SettingsIcon } from "lucide-react";
+import {
+  CheckIcon,
+  Loader2Icon,
+  PlugZapIcon,
+  SettingsIcon,
+  TriangleAlertIcon,
+  XIcon,
+} from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -15,7 +22,9 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
+import { cn } from "@/lib/utils";
 import { Label } from "@/components/ui/label";
 import {
   Select,
@@ -60,6 +69,7 @@ export const SettingsDialog = ({ trigger }: SettingsDialogProps = {}) => {
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState<FormState>(EMPTY);
+  const [sameModel, setSameModel] = useState(true);
 
   const { data: settings, isLoading } = useQuery({
     ...trpc.settings.get.queryOptions(),
@@ -77,6 +87,10 @@ export const SettingsDialog = ({ trigger }: SettingsDialogProps = {}) => {
         codingModel: settings.codingModel,
         utilityModel: settings.utilityModel,
       });
+      setSameModel(
+        settings.reasoningModel === settings.codingModel &&
+          settings.codingModel === settings.utilityModel
+      );
     }
   }, [settings]);
 
@@ -92,20 +106,28 @@ export const SettingsDialog = ({ trigger }: SettingsDialogProps = {}) => {
   );
 
   const info = PROVIDER_INFO[form.provider];
-  const set = (patch: Partial<FormState>) =>
-    setForm((prev) => ({ ...prev, ...patch }));
+  /**
+   * Checks what is on screen rather than what is stored, so a setting can be
+   * validated before it is committed.
+   */
+  const test = useMutation(trpc.settings.test.mutationOptions({}));
 
-  const onSave = () => {
-    update.mutate({
-      provider: form.provider,
-      baseUrl: form.baseUrl,
-      // Omit when untouched so we don't clear a saved key.
-      apiKey: form.apiKey.length > 0 ? form.apiKey : undefined,
-      reasoningModel: form.reasoningModel,
-      codingModel: form.codingModel,
-      utilityModel: form.utilityModel,
-    });
+  const set = (patch: Partial<FormState>) => {
+    // Any edit invalidates the previous result.
+    test.reset();
+    setForm((prev) => ({ ...prev, ...patch }));
   };
+
+  const currentInput = () => ({
+    provider: form.provider,
+    baseUrl: form.baseUrl,
+    apiKey: form.apiKey.length > 0 ? form.apiKey : undefined,
+    reasoningModel: form.reasoningModel,
+    codingModel: form.codingModel,
+    utilityModel: form.utilityModel,
+  });
+
+  const onSave = () => update.mutate(currentInput());
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
@@ -210,50 +232,95 @@ export const SettingsDialog = ({ trigger }: SettingsDialogProps = {}) => {
                 </span>
               </div>
 
-              <div className="flex flex-col gap-y-2">
-                <Label
-                  htmlFor="codingModel"
-                  className="text-xs font-normal text-muted-foreground"
-                >
-                  Coding — writes the site&apos;s files
-                </Label>
-                <Input
-                  id="codingModel"
-                  value={form.codingModel}
-                  onChange={(e) => set({ codingModel: e.target.value })}
-                  placeholder={info.defaults.coding}
+              <label className="flex items-center gap-2 text-xs text-muted-foreground">
+                <Checkbox
+                  checked={sameModel}
+                  onCheckedChange={(checked) => {
+                    const unify = checked === true;
+                    setSameModel(unify);
+                    if (unify) {
+                      const shared =
+                        form.codingModel || form.reasoningModel || form.utilityModel;
+                      set({
+                        codingModel: shared,
+                        reasoningModel: shared,
+                        utilityModel: shared,
+                      });
+                    }
+                  }}
                 />
-              </div>
+                Use the same model for all tasks
+              </label>
 
-              <div className="flex flex-col gap-y-2">
-                <Label
-                  htmlFor="reasoningModel"
-                  className="text-xs font-normal text-muted-foreground"
-                >
-                  Reasoning — planning and design
-                </Label>
-                <Input
-                  id="reasoningModel"
-                  value={form.reasoningModel}
-                  onChange={(e) => set({ reasoningModel: e.target.value })}
-                  placeholder={info.defaults.reasoning}
-                />
-              </div>
+              {sameModel ? (
+                <div className="flex flex-col gap-y-2">
+                  <Label
+                    htmlFor="sharedModel"
+                    className="text-xs font-normal text-muted-foreground"
+                  >
+                    Model — used for coding, reasoning, and utility
+                  </Label>
+                  <Input
+                    id="sharedModel"
+                    value={form.codingModel}
+                    onChange={(e) =>
+                      set({
+                        codingModel: e.target.value,
+                        reasoningModel: e.target.value,
+                        utilityModel: e.target.value,
+                      })
+                    }
+                    placeholder={info.defaults.coding}
+                  />
+                </div>
+              ) : (
+                <>
+                  <div className="flex flex-col gap-y-2">
+                    <Label
+                      htmlFor="codingModel"
+                      className="text-xs font-normal text-muted-foreground"
+                    >
+                      Coding — writes the site&apos;s files
+                    </Label>
+                    <Input
+                      id="codingModel"
+                      value={form.codingModel}
+                      onChange={(e) => set({ codingModel: e.target.value })}
+                      placeholder={info.defaults.coding}
+                    />
+                  </div>
 
-              <div className="flex flex-col gap-y-2">
-                <Label
-                  htmlFor="utilityModel"
-                  className="text-xs font-normal text-muted-foreground"
-                >
-                  Utility — titles and replies
-                </Label>
-                <Input
-                  id="utilityModel"
-                  value={form.utilityModel}
-                  onChange={(e) => set({ utilityModel: e.target.value })}
-                  placeholder={info.defaults.utility}
-                />
-              </div>
+                  <div className="flex flex-col gap-y-2">
+                    <Label
+                      htmlFor="reasoningModel"
+                      className="text-xs font-normal text-muted-foreground"
+                    >
+                      Reasoning — planning and design
+                    </Label>
+                    <Input
+                      id="reasoningModel"
+                      value={form.reasoningModel}
+                      onChange={(e) => set({ reasoningModel: e.target.value })}
+                      placeholder={info.defaults.reasoning}
+                    />
+                  </div>
+
+                  <div className="flex flex-col gap-y-2">
+                    <Label
+                      htmlFor="utilityModel"
+                      className="text-xs font-normal text-muted-foreground"
+                    >
+                      Utility — titles and replies
+                    </Label>
+                    <Input
+                      id="utilityModel"
+                      value={form.utilityModel}
+                      onChange={(e) => set({ utilityModel: e.target.value })}
+                      placeholder={info.defaults.utility}
+                    />
+                  </div>
+                </>
+              )}
 
               <p className="text-xs text-muted-foreground">{info.hint}</p>
             </div>
@@ -271,7 +338,56 @@ export const SettingsDialog = ({ trigger }: SettingsDialogProps = {}) => {
           </div>
         )}
 
+        {test.data && (
+          <div
+            className={cn(
+              "flex items-start gap-2 rounded-lg border p-3 text-sm",
+              test.data.ok
+                ? test.data.toolCalling
+                  ? "border-emerald-600/40 bg-emerald-600/10"
+                  : "border-amber-600/40 bg-amber-600/10"
+                : "border-destructive/40 bg-destructive/10",
+            )}
+          >
+            {test.data.ok ? (
+              test.data.toolCalling ? (
+                <CheckIcon className="mt-0.5 size-4 shrink-0 text-emerald-500" />
+              ) : (
+                <TriangleAlertIcon className="mt-0.5 size-4 shrink-0 text-amber-500" />
+              )
+            ) : (
+              <XIcon className="mt-0.5 size-4 shrink-0 text-destructive" />
+            )}
+            <div className="min-w-0">
+              <p className="font-medium">{test.data.summary}</p>
+              {test.data.detail && (
+                <p className="mt-0.5 text-muted-foreground">{test.data.detail}</p>
+              )}
+            </div>
+          </div>
+        )}
+
+        {test.isError && (
+          <div className="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm">
+            <XIcon className="mt-0.5 size-4 shrink-0 text-destructive" />
+            <p className="min-w-0">{test.error.message}</p>
+          </div>
+        )}
+
         <DialogFooter>
+          <Button
+            variant="outline"
+            className="sm:mr-auto"
+            onClick={() => test.mutate(currentInput())}
+            disabled={test.isPending || update.isPending || isLoading}
+          >
+            {test.isPending ? (
+              <Loader2Icon className="size-4 animate-spin" />
+            ) : (
+              <PlugZapIcon className="size-4" />
+            )}
+            {test.isPending ? "Checking…" : "Test connection"}
+          </Button>
           <Button
             variant="outline"
             onClick={() => setOpen(false)}
