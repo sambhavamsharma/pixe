@@ -1,4 +1,3 @@
-import { Card } from "@/components/ui/card";
 import { Fragment } from "@/generated/client";
 import { cn } from "@/lib/utils";
 
@@ -6,8 +5,6 @@ import { cn } from "@/lib/utils";
 //   role: "USER" | "ASSISTANT"    type: "RESULT" | "ERROR"
 import { format } from "date-fns";
 import { ChevronRightIcon, Code2Icon } from "lucide-react";
-import { Crafty_Girls } from "next/font/google";
-import Image from "next/image";
 
 interface UserMessageProps {
     content: string
@@ -15,10 +12,10 @@ interface UserMessageProps {
 
 const UserMessage = ({ content }: UserMessageProps) => {
     return (
-        <div className="flex justify-end pb-4 pr-2 pl-10">
-            <Card className="rounded-lg bg-muted p-3 shadow-none border-none max-w-[80%] wrap-break-words">
+        <div className="flex justify-end pb-6">
+            <div className="max-w-[85%] rounded-3xl bg-muted px-4 py-2.5 text-[15px] leading-7 whitespace-pre-wrap wrap-break-words">
                 {content}
-            </Card>
+            </div>
         </div>
     )
 }
@@ -76,31 +73,27 @@ const AssistantMessage = ({
 }: AssistantMessageProps) => {
     return (
         <div className={cn(
-            "flex flex-col group px-2 pb-4",
+            "group flex flex-col pb-8",
             type === "ERROR" && "text-red-700 dark:text-red-500",
         )}>
-            <div className="flex itmes-center gap-2 pl-2 mb-2">
-                <Image 
-                    src="/logo.svg"
-                    alt="Pixe"
-                    width={18}
-                    height={18}
-                />
-                <span className="text-sm font-medium">Pixe</span>
-                <span className="text-xs text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100">
-                    {format(createdAt, "HH:mm 'on' MMM dd, yyyy")}
-                </span>
-            </div>
-            <div className="pl-8.5 flex flex-col gap-y-4">
+            {/*
+              * No avatar and no name badge. In a two-party conversation the
+              * speaker is already obvious from the alignment, and the label was
+              * what made every reply read like a notification.
+              */}
+            <div className="flex flex-col gap-y-4 text-[15px] leading-7 whitespace-pre-wrap wrap-break-words">
                 <span>{content}</span>
                 {fragment && type === "RESULT" && (
-                    <FragmentCard 
-                        fragment = {fragment}
-                        isActiveFragment = {isActiveFragment}
-                        onFragmentClick = {onFragmentClick}
+                    <FragmentCard
+                        fragment={fragment}
+                        isActiveFragment={isActiveFragment}
+                        onFragmentClick={onFragmentClick}
                     />
                 )}
             </div>
+            <span className="mt-2 text-xs text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100">
+                {format(createdAt, "HH:mm 'on' MMM dd, yyyy")}
+            </span>
         </div>
     )
 }

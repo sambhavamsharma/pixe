@@ -89,7 +89,7 @@ const CSS = `
   --font-text: Inter, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   --font-display: Inter, var(--font-text);
 
-  --mark: 34; --brand-gap: 12; --brand-fs: 18.49; --avatar-d: 34;
+  --mark: 34; --brand-gap: 12; --brand-fs: 18.49;
   --cta-y: 42; --cta-w: 140; --cta-h: 43; --cta-r: 12; --cta-fs: 15.70; --cta-dy: 2;
 
   --hero-gap: 51;
@@ -240,31 +240,6 @@ body {
 .cta span, .ghost-btn span { transform: translateY(calc(var(--cta-dy) * var(--u))) }
 .ghost-btn.sm span { transform: none }
 
-/*
- * Clerk renders its own button in here. Sized to the brand mark and given the
- * same glass ring as the nav buttons, so it reads as part of the bar rather
- * than pasted on top of it.
- */
-.avatar {
-  display: inline-flex;
-  border-radius: 50%;
-  padding: calc(2 * var(--u));
-  background: rgba(255, 255, 255, .10);
-  border: 1px solid rgba(255, 255, 255, .18);
-  -webkit-backdrop-filter: blur(calc(12 * var(--u)));
-  backdrop-filter: blur(calc(12 * var(--u)));
-  box-shadow: 0 calc(2 * var(--u)) calc(12 * var(--u)) rgba(0, 0, 0, .30);
-  transition: background .18s ease, border-color .18s ease;
-}
-
-.avatar:hover { background: rgba(255, 255, 255, .18); border-color: rgba(255, 255, 255, .30) }
-
-.avatar .cl-userButtonAvatarBox,
-.avatar .cl-avatarBox {
-  width: calc(var(--avatar-d) * var(--u)) !important;
-  height: calc(var(--avatar-d) * var(--u)) !important;
-  border-radius: 50% !important;
-}
 .cta:hover { filter: brightness(1.16) }
 .ghost-btn:hover { background: rgba(255, 255, 255, .18) }
 .cta:active, .ghost-btn:active { transform: translateY(1px) }
@@ -349,22 +324,41 @@ body {
  */
 .composer-input:focus,
 .composer-input:focus-visible,
-.composer-repo:focus,
-.composer-repo:focus-visible { outline: none }
+.repo-inline input:focus,
+.repo-inline input:focus-visible { outline: none }
 
 .composer-input { scrollbar-width: none }
 .composer-input::-webkit-scrollbar { width: 0; height: 0; display: none }
 
-.composer-repo {
-  width: 100%;
+/*
+ * The repo URL used to be a second full-width line under the prompt, which read
+ * as two input boxes stacked in one card. It lives in the toolbar now, so the
+ * prompt area is a single field.
+ */
+.repo-inline {
+  display: inline-flex; align-items: center;
+  gap: calc(5 * var(--u));
+  flex: 0 1 calc(215 * var(--u));
+  min-width: calc(90 * var(--u));
+  color: #8B8C8E;
+  transition: color .16s ease;
+}
+
+.repo-inline:hover, .repo-inline:focus-within { color: #c8c8cb }
+.repo-inline svg { width: calc(11 * var(--u)); height: auto; flex: none }
+
+.repo-inline input {
+  flex: 1; min-width: 0;
   outline: none;
   color: #c8c8cb;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: calc(8.6 * var(--u));
-  line-height: 1.4;
+  font-size: calc(8.4 * var(--u));
+  line-height: 1;
+  text-overflow: ellipsis;
 }
 
-.composer-repo::placeholder { color: #75767A }
+.repo-inline input::placeholder { color: #75767A }
+.repo-inline input:disabled { opacity: .6 }
 
 .attached { display: flex; flex-wrap: wrap; gap: calc(5 * var(--u)); list-style: none }
 
@@ -732,10 +726,6 @@ body {
   }
   .cta { min-width: 0 }
   .ghost-btn.sm { height: clamp(28px, 3.4vh, 32px); padding: 0 10px; font-size: clamp(11px, 1.2vw, 12.5px) }
-  :root { --avatar-d: 30 }
-  .attach-wrap { position: relative; margin-left: clamp(9px, 1.4vw, 20px) }
-  .attach svg { width: clamp(16px, 1.9vw, 20px) }
-  .attach-menu { bottom: 140%; right: 0; width: 200px }
 
   .h1 { font-size: clamp(27px, 4.3vw, 44px); line-height: 1.12 }
 
@@ -743,39 +733,24 @@ body {
     width: min(100%, clamp(516px, 74vw, 760px));
     min-height: 0;
     margin-right: 0;
-    padding: clamp(15px, 1.9vw, 24px);
-    border-radius: clamp(17px, 2.1vw, 26px);
-    gap: clamp(20px, 3.2vh, 44px);
+    padding: clamp(13px, 1.7vw, 20px) clamp(13px, 1.5vw, 18px) clamp(11px, 1.3vw, 14px);
+    border-radius: clamp(15px, 1.9vw, 22px);
+    gap: clamp(9px, 1.4vh, 14px);
   }
 
-  .composer-body { margin-left: 0; gap: 10px }
-  .composer-input { font-size: clamp(11px, 1.35vw, 14px); line-height: 1.4 }
-  .composer-repo { font-size: clamp(10px, 1.2vw, 13px) }
+  .composer-input { font-size: clamp(11px, 1.35vw, 14px) }
 
-  .tools {
-    height: auto;
-    flex-direction: row; flex-wrap: wrap;
-    gap: clamp(10px, 1.4vw, 18px);
-  }
+  .tools { gap: clamp(8px, 1.1vw, 14px) }
+  .chip { height: clamp(26px, 3vh, 30px); padding: 0 clamp(7px, 1vw, 11px); font-size: clamp(9.6px, 1.12vw, 12px) }
+  .model { font-size: clamp(9.8px, 1.12vw, 12px); max-width: clamp(90px, 14vw, 150px) }
 
-  .chips { flex-wrap: nowrap; gap: clamp(6px, 0.85vw, 10px) }
+  .repo-inline { flex: 0 1 clamp(140px, 22vw, 215px) }
+  .repo-inline input { font-size: clamp(9.5px, 1.1vw, 12px) }
 
-  .chip {
-    height: clamp(29px, 3.4vh, 34px);
-    padding: 0 clamp(7px, 1vw, 13px);
-    font-size: clamp(9.6px, 1.12vw, 12.5px);
-  }
-
-  .model { font-size: clamp(9.8px, 1.12vw, 12.5px); max-width: clamp(90px, 14vw, 150px) }
-
-  /* The one place the right cluster is allowed to be a flex row. */
-  .right { position: static; display: flex; align-items: center; margin-left: auto; gap: 0 }
-  .right > * { position: static }
-  .send {
-    margin-left: clamp(9px, 1.3vw, 18px);
-    width: clamp(32px, 3.5vw, 38px);
-    height: clamp(32px, 3.5vw, 38px);
-  }
+  .right { gap: clamp(9px, 1.2vw, 14px) }
+  .attach svg { width: clamp(15px, 1.8vw, 18px) }
+  .attach-menu { bottom: 150%; right: 0; width: 200px }
+  .send { width: clamp(28px, 3.1vw, 33px); height: clamp(28px, 3.1vw, 33px) }
 
   .proof { gap: clamp(15px, 2.5vh, 30px) }
 }
@@ -819,7 +794,8 @@ body {
   }
 
   .composer-input { font-size: clamp(11px, 2.95vw, 14px) }
-  .composer-repo { font-size: clamp(10px, 2.7vw, 12.5px) }
+  .repo-inline { flex: 1 1 auto; width: 100% }
+  .repo-inline input { font-size: clamp(10px, 2.7vw, 12.5px) }
 
   /* Stacks: modes on their own row, then the controls. */
   .tools { flex-direction: column; align-items: stretch; gap: 10px }

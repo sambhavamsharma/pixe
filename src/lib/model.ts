@@ -37,6 +37,9 @@ const THINKING_MODELS = /(^|\/)(qwen3|deepseek-r1|gpt-oss|magistral)/i;
  */
 const THINKING_MIN_TOKENS = 3072;
 
+/** Providers that accept OpenAI's reasoning_effort. */
+const SUPPORTS_EFFORT = new Set(["ollama", "openrouter"]);
+
 /**
  * Ceiling on any single response.
  *
@@ -59,13 +62,23 @@ const budgetFor = (modelId: string, maxTokens: number): number => {
  * Returns a factory for this provider. Callers pass the model id per agent, so
  * a run can mix a cheap utility model with a stronger coding one.
  */
-export const makeModelFactory = (config: ResolvedProviderConfig) => {
+export const makeModelFactory = (
+  config: ResolvedProviderConfig,
+  opts: { thinking?: boolean } = {},
+) => {
+  // Thinking is what gets these models to a tool call, so it stays on unless a
+  // caller says otherwise. Chat is the one that says otherwise.
+  const thinking = opts.thinking ?? true;
+
   return (
     modelId: string = config.codingModel,
     temperature = 0.1,
     maxTokens = 8192,
   ) => {
-    const max_tokens = budgetFor(modelId, maxTokens);
+    const isThinker = THINKING_MODELS.test(modelId);
+    const noThink =
+      !thinking && isThinker && SUPPORTS_EFFORT.has(config.provider);
+    const max_tokens = noThink ? maxTokens : budgetFor(modelId, maxTokens);
 
     if (config.provider === "anthropic") {
       return anthropic({
@@ -86,14 +99,27 @@ export const makeModelFactory = (config: ResolvedProviderConfig) => {
       defaultParameters: {
         temperature,
         max_tokens,
+        ...(noThink ? { reasoning_effort: "none" } : {}),
       } as unknown as OpenAiParams,
     });
   };
 };
 
-/** Single-model convenience for pipelines that only need one (chat). */
+/**
+ * Single-model convenience for pipelines that only need one (chat).
+ *
+ * Thinking is switched OFF here, and only here. The reason it is on everywhere
+ * else is that it is what gets a small model to emit a tool call - but chat has
+ * no tools, so the reasoning is pure latency. Measured on pixe-qwen3:4b: a
+ * one-word "hello" took 2m15s with thinking on, which reads as a hung app.
+ */
 export const makeModel = (
   config: ResolvedProviderConfig,
   maxTokens = 2048,
   temperature = 0.7,
-) => makeModelFactory(config)(config.reasoningModel, temperature, maxTokens);
+) =>
+  makeModelFactory(config, { thinking: false })(
+    config.reasoningModel,
+    temperature,
+    maxTokens,
+  );

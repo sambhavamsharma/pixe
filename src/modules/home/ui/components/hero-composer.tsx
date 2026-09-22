@@ -33,9 +33,20 @@ const isHttpish = (value: string) => {
   return v.startsWith("http://") || v.startsWith("https://");
 };
 
-const isRepoUrl = (value: string) => {
+/**
+ * The inline field is narrow and its placeholder omits the scheme, so accept
+ * "github.com/owner/repo" and put the https:// back on before submitting.
+ */
+const normalizeRepoUrl = (value: string) => {
   const v = value.trim();
-  return v.startsWith("http") || v.startsWith("git@");
+  if (!v) return "";
+  if (/^(https?:\/\/|git@)/.test(v)) return v;
+  return `https://${v}`;
+};
+
+const isRepoUrl = (value: string) => {
+  const v = normalizeRepoUrl(value);
+  return v.startsWith("git@") ? v.includes(":") : /^https?:\/\/[^/]+\/.+/.test(v);
 };
 
 /**
@@ -151,7 +162,7 @@ export const HeroComposer = () => {
     }
     createProject.mutate({
       mode,
-      repoUrl: repoUrl.trim() || undefined,
+      repoUrl: normalizeRepoUrl(repoUrl) || undefined,
       value: withAttachments(value, attachments, window.location.origin),
     });
   };
@@ -186,18 +197,6 @@ export const HeroComposer = () => {
             }
           }}
         />
-
-        {mode === "repo" && (
-          <input
-            className="composer-repo"
-            value={repoUrl}
-            onChange={(e) => setRepoUrl(e.target.value)}
-            disabled={isPending}
-            spellCheck={false}
-            autoComplete="off"
-            placeholder="https://github.com/owner/repo"
-          />
-        )}
 
         {attachments.length > 0 && (
           <ul className="attached">
@@ -242,6 +241,23 @@ export const HeroComposer = () => {
             </button>
           ))}
         </div>
+
+        {mode === "repo" && (
+          <label className="repo-inline">
+            <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+              <path d="M11.5 2a2.5 2.5 0 0 0-.9 4.83A2 2 0 0 1 8.8 8.2h-1.6a3.5 3.5 0 0 0-1.7.44V5.83a2.5 2.5 0 1 0-1.5 0v4.34a2.5 2.5 0 1 0 1.55.1A2 2 0 0 1 7.2 9.7h1.6a3.5 3.5 0 0 0 3.43-2.83A2.5 2.5 0 0 0 11.5 2Zm-7 1a1 1 0 1 1 0 2 1 1 0 0 1 0-2Zm0 8a1 1 0 1 1 0 2 1 1 0 0 1 0-2Zm7-6a1 1 0 1 1 0-2 1 1 0 0 1 0 2Z" />
+            </svg>
+            <input
+              value={repoUrl}
+              onChange={(e) => setRepoUrl(e.target.value)}
+              disabled={isPending}
+              spellCheck={false}
+              autoComplete="off"
+              aria-label="Repository to edit"
+              placeholder="github.com/owner/repo"
+            />
+          </label>
+        )}
 
         <div className="right">
           <SignedIn>

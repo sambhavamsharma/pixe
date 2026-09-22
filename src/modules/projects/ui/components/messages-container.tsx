@@ -59,7 +59,9 @@ export const MessagesContainer = ({
   return (
     <div className="flex flex-col flex-1 min-h-0">
       <div className="flex-1 min-h-0 overflow-auto">
-        <div className="pt-2 pr-1">
+        {/* One readable column, centred, so a long reply does not run the full
+            width of a wide screen. */}
+        <div className="mx-auto w-full max-w-3xl px-4 pt-6">
           {messages.map((message) => (
             <MessageCard 
               key={message.id}
@@ -85,9 +87,11 @@ export const MessagesContainer = ({
         </div>
       </div>
 
-      <div className="relative p-3 pt-1">
-        <div className="absolute -top-6 left-0 right-0 h-6 bg-linear-to-b from-transparent to-background pointer-events-none" />
-        <MessageForm projectId={projectId} />
+      <div className="relative px-4 pb-4 pt-1">
+        <div className="absolute -top-8 left-0 right-0 h-8 bg-linear-to-b from-transparent to-background pointer-events-none" />
+        <div className="mx-auto w-full max-w-3xl">
+          <MessageForm projectId={projectId} mode={mode} />
+        </div>
       </div>
     </div>
   );

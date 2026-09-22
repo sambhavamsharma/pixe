@@ -19,6 +19,8 @@ import { useRouter } from "next/navigation";
 
 interface Props {
     projectId: string;
+    /** Drives the placeholder, so chat does not ask what you want to build. */
+    mode?: string;
 }
 
 const formSchema = z.object({
@@ -28,7 +30,7 @@ const formSchema = z.object({
     
 });
 
-export const MessageForm = ({ projectId }: Props) => {
+export const MessageForm = ({ projectId, mode }: Props) => {
     const trpc = useTRPC();
     const router = useRouter();
     const queryClient = useQueryClient();
@@ -84,7 +86,7 @@ export const MessageForm = ({ projectId }: Props) => {
             <form 
                 onSubmit={form.handleSubmit(onSubmit)}
                 className={cn(
-                    "relative border p-4 pt-1 rounded-xl bg-sidebar dark:bg-sidebar transition-all",
+                    "relative border p-4 pt-1 rounded-3xl bg-sidebar dark:bg-sidebar transition-all",
                     isFocused && "shadow-xs",
                     showUsage && "rounded-t-tone",
                 )}
@@ -101,7 +103,13 @@ export const MessageForm = ({ projectId }: Props) => {
                             minRows={2}
                             maxRows={8}
                             className="pt-4 resize-none border-none w-full outline-none bg-transparent"
-                            placeholder="What would you like to build?"
+                            placeholder={
+                                mode === "repo"
+                                    ? "What should the agent change in this repo?"
+                                    : mode === "website"
+                                      ? "What would you like to build?"
+                                      : "Reply to Pixe..."
+                            }
                             onKeyDown={(e) => {
                                 if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
                                     e.preventDefault();
