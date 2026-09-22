@@ -190,6 +190,24 @@ body {
   [role="button"]:not([disabled]) {
     cursor: pointer;
   }
+
+  /*
+   * No scrollbar furniture anywhere.
+   *
+   * Windows Chrome draws a full-width track with stepper arrows, which is loud
+   * next to everything else here. Scrolling itself is untouched - wheel, drag,
+   * keys and programmatic scrolling all still work; only the bar is hidden.
+   */
+  * {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+
+  *::-webkit-scrollbar {
+    width: 0;
+    height: 0;
+    display: none;
+  }
 }
 
 /* Animations */

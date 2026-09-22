@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -24,6 +24,8 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
 import { useTRPC } from "@/trpc/client";
 
@@ -56,6 +58,30 @@ const groupFor = (date: Date): (typeof GROUPS)[number] => {
   return "Older";
 };
 
+/**
+ * Remembers "don't ask again" for deletes.
+ *
+ * Per browser, and read through try/catch because storage throws outright in a
+ * private window rather than returning null.
+ */
+const SKIP_CONFIRM_KEY = "pixe:skip-delete-confirm";
+
+const readSkipConfirm = (): boolean => {
+  try {
+    return window.localStorage.getItem(SKIP_CONFIRM_KEY) === "1";
+  } catch {
+    return false;
+  }
+};
+
+const writeSkipConfirm = () => {
+  try {
+    window.localStorage.setItem(SKIP_CONFIRM_KEY, "1");
+  } catch {
+    // A preference we cannot persist is not worth failing the delete over.
+  }
+};
+
 interface Props {
   /** The conversation currently open, highlighted in the list. */
   projectId: string;
@@ -68,6 +94,11 @@ export const ChatSidebar = ({ projectId }: Props) => {
   const [pendingDelete, setPendingDelete] = useState<
     { id: string; name: string } | null
   >(null);
+  const [skipConfirm, setSkipConfirm] = useState(false);
+  const [dontAskAgain, setDontAskAgain] = useState(false);
+
+  // Read after mount: localStorage does not exist during SSR.
+  useEffect(() => setSkipConfirm(readSkipConfirm()), []);
 
   // Not suspense: a slow or empty list should never block the conversation.
   const { data: projects, isLoading } = useQuery(
@@ -160,9 +191,13 @@ export const ChatSidebar = ({ projectId }: Props) => {
                   <button
                     type="button"
                     aria-label={`Delete ${project.name}`}
-                    onClick={() =>
-                      setPendingDelete({ id: project.id, name: project.name })
-                    }
+                    onClick={() => {
+                      if (skipConfirm) {
+                        remove.mutate({ id: project.id });
+                        return;
+                      }
+                      setPendingDelete({ id: project.id, name: project.name });
+                    }}
                     className="absolute right-1 inline-flex size-6 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity hover:bg-background/60 hover:text-destructive focus-visible:opacity-100 group-hover/item:opacity-100"
                   >
                     <Trash2Icon className="size-3.5" />
@@ -176,7 +211,12 @@ export const ChatSidebar = ({ projectId }: Props) => {
 
       <AlertDialog
         open={pendingDelete !== null}
-        onOpenChange={(open) => !open && setPendingDelete(null)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setPendingDelete(null);
+            setDontAskAgain(false);
+          }
+        }}
       >
         <AlertDialogContent>
           <AlertDialogHeader>
@@ -186,6 +226,21 @@ export const ChatSidebar = ({ projectId }: Props) => {
               cannot be undone.
             </AlertDialogDescription>
           </AlertDialogHeader>
+
+          <div className="flex items-center gap-2">
+            <Checkbox
+              id="skip-delete-confirm"
+              checked={dontAskAgain}
+              onCheckedChange={(checked) => setDontAskAgain(checked === true)}
+            />
+            <Label
+              htmlFor="skip-delete-confirm"
+              className="text-sm font-normal text-muted-foreground"
+            >
+              Don&apos;t ask again
+            </Label>
+          </div>
+
           <AlertDialogFooter>
             <AlertDialogCancel disabled={remove.isPending}>
               Cancel
@@ -195,7 +250,13 @@ export const ChatSidebar = ({ projectId }: Props) => {
               onClick={(e) => {
                 // Keep the dialog up until the mutation settles.
                 e.preventDefault();
-                if (pendingDelete) remove.mutate({ id: pendingDelete.id });
+                if (!pendingDelete) return;
+                // Only remember it once the delete is actually confirmed.
+                if (dontAskAgain) {
+                  writeSkipConfirm();
+                  setSkipConfirm(true);
+                }
+                remove.mutate({ id: pendingDelete.id });
               }}
             >
               {remove.isPending ? "Deleting…" : "Delete"}

@@ -58,7 +58,12 @@ export const ProjectView = ({ projectId }: Props) => {
 
     const [activeFragment, setActiveFragment] = useState<Fragment | null>(null);
     const [tabState, setTabState] = useState<"diff" | "code">("diff");
-    const [sidebarOpen, setSidebarOpen] = useState(true);
+    /*
+     * Closed by default in every mode. Chat then opens at its wide width and
+     * the build modes get the full 35/65 split; the list is one click away from
+     * the top-left corner when it is actually wanted.
+     */
+    const [sidebarOpen, setSidebarOpen] = useState(false);
 
     // A resizable panel that is merely hidden with CSS still takes part in the
     // group's sizing, so on narrow screens the sidebar must not be rendered.
