@@ -9,6 +9,7 @@ import {
   PlugZapIcon,
   SettingsIcon,
   TriangleAlertIcon,
+  WrenchIcon,
   XIcon,
 } from "lucide-react";
 
@@ -358,10 +359,16 @@ export const SettingsDialog = ({ trigger }: SettingsDialogProps = {}) => {
             ) : (
               <XIcon className="mt-0.5 size-4 shrink-0 text-destructive" />
             )}
-            <div className="min-w-0">
+            <div className="min-w-0 space-y-1">
               <p className="font-medium">{test.data.summary}</p>
               {test.data.detail && (
-                <p className="mt-0.5 text-muted-foreground">{test.data.detail}</p>
+                <p className="text-muted-foreground break-words">{test.data.detail}</p>
+              )}
+              {test.data.fix && (
+                <p className="flex gap-1.5 pt-0.5">
+                  <WrenchIcon className="mt-0.5 size-3.5 shrink-0 opacity-70" />
+                  <span>{test.data.fix}</span>
+                </p>
               )}
             </div>
           </div>

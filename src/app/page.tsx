@@ -132,23 +132,22 @@ const CSS = `
   :root { --inset-top: 27; --inset-bottom: 74 }
 }
 
-html, body { height: 100% }
-
-body {
-  overflow: hidden;
-  background: var(--stage-bg);
-}
-
 .stage :focus-visible { outline: 2px solid #F8B285; outline-offset: 3px; border-radius: 4px }
 
 /* ---------------------------------------------------------------- stage -- */
 
 /*
- * color/font-family live here, not on body, for the same reason as the
- * :where(.stage ...) reset above: Radix and Clerk portal their dialogs onto
- * <body>, and a bare "body { color: var(--ink) }" (near-black, meant for
- * this page's light hero) out-cascaded the app's dark-mode "text-foreground"
- * and made every unstyled label/title in the Settings dialog unreadable.
+ * Everything this page needs lives here, never on html or body.
+ *
+ * Two reasons, both found the hard way. Radix and Clerk portal their dialogs
+ * onto <body>, so "body { color: var(--ink) }" - near-black, meant for this
+ * light hero - out-cascaded the app's dark "text-foreground" and made the
+ * Settings dialog unreadable. And a <style> rendered by a page outlives that
+ * page across a client-side navigation, so "body { background: #EFEFEF }"
+ * followed you into a project and left the whole dark app on a light ground.
+ *
+ * body needs no overflow:hidden either: .stage is fixed and holds the entire
+ * page, so there is nothing in flow to scroll.
  */
 .stage {
   position: fixed; inset: 0; overflow: hidden; background: var(--stage-bg);

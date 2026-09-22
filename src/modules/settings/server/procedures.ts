@@ -27,7 +27,14 @@ async function probeProvider(config: {
   baseUrl: string;
   apiKey: string;
   model: string;
-}): Promise<{ ok: boolean; summary: string; detail?: string; toolCalling?: boolean }> {
+}): Promise<{
+  ok: boolean;
+  summary: string;
+  detail?: string;
+  /** What to change to make it work. */
+  fix?: string;
+  toolCalling?: boolean;
+}> {
   // agent-kit appends this to the base url, so the probe must match or it would
   // be testing a different address than the one the agents use.
   const base = config.baseUrl.endsWith("/") ? config.baseUrl : config.baseUrl + "/";
@@ -53,14 +60,62 @@ async function probeProvider(config: {
     }
   };
 
-  const explain = (status: number, text: string) => {
+  /**
+   * Every failure comes back with what to do about it. A bare status code sends
+   * people to the docs; the fix is usually one specific edit in this dialog.
+   */
+  const explain = (
+    status: number,
+    text: string,
+  ): { detail: string; fix: string } => {
+    const body = text.trim() ? text.slice(0, 200) : "";
+    const says = (needle: string) => body.toLowerCase().includes(needle);
+
     if (status === 404) {
-      return `Not found (404) at ${url}. Check the endpoint — if it already ends in /v1, try it without.`;
+      return {
+        detail: `Not found (404) at ${url}.`,
+        fix: config.baseUrl.replace(/\/$/, "").endsWith("/v1")
+          ? "The endpoint already ends in /v1, and Pixe appends /chat/completions itself. Remove the /v1."
+          : "Check the endpoint. It should be the base URL only — Pixe appends /chat/completions.",
+      };
     }
-    if (status === 401 || status === 403) return `Rejected the API key (${status}).`;
-    if (status === 402) return "Out of credit (402).";
-    if (status === 429) return "Rate limited (429).";
-    return `Returned ${status}.${text.trim() ? " " + text.slice(0, 200) : " Empty response."}`;
+
+    if (status === 400 && (says("model") || says("deployment"))) {
+      return {
+        detail: `The endpoint rejected the model id (400). ${body}`,
+        fix: `"${config.model}" is not a model this endpoint serves. Copy the exact id from the provider's dashboard — it is often shorter than the full path, e.g. "deepseek-r1" rather than "vendor/deepseek/r1".`,
+      };
+    }
+
+    if (status === 400) {
+      return { detail: `Rejected the request (400). ${body}`, fix: "Check the model id and endpoint against the provider's dashboard." };
+    }
+
+    if (status === 401 || status === 403) {
+      return {
+        detail: `Rejected the API key (${status}).`,
+        fix: "Paste the key again from the provider's dashboard. If it expires, generate a fresh one.",
+      };
+    }
+
+    if (status === 402) {
+      return {
+        detail: "Out of credit (402).",
+        fix: "Top the account up. Some providers also refuse a request whose max_tokens costs more than the balance, so a smaller AGENT_MAX_TOKENS can buy time.",
+      };
+    }
+
+    if (status === 429) {
+      return {
+        detail: "Rate limited (429).",
+        fix: "Wait and retry, or add more keys — Pixe rests a limited key and moves to the next.",
+      };
+    }
+
+    return {
+      detail: `Returned ${status}.${body ? " " + body : " Empty response."}`,
+      fix: "Check the endpoint and model id against the provider's dashboard.",
+    };
   };
 
   let first;
@@ -77,22 +132,30 @@ async function probeProvider(config: {
       ok: false,
       summary: "Could not reach the endpoint.",
       detail: message.includes("abort") ? "Timed out after 30s." : message,
+      fix: "Check the endpoint is spelled correctly and reachable from this machine. A local server must be running.",
     };
   }
 
   if (!first.ok) {
-    return { ok: false, summary: "Connected, but the request was refused.", detail: explain(first.status, first.text) };
+    const { detail, fix } = explain(first.status, first.text);
+    return { ok: false, summary: "Connected, but the request was refused.", detail, fix };
   }
 
   try {
     JSON.parse(first.text);
   } catch {
-    return { ok: false, summary: "That endpoint did not return JSON.", detail: "It may not be OpenAI-compatible." };
+    return {
+      ok: false,
+      summary: "That endpoint did not return JSON.",
+      detail: "It may not be OpenAI-compatible.",
+      fix: 'Point this at the base URL of an OpenAI-compatible API — one that serves a "/chat/completions" route.',
+    };
   }
 
   // Reachable and authorised. Now: can it drive the build modes?
   let toolCalling = false;
   let toolDetail = "";
+  let toolFix = "";
   try {
     const second = await call({
       model: config.model,
@@ -123,9 +186,14 @@ async function probeProvider(config: {
         choices?: { message?: { tool_calls?: unknown[] } }[];
       };
       toolCalling = Boolean(parsed.choices?.[0]?.message?.tool_calls?.length);
-      if (!toolCalling) toolDetail = "It answered, but returned no tool call.";
+      if (!toolCalling) {
+        toolDetail = "It answered, but returned no tool call.";
+        toolFix = "Chat will work. For the build modes pick a model that supports tool calling — most instruct models do; some reasoning-only ones do not.";
+      }
     } else {
-      toolDetail = explain(second.status, second.text);
+      const e = explain(second.status, second.text);
+      toolDetail = e.detail;
+      toolFix = e.fix;
     }
   } catch {
     toolDetail = "The tool-calling check could not be completed.";
@@ -140,6 +208,7 @@ async function probeProvider(config: {
     detail: toolCalling
       ? undefined
       : `Build modes need tool calling. ${toolDetail}`.trim(),
+    fix: toolCalling ? undefined : toolFix || undefined,
   };
 }
 
@@ -194,7 +263,12 @@ export const settingsRouter = createTRPCRouter({
       );
 
       if (!merged.baseUrl) {
-        return { ok: false, summary: "No endpoint set.", detail: "Fill in the endpoint first." };
+        return {
+          ok: false,
+          summary: "No endpoint set.",
+          detail: "This provider needs one.",
+          fix: "Paste the base URL from the provider's dashboard into Endpoint.",
+        };
       }
 
       return probeProvider({
