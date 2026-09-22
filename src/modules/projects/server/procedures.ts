@@ -109,6 +109,22 @@ export const projectsRouter = createTRPCRouter({
     }),
     // Live trace of the current run, polled by the UI so the user can see
     // what the agent is doing instead of staring at a spinner.
+    liveFiles: protectedProcedure
+    .input(z.object({ projectId: z.string().min(1) }))
+    .query(async ({ input, ctx }) => {
+        const project = await prisma.project.findUnique({
+            where: { id: input.projectId, userId: ctx.auth.userId },
+            select: { liveFiles: true },
+        });
+
+        if (!project?.liveFiles) return { files: {} as Record<string, string> };
+
+        try {
+            return { files: JSON.parse(project.liveFiles) as Record<string, string> };
+        } catch {
+            return { files: {} as Record<string, string> };
+        }
+    }),
     activity: protectedProcedure
         .input(z.object({ projectId: z.string().min(1) }))
         .query(async ({ input, ctx }) => {

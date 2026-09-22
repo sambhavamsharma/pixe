@@ -8,6 +8,7 @@ import {
   FolderTreeIcon,
   GitBranchIcon,
   Loader2Icon,
+  RotateCwIcon,
   SearchIcon,
   TerminalIcon,
   TriangleAlertIcon,
@@ -21,6 +22,9 @@ interface Props {
 }
 
 const iconFor = (label: string) => {
+  // A retry is a wait, not a step forward - it should not read as a tick.
+  if (label.startsWith("Rate limited")) return RotateCwIcon;
+  if (label.startsWith("Wrote file")) return FilePlusIcon;
   if (label.startsWith("Searching")) return SearchIcon;
   if (label.startsWith("Listing")) return FolderTreeIcon;
   if (label.startsWith("Reading")) return FolderTreeIcon;
@@ -54,7 +58,11 @@ export const AgentActivity = ({ projectId }: Props) => {
       <div className="rounded-lg border bg-sidebar/60 p-3">
         <div className="flex items-center gap-2 pb-2 text-xs font-medium text-muted-foreground">
           <Loader2Icon className="size-3.5 animate-spin" />
-          <span>Working — {latest.label.toLowerCase()}</span>
+          <span>
+            {latest.label.startsWith("Rate limited")
+              ? latest.label
+              : `Working — ${latest.label.toLowerCase()}`}
+          </span>
         </div>
 
         <ol className="flex flex-col gap-1.5 max-h-64 overflow-y-auto">
@@ -72,6 +80,7 @@ export const AgentActivity = ({ projectId }: Props) => {
                 <Icon
                   className={cn(
                     "size-3.5 mt-[1px] shrink-0",
+                    event.label.startsWith("Rate limited") && "text-amber-500 animate-spin",
                     event.label === "Checks failed" && "text-amber-500",
                     event.label === "Checks passed" && "text-emerald-500"
                   )}

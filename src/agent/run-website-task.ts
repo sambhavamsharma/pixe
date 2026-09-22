@@ -23,6 +23,7 @@ import {
 } from "@/prompt-website";
 import prisma from "@/lib/db";
 import { checkFileContent } from "@/lib/file-content";
+import { recordLiveFile } from "@/lib/run-context";
 import {
   PROVIDER_INFO,
   resolveProviderConfig,
@@ -292,6 +293,9 @@ export async function runWebsiteTask(input: {
             const sandbox = await getSandbox(sandboxId);
             await sandbox.files.write(filePath, checked.content);
             await logActivity(input.projectId, "code", "Wrote file", filePath);
+            // Surfaces it in the Files tab straight away, rather than at the
+            // end of the run when the fragment is finally created.
+            await recordLiveFile(input.projectId, filePath, checked.content);
             return { path: filePath, content: checked.content };
           } catch (e) {
             return "Error: " + e;

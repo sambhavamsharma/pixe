@@ -903,7 +903,8 @@ export const ProjectScalarFieldEnum = {
   repoUrl: 'repoUrl',
   baseBranch: 'baseBranch',
   createdAt: 'createdAt',
-  updatedAt: 'updatedAt'
+  updatedAt: 'updatedAt',
+  liveFiles: 'liveFiles'
 } as const
 
 export type ProjectScalarFieldEnum = (typeof ProjectScalarFieldEnum)[keyof typeof ProjectScalarFieldEnum]

@@ -7,6 +7,7 @@ import {
 } from "@/lib/key-pool";
 import { resolveProviderConfig } from "@/lib/providers";
 import { installProviderThrottle } from "@/lib/provider-throttle";
+import { clearLiveFiles, withRunContext } from "@/lib/run-context";
 import { runAgentTask } from "./run-task";
 import { runChatTask } from "./run-chat-task";
 import { runWebsiteTask } from "./run-website-task";
@@ -42,6 +43,10 @@ export async function runProjectTask(input: {
   // Pace provider calls and retry rate limits before any model runs.
   installProviderThrottle();
 
+  // Last run's files are not this run's; the Files tab would otherwise open on
+  // stale contents while the new build is still starting.
+  await clearLiveFiles(input.projectId);
+
   const project = await prisma.project.findUnique({
     where: { id: input.projectId },
     select: { mode: true, userId: true },
@@ -74,7 +79,11 @@ export async function runProjectTask(input: {
       });
     }
 
-    lastResult = await runner(input);
+    // Tags every provider call made inside, so the throttle can report a
+    // retry against the right project. The runners return different shapes, so
+    // the union is collapsed here - the caller treats it as unknown anyway.
+    const run = runner as (i: typeof input) => Promise<unknown>;
+    lastResult = await withRunContext(input.projectId, () => run(input));
 
     if (!isProviderRejection(lastResult)) {
       if (apiKey) markKeyOk(apiKey);

@@ -11,6 +11,8 @@
  * everything else passes straight through untouched.
  */
 
+import { noteActivity } from "./run-context";
+
 const MIN_INTERVAL_MS = Number(process.env.PROVIDER_MIN_INTERVAL_MS ?? 4500);
 const MAX_RETRIES = Number(process.env.PROVIDER_MAX_RETRIES ?? 4);
 const MAX_BACKOFF_MS = 60_000;
@@ -98,17 +100,23 @@ export function installProviderThrottle(): void {
         const res = await original(input, init);
 
         /*
-         * Some providers answer a refusal with a status and NO body - Shakti
-         * Studio returns a bare 402 when the account cannot afford the request.
-         * agent-kit does not check res.ok, it just calls .json(), so an empty
-         * body surfaced as "Unexpected end of JSON input" and told the user
-         * nothing. Turn it into the shape the runners already read.
+         * Some providers answer with NO body at all - Shakti Studio returns a
+         * bare 402 when the account cannot afford the request, and an empty
+         * 200 is possible too. agent-kit does not check res.ok, it just calls
+         * .json(), so either one surfaced as "Unexpected end of JSON input",
+         * which tells the user nothing about what actually happened.
+         *
+         * Checked on every status, not just failures, because the empty body
+         * is the problem regardless of what precedes it. The message carries
+         * "status code: NNN" because that is the shape the runners parse to
+         * turn a 402 into "out of credits".
          */
-        if (!res.ok) {
+        {
           const body = await res.clone().text();
           if (!body.trim()) {
             throw new Error(
-              `The model provider returned status code: ${res.status} with an empty response.`,
+              `The model provider returned an empty response (status code: ${res.status}). ` +
+                `Check the endpoint and model in Settings — the Test connection button explains what is wrong.`,
             );
           }
         }
@@ -122,6 +130,12 @@ export function installProviderThrottle(): void {
         console.warn(
           `[throttle] 429 from provider, retrying in ${Math.round(wait / 1000)}s ` +
             `(attempt ${attempt}/${MAX_RETRIES})`
+        );
+        // Silent retries read as a hang. Say so in the feed the user is watching.
+        void noteActivity(
+          "retry",
+          `Rate limited — retrying in ${Math.round(wait / 1000)}s`,
+          `Attempt ${attempt} of ${MAX_RETRIES}`,
         );
         await sleep(wait);
       }

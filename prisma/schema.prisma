@@ -35,6 +35,12 @@ model Project {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
+  // Files the agent has written so far in the run that is happening right now,
+  // as a JSON object of path -> contents. A Fragment only exists once the run
+  // finishes, so without this the Files tab has nothing to show for the several
+  // minutes a build takes. Cleared at the start of each run.
+  liveFiles String?
+
   messages Message[]
 }
 

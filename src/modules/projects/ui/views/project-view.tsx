@@ -18,6 +18,7 @@ import {
     Code2Icon,
     EyeIcon,
     GitPullRequestIcon,
+    Loader2Icon,
     PanelLeftIcon,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -25,7 +26,7 @@ import { FileExplorer } from "@/components/file-explorer"
 import { UserControl } from "@/components/user-components";
 import { SettingsDialog } from "@/modules/settings/ui/settings-dialog";
 import { useMediaQuery } from "@/hooks/use-media-query";
-import { useSuspenseQuery } from "@tanstack/react-query";
+import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { useTRPC } from "@/trpc/client";
 import { ErrorBoundary } from "react-error-boundary";
 
@@ -63,6 +64,26 @@ export const ProjectView = ({ projectId }: Props) => {
     // group's sizing, so on narrow screens the sidebar must not be rendered.
     const isWide = useMediaQuery("(min-width: 1024px)");
     const showSidebar = isWide && sidebarOpen;
+
+    /*
+     * Files written by the run that is happening now. A Fragment only appears
+     * once the run finishes, so without this the Files tab is empty for the
+     * several minutes a build takes. Polled at the same cadence as the
+     * activity feed, and stops once the fragment lands.
+     */
+    const { data: live } = useQuery({
+        ...trpc.projects.liveFiles.queryOptions({ projectId }),
+        refetchInterval: activeFragment ? false : 1500,
+        enabled: !isChat,
+    });
+
+    const liveFiles = live?.files ?? {};
+    const fragmentFiles = activeFragment?.files as
+        | Record<string, string>
+        | undefined;
+    // The finished fragment wins; live files fill the gap before it exists.
+    const filesToShow = fragmentFiles ?? liveFiles;
+    const showingLive = !fragmentFiles && Object.keys(liveFiles).length > 0;
 
     /**
      * The collapse toggle belongs at the top-left corner of the window, next to
@@ -183,10 +204,22 @@ export const ProjectView = ({ projectId }: Props) => {
                             ))}
                     </TabsContent>
                     <TabsContent value="code" className="min-h-0 flex-1">
-                        {!!activeFragment?.files && (
-                            <FileExplorer
-                                files={activeFragment.files as { [path: string]: string }}
-                            />
+                        {Object.keys(filesToShow).length > 0 ? (
+                            <div className="flex h-full flex-col">
+                                {showingLive && (
+                                    <p className="flex items-center gap-2 border-b px-3 py-1.5 text-xs text-muted-foreground">
+                                        <Loader2Icon className="size-3 animate-spin" />
+                                        Writing files — {Object.keys(liveFiles).length} so far
+                                    </p>
+                                )}
+                                <div className="min-h-0 flex-1">
+                                    <FileExplorer files={filesToShow} />
+                                </div>
+                            </div>
+                        ) : (
+                            <p className="p-4 text-sm text-muted-foreground">
+                                No files yet. They appear here as the agent writes them.
+                            </p>
                         )}
                     </TabsContent>
                 </Tabs>
