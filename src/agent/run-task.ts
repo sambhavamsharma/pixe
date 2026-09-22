@@ -1,6 +1,4 @@
 import {
-  anthropic,
-  openai,
   createAgent,
   createTool,
   createNetwork,
@@ -8,6 +6,7 @@ import {
   type Message,
   createState,
 } from "@inngest/agent-kit";
+import { makeModelFactory } from "@/lib/model";
 import { z } from "zod";
 
 import { lastAssistantTextMessageContent } from "@/inngest/utils";
@@ -34,7 +33,6 @@ import prisma from "@/lib/db";
 import { checkFileContent } from "@/lib/file-content";
 import {
   resolveProviderConfig,
-  type ResolvedProviderConfig,
 } from "@/lib/providers";
 import fs from "node:fs/promises";
 
@@ -74,30 +72,6 @@ const capturePhase = (
 // Each turn is one LLM call, so this bounds both run time and spend.
 const AGENT_MAX_ITER = Number(process.env.AGENT_MAX_ITER ?? 20);
 
-type OpenAiParams = NonNullable<Parameters<typeof openai>[0]["defaultParameters"]>;
-
-const makeModelFactory = (config: ResolvedProviderConfig) => {
-  return (
-    modelId: string = config.codingModel,
-    temperature = 0.1,
-    maxTokens = 8192,
-  ) =>
-    config.provider === "anthropic"
-      ? anthropic({
-          model: modelId,
-          apiKey: config.apiKey || undefined,
-          defaultParameters: { max_tokens: maxTokens, temperature },
-        })
-      : openai({
-          model: modelId,
-          baseUrl: config.baseUrl,
-          apiKey: config.apiKey,
-          defaultParameters: {
-            temperature,
-            max_tokens: maxTokens,
-          } as unknown as OpenAiParams,
-        });
-};
 
 const parseAgentOutput = (value: Message) => {
   const output = (value as any)[0];

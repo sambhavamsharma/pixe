@@ -1,30 +1,11 @@
-import { anthropic, openai, createAgent, type Message } from "@inngest/agent-kit";
+import { createAgent, type Message } from "@inngest/agent-kit";
+import { makeModel } from "@/lib/model";
 
 import prisma from "@/lib/db";
 import { CHAT_PROMPT } from "@/prompt-chat";
 import {
   resolveProviderConfig,
-  type ResolvedProviderConfig,
 } from "@/lib/providers";
-
-type OpenAiParams = NonNullable<Parameters<typeof openai>[0]["defaultParameters"]>;
-
-const makeModel = (config: ResolvedProviderConfig, maxTokens = 2048) =>
-  config.provider === "anthropic"
-    ? anthropic({
-        model: config.reasoningModel,
-        apiKey: config.apiKey || undefined,
-        defaultParameters: { max_tokens: maxTokens, temperature: 0.7 },
-      })
-    : openai({
-        model: config.reasoningModel,
-        baseUrl: config.baseUrl,
-        apiKey: config.apiKey,
-        defaultParameters: {
-          temperature: 0.7,
-          max_tokens: maxTokens,
-        } as unknown as OpenAiParams,
-      });
 
 const parseOutput = (output: Message[]): string => {
   const parts: string[] = [];

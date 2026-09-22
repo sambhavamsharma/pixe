@@ -1,0 +1,23 @@
+# Pixe's local coding model.
+#
+# Ollama serves every model with a 4096-token context by default, regardless of
+# what the model itself supports (qwen3 supports 40960). Pixe's build prompts are
+# ~5000 tokens before the conversation even starts, so on the default the system
+# prompt is silently TRUNCATED — the tool instructions fall off the front and the
+# agent answers in prose instead of calling tools. That failure is invisible: no
+# error, just an agent that writes nothing.
+#
+# 8192 is chosen to fit a 6GB card ENTIRELY on the GPU (~2.5GB weights +
+# ~1.2GB KV cache). At 16384 the same model spilled 21% to CPU and a single
+# turn took over 10 minutes. Raise it only if you have more VRAM, and check with
+# `ollama ps` that PROCESSOR still reads 100% GPU.
+FROM qwen3:4b
+
+PARAMETER num_ctx 8192
+
+# Thinking is left ON deliberately. Ollama can switch it off with
+# reasoning_effort: "none", but with thinking off qwen3 writes its reasoning
+# into the reply and frequently never emits the tool call — measured 0/3 on a
+# prompt that scores 3/3 with thinking on. The reasoning is what gets it to the
+# call, so we keep it and budget tokens for it instead (see src/lib/model.ts).
+PARAMETER temperature 0.1

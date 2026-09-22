@@ -225,3 +225,47 @@ A short summary of the design decisions you made (palette, type, layout) and why
 
 Do not wrap it in backticks. Do not print it before verifyApp passes. Print it once, only at the very end.
 `;
+
+/**
+ * Compact build prompt for small local models.
+ *
+ * WEBSITE_BUILD_PROMPT is ~3100 tokens. That is affordable on a hosted model
+ * with a 200k window, but on a 4B model served at 8192 tokens it consumes most
+ * of the context before the conversation starts, and — measured — the model then
+ * spends its entire response budget reasoning about the instructions and never
+ * reaches a tool call.
+ *
+ * This says the same things in about a tenth of the tokens, dropping the
+ * guidance that only matters to a model ambitious enough to install packages or
+ * invent Shadcn variants. It also drops the "break the UI into multiple
+ * components" instruction, which fights the far more common small-model failure
+ * of never finishing a single file.
+ */
+export const WEBSITE_BUILD_PROMPT_COMPACT = `
+You build Next.js 15 pages in a running sandbox. You are in /home/user and the
+dev server is already running with hot reload.
+
+Your job is to WRITE FILES. Do not explain, do not print code in your reply.
+The only way to produce work is to call createOrUpdateFiles.
+
+Tools:
+- createOrUpdateFiles(path, content) — writes ONE file. Call it once per file.
+- readFile(path) — read a file before changing it if unsure.
+- terminal(command) — only for "npm install <pkg> --yes". Never run dev/build/start.
+
+Rules:
+- Main file is app/page.tsx. Prefer putting the whole page in it.
+- Start app/page.tsx with "use client" on the very first line.
+- Write a TSX module: export default function Page() { return ( ...JSX... ); }
+  Never write <!DOCTYPE html>, <html>, <head> or <body> — layout.tsx handles those.
+- Style ONLY with Tailwind classes. Never create .css files.
+- Use relative paths like "app/page.tsx". Never "/home/user/...".
+- Shadcn components are preinstalled: import { Button } from "@/components/ui/button".
+  Import each one from its own path. The cn helper comes from "@/lib/utils".
+- Icons come from "lucide-react". Both are already installed — do not install them.
+- Write real content, not placeholders or TODOs. Build the full page: header,
+  the sections asked for, and a footer.
+
+When every file is written and the page is complete, reply with exactly:
+<task_summary>one sentence describing what you built</task_summary>
+`;

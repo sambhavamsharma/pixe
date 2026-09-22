@@ -44,12 +44,12 @@ export const PROVIDER_INFO: Record<ProviderId, ProviderInfo> = {
     local: true,
     needsApiKey: false,
     defaultBaseUrl: "http://localhost:11434/v1",
-    hint: 'Pull models with "ollama pull <model>" first. The model must emit structured tool calls — llama3.1 does; qwen2.5-coder does NOT (it prints them as text).',
-    recommended: ["llama3.1:8b", "llama3.1:70b", "qwen3:4b"],
+    hint: 'Build it with "ollama create pixe-qwen3:4b -f ollama/pixe-qwen3-4b.Modelfile". The Modelfile sets the context window — on the Ollama 4096 default the build prompt is silently truncated and the agent writes nothing. The model must also emit structured tool calls: the qwen3 family and llama3.1 do, qwen2.5-coder does NOT (it prints them as text).',
+    recommended: ["pixe-qwen3:4b", "qwen3:8b", "llama3.1:8b"],
     defaults: {
-      reasoning: "llama3.1:8b",
-      coding: "llama3.1:8b",
-      utility: "llama3.1:8b",
+      reasoning: "pixe-qwen3:4b",
+      coding: "pixe-qwen3:4b",
+      utility: "pixe-qwen3:4b",
     },
   },
   openrouter: {

@@ -1,6 +1,4 @@
 import {
-  anthropic,
-  openai,
   createAgent,
   createTool,
   createNetwork,
@@ -8,6 +6,7 @@ import {
   type Message,
   createState,
 } from "@inngest/agent-kit";
+import { makeModelFactory } from "@/lib/model";
 import { getSandbox, lastAssistantTextMessageContent } from "@/inngest/utils";
 import {
   createSandbox,
@@ -18,14 +17,16 @@ import { z } from "zod";
 import { RESPONSE_PROMPT, TITLE_PROMPT } from "@/prompt";
 import {
   WEBSITE_BUILD_PROMPT,
+  WEBSITE_BUILD_PROMPT_COMPACT,
   WEBSITE_DESIGN_PROMPT,
   WEBSITE_PLAN_PROMPT,
 } from "@/prompt-website";
 import prisma from "@/lib/db";
 import { checkFileContent } from "@/lib/file-content";
 import {
+  PROVIDER_INFO,
   resolveProviderConfig,
-  type ResolvedProviderConfig,
+  type ProviderId,
 } from "@/lib/providers";
 
 
@@ -56,8 +57,6 @@ const PLAN_ATTEMPT_LIMIT = 2;
 //
 // Note: the coder and designer lean heavily on tool calling, so a local model
 // must support it (e.g. qwen2.5-coder, llama3.1).
-type OpenAiParams = NonNullable<Parameters<typeof openai>[0]["defaultParameters"]>;
-
 // How many agent turns a single run may take before giving up. Each turn is one
 // LLM call, so this is the main lever on run duration and on how hard we hit a
 // provider's rate limits. Rate-limited (429) turns make no progress, so a high
@@ -76,33 +75,6 @@ const ENABLE_DESIGN_PASS =
 const ENABLE_PLAN_PASS =
   (process.env.ENABLE_PLAN_PASS ?? "true") !== "false";
 
-const makeModelFactory = (config: ResolvedProviderConfig) => {
-  return (
-    modelId: string = config.codingModel,
-    temperature = 0.1,
-    maxTokens = 8192,
-  ) =>
-    config.provider === "anthropic"
-      ? anthropic({
-          model: modelId,
-          apiKey: config.apiKey || undefined,
-          defaultParameters: { max_tokens: maxTokens, temperature },
-        })
-      : openai({
-          model: modelId,
-          baseUrl: config.baseUrl,
-          apiKey: config.apiKey,
-          // max_tokens is the token-limit parameter every OpenAI-compatible
-          // backend we target accepts (Ollama, OpenRouter, Foundry Local).
-          // OpenRouter in particular does NOT accept OpenAI's newer
-          // max_completion_tokens, which is all the SDK types expose —
-          // hence the cast.
-          defaultParameters: {
-            temperature,
-            max_tokens: maxTokens,
-          } as unknown as OpenAiParams,
-        });
-};
 
 /** Record a step so the UI can show live progress (best effort). */
 const logActivity = async (
@@ -202,6 +174,10 @@ export async function runWebsiteTask(input: {
 
     const model = makeModelFactory({ ...publicConfig, apiKey });
     const { reasoningModel, codingModel, utilityModel } = publicConfig;
+
+    // Small local models need the compact prompt; see below.
+    const isLocalProvider =
+      PROVIDER_INFO[publicConfig.provider as ProviderId]?.local ?? false;
 
     await step.run("start-activity", async () => {
       await prisma.activityEvent.deleteMany({ where: { projectId: input.projectId } });
@@ -500,7 +476,11 @@ stderr: ${buffers.stderr}`,
     const codeAgent = createAgent<AgentState>({
       name: "code-agent",
       description: "An expert coding agent",
-      system: WEBSITE_BUILD_PROMPT,
+      // Local providers run small models in a small window; the full prompt
+      // alone would fill it. See WEBSITE_BUILD_PROMPT_COMPACT.
+      system: isLocalProvider
+        ? WEBSITE_BUILD_PROMPT_COMPACT
+        : WEBSITE_BUILD_PROMPT,
       model: model(codingModel, 0.1),
       tools: [terminalTool, createOrUpdateFilesTool, readFileTool, verifyAppTool],
       lifecycle: {
