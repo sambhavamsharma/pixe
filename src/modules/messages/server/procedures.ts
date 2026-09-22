@@ -1,4 +1,4 @@
-import { runAgentTask } from "@/agent/run-task";
+import { runProjectTask } from "@/agent";
 import { prisma } from "@/lib/db"
 import { consumeCredits } from "@/lib/usage";
 import { createTRPCRouter, protectedProcedure } from "@/trpc/init"
@@ -76,7 +76,7 @@ export const messagesRouter = createTRPCRouter({
 
             // Run the agent in the background; the client follows progress via
             // the activity feed and the messages list, so we do not await it.
-            void runAgentTask({
+            void runProjectTask({
                 projectId: input.projectId,
                 value: input.value,
             }).catch((e) => console.error("agent task failed", e));

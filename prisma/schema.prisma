@@ -14,13 +14,19 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
-// A project is a repository the agent works on. Its sandbox workspace is a
-// clone of repoUrl that persists across messages, so follow-up requests build
-// on the previous change instead of starting from scratch.
+// A project runs in one of two modes:
+//
+//   "repo"    — the agent works on an existing Git repository. Its workspace is
+//               a clone of repoUrl that persists across messages, so follow-up
+//               requests build on the previous change.
+//   "website" — the agent builds a new Next.js app from scratch in a sandbox
+//               and serves it for live preview.
 model Project {
   id String @id @default(uuid())
   name String
   userId String
+
+  mode String @default("repo")
 
   repoUrl String?
   baseBranch String @default("main")
@@ -56,11 +62,15 @@ model Fragment {
   message Message @relation(fields: [messageId], references: [id], onDelete: Cascade)
 
   title String
-  // Changed file contents, keyed by repo-relative path.
+  // Generated/changed file contents, keyed by path.
   files Json
-  // Unified diff against the base branch.
+
+  // Repo mode: the unified diff and the branch it lives on.
   diff String @default("")
   branch String?
+
+  // Website mode: URL of the running preview.
+  sandboxUrl String?
 
   checksPassed Boolean?
   checksOutput String?

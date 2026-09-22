@@ -1,4 +1,4 @@
-import { runAgentTask } from "@/agent/run-task";
+import { runProjectTask } from "@/agent";
 import { prisma } from "@/lib/db"
 import { consumeCredits } from "@/lib/usage";
 import { createTRPCRouter, protectedProcedure } from "@/trpc/init"
@@ -76,15 +76,21 @@ export const projectsRouter = createTRPCRouter({
                 value: z.string()
                     .min(1, { message: "Value is required" })
                     .max(10000, { message: "Value is too long" }),
-                repoUrl: z.string()
-                    .min(1, { message: "A repository URL is required" })
-                    .max(500)
-                    .refine(
-                        (v) => { const t = v.trim(); return t.startsWith("http") || t.startsWith("git@"); },
-                        { message: "Enter an https:// or git@ repository URL" }
-                    ),
+                mode: z.enum(["repo", "website"]).default("repo"),
+                // Only required in repo mode; website mode builds from scratch.
+                repoUrl: z.string().max(500).optional(),
                 baseBranch: z.string().max(200).optional(),
-            }),
+            }).refine(
+                (v) => {
+                    if (v.mode !== "repo") return true;
+                    const t = (v.repoUrl ?? "").trim();
+                    return t.startsWith("http") || t.startsWith("git@");
+                },
+                {
+                    path: ["repoUrl"],
+                    message: "Enter an https:// or git@ repository URL",
+                },
+            ),
         )
         .mutation(async ({ input,ctx }) => {
 
@@ -105,8 +111,12 @@ export const projectsRouter = createTRPCRouter({
             const createdProject = await prisma.project.create({
                 data: {
                     userId: ctx.auth.userId,
-                    name: repoName(input.repoUrl) ?? generateSlug(2, { format: "kebab" }),
-                    repoUrl: input.repoUrl.trim(),
+                    name:
+                        (input.mode === "repo"
+                            ? repoName(input.repoUrl ?? "")
+                            : null) ?? generateSlug(2, { format: "kebab" }),
+                    mode: input.mode,
+                    repoUrl: input.mode === "repo" ? input.repoUrl?.trim() : null,
                     baseBranch: input.baseBranch?.trim() || "main",
                     messages: {
                         create: {
@@ -120,7 +130,7 @@ export const projectsRouter = createTRPCRouter({
 
             // Run the agent in the background; the client follows progress via
             // the activity feed and the messages list, so we do not await it.
-            void runAgentTask({
+            void runProjectTask({
                 projectId: createdProject.id,
                 value: input.value,
             }).catch((e) => console.error("agent task failed", e));

@@ -18,20 +18,19 @@ import { PROJECT_TEMPLATES } from "../../constants";
 import { useClerk } from "@clerk/nextjs";
 
 const formSchema = z.object({
-    repoUrl: z.string()
-        .min(1, { message: "A repository URL is required" })
-        .max(500)
-        .refine(
-            (v) => {
-                const t = v.trim();
-                return t.startsWith("http") || t.startsWith("git@");
-            },
-            { message: "Enter an https:// or git@ repository URL" }
-        ),
+    mode: z.enum(["repo", "website"]),
+    repoUrl: z.string().max(500).optional(),
     value: z.string()
-        .min(1, { message: "Describe the change you want" })
+        .min(1, { message: "Describe what you want" })
         .max(10000, { message: "Value is too long" }),
-});
+}).refine(
+    (v) => {
+        if (v.mode !== "repo") return true;
+        const t = (v.repoUrl ?? "").trim();
+        return t.startsWith("http") || t.startsWith("git@");
+    },
+    { path: ["repoUrl"], message: "Enter an https:// or git@ repository URL" },
+);
 
 export const ProjectForm = () => {
     const router = useRouter();
@@ -41,6 +40,7 @@ export const ProjectForm = () => {
     const form = useForm<z.infer<typeof formSchema>> ({
         resolver: zodResolver(formSchema),
         defaultValues: {
+            mode: "repo",
             repoUrl: "",
             value: "",
         }
@@ -70,6 +70,7 @@ export const ProjectForm = () => {
 
     const onSubmit = async (values: z.infer<typeof formSchema>) => {
         await createProject.mutateAsync({
+            mode: values.mode,
             repoUrl: values.repoUrl,
             value: values.value,
         });
@@ -82,6 +83,8 @@ export const ProjectForm = () => {
             shouldValidate: true,
         })
     }
+
+    const mode = form.watch("mode");
 
     const [isFocused, setIsFocused] = useState(false);
     const showUsage = false;
@@ -98,20 +101,46 @@ export const ProjectForm = () => {
                     isFocused && "shadow-xs",
                 )}
             >
-                <FormField
-                    control={form.control}
-                    name="repoUrl"
-                    render={({ field }) => (
-                        <input
-                            {...field}
+                <div className="flex items-center gap-1 pt-3 pb-1">
+                    {([
+                        ["repo", "Edit a repo"],
+                        ["website", "Build a website"],
+                    ] as const).map(([value, label]) => (
+                        <button
+                            key={value}
+                            type="button"
                             disabled={isPending}
-                            spellCheck={false}
-                            autoComplete="off"
-                            className="w-full pt-4 pb-1 bg-transparent border-none outline-none font-mono text-sm text-muted-foreground placeholder:text-muted-foreground/60"
-                            placeholder="https://github.com/owner/repo"
-                        />
-                    )}
-                />
+                            onClick={() =>
+                                form.setValue("mode", value, { shouldValidate: true })
+                            }
+                            className={cn(
+                                "text-xs px-2.5 py-1 rounded-md transition-colors",
+                                mode === value
+                                    ? "bg-background text-foreground shadow-xs"
+                                    : "text-muted-foreground hover:text-foreground",
+                            )}
+                        >
+                            {label}
+                        </button>
+                    ))}
+                </div>
+
+                {mode === "repo" && (
+                    <FormField
+                        control={form.control}
+                        name="repoUrl"
+                        render={({ field }) => (
+                            <input
+                                {...field}
+                                disabled={isPending}
+                                spellCheck={false}
+                                autoComplete="off"
+                                className="w-full pt-1 pb-2 bg-transparent border-none outline-none font-mono text-sm text-muted-foreground placeholder:text-muted-foreground/60"
+                                placeholder="https://github.com/owner/repo"
+                            />
+                        )}
+                    />
+                )}
                 <div className="border-t -mx-4" />
                 <FormField
                     control={form.control}
@@ -125,7 +154,11 @@ export const ProjectForm = () => {
                             minRows={2}
                             maxRows={8}
                             className="pt-4 resize-none border-none w-full outline-none bg-transparent"
-                            placeholder="What should the agent change in this repo?"
+                            placeholder={
+                                mode === "repo"
+                                    ? "What should the agent change in this repo?"
+                                    : "What would you like to build?"
+                            }
                             onKeyDown={(e) => {
                                 if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
                                     e.preventDefault();

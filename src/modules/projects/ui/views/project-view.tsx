@@ -11,8 +11,9 @@ import { Suspense, useState } from "react";
 import { Fragment } from "@/generated/client";
 import { ProjectHeader } from "../components/project-header";
 import { ChangeView } from "../components/change-view";
+import { PreviewView } from "../components/preview-view";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Code2Icon, CrownIcon, GitPullRequestIcon } from "lucide-react";
+import { Code2Icon, CrownIcon, EyeIcon, GitPullRequestIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import Link from "next/link";
 import { CodeView } from "@/components/code-view/";
@@ -20,6 +21,8 @@ import { FileExplorer } from "@/components/file-explorer"
 import { UserControl } from "@/components/user-components";
 import { SettingsDialog } from "@/modules/settings/ui/settings-dialog";
 import { useAuth } from "@clerk/nextjs";
+import { useSuspenseQuery } from "@tanstack/react-query";
+import { useTRPC } from "@/trpc/client";
 import { ErrorBoundary } from "react-error-boundary";
 
 interface Props {
@@ -27,6 +30,12 @@ interface Props {
 };
 
 export const ProjectView = ({ projectId }: Props) => {
+    const trpc = useTRPC();
+    const { data: project } = useSuspenseQuery(
+        trpc.projects.getOne.queryOptions({ id: projectId })
+    );
+    const isWebsite = project.mode === "website";
+
     const { has } = useAuth();
     const hasProAccess = has?.({ plan: "pro" });
     const isFreeTier = has?.({ plan: "free_user"})
@@ -67,7 +76,8 @@ export const ProjectView = ({ projectId }: Props) => {
                         <div className="w-full flex items-center p-2 border-b gap-x-2">
                             <TabsList className="h-8 p-0 border rounded-md">
                                 <TabsTrigger value="diff" className="rounded-md">
-                                    <GitPullRequestIcon /> <span>Diff</span>
+                                    {isWebsite ? <EyeIcon /> : <GitPullRequestIcon />}{" "}
+                                    <span>{isWebsite ? "Preview" : "Diff"}</span>
                                 </TabsTrigger>
                                 <TabsTrigger value="code" className="rounded-md">
                                     <Code2Icon /> <span>Files</span>
@@ -86,7 +96,12 @@ export const ProjectView = ({ projectId }: Props) => {
                             </div>
                         </div>
                         <TabsContent value="diff">
-                            {!!activeFragment && <ChangeView data={activeFragment} />}
+                            {!!activeFragment &&
+                                (isWebsite ? (
+                                    <PreviewView data={activeFragment} />
+                                ) : (
+                                    <ChangeView data={activeFragment} />
+                                ))}
                         </TabsContent>
                         <TabsContent value="code" className="min-h-0">
                             {!!activeFragment?.files && (
