@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { useClerk, SignedIn } from "@clerk/nextjs";
@@ -88,6 +88,7 @@ export const HeroComposer = () => {
   const [linkDraft, setLinkDraft] = useState("");
   const [uploading, setUploading] = useState(false);
   const [dragging, setDragging] = useState(false);
+  const [lightbox, setLightbox] = useState<Attachment | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
 
   // Only signed-in users have settings, so this quietly stays absent otherwise.
@@ -113,8 +114,20 @@ export const HeroComposer = () => {
   const repoOk = mode !== "repo" || isRepoUrl(repoUrl);
   const canSubmit = value.trim().length > 0 && repoOk && !isPending;
 
-  const removeAttachment = (id: string) =>
+  const removeAttachment = (id: string) => {
     setAttachments((list) => list.filter((a) => a.id !== id));
+    setLightbox((open) => (open?.id === id ? null : open));
+  };
+
+  // Escape closes the expanded image, which is what everyone reaches for first.
+  useEffect(() => {
+    if (!lightbox) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setLightbox(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [lightbox]);
 
   /**
    * One path for every way an image can arrive - the picker, a paste, or a
@@ -190,6 +203,7 @@ export const HeroComposer = () => {
   const placeholder = useTypewriter(PROMPTS[mode], value.length === 0 && !isPending);
 
   return (
+    <>
     <form
       className={`card${dragging ? " card-drop" : ""}`}
       onSubmit={(e) => {
@@ -246,28 +260,47 @@ export const HeroComposer = () => {
 
         {attachments.length > 0 && (
           <ul className="attached">
-            {attachments.map((a) => (
-              <li key={a.id} className="attached-item">
-                {a.kind === "image" ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img src={a.url} alt="" className="attached-thumb" />
-                ) : (
+            {attachments.map((a) =>
+              a.kind === "image" ? (
+                // An image shows itself. A filename chip told you nothing about
+                // what you had actually attached.
+                <li key={a.id} className="attached-tile">
+                  <button
+                    type="button"
+                    className="attached-open"
+                    aria-label={`Expand ${a.label}`}
+                    onClick={() => setLightbox(a)}
+                  >
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={a.url} alt={a.label} />
+                  </button>
+                  <button
+                    type="button"
+                    className="attached-remove"
+                    aria-label={`Remove ${a.label}`}
+                    onClick={() => removeAttachment(a.id)}
+                  >
+                    ×
+                  </button>
+                </li>
+              ) : (
+                <li key={a.id} className="attached-item">
                   <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
                     <path d="M6.9 9.1a2.9 2.9 0 0 0 4.1 0l2.2-2.2A2.9 2.9 0 0 0 9.1 2.8L7.9 4a.8.8 0 0 0 1.1 1.1l1.2-1.2a1.3 1.3 0 0 1 1.9 1.9L9.9 8a1.3 1.3 0 0 1-1.9 0A.8.8 0 0 0 6.9 9.1Z" />
                     <path d="M9.1 6.9a2.9 2.9 0 0 0-4.1 0L2.8 9.1a2.9 2.9 0 0 0 4.1 4.1L8.1 12A.8.8 0 0 0 7 10.9l-1.2 1.2a1.3 1.3 0 0 1-1.9-1.9L6.1 8a1.3 1.3 0 0 1 1.9 0A.8.8 0 0 0 9.1 6.9Z" />
                   </svg>
-                )}
-                <span className="attached-name">{a.label}</span>
-                <button
-                  type="button"
-                  className="attached-x"
-                  aria-label={`Remove ${a.label}`}
-                  onClick={() => removeAttachment(a.id)}
-                >
-                  ×
-                </button>
-              </li>
-            ))}
+                  <span className="attached-name">{a.label}</span>
+                  <button
+                    type="button"
+                    className="attached-x"
+                    aria-label={`Remove ${a.label}`}
+                    onClick={() => removeAttachment(a.id)}
+                  >
+                    ×
+                  </button>
+                </li>
+              ),
+            )}
           </ul>
         )}
       </div>
@@ -425,5 +458,36 @@ export const HeroComposer = () => {
         </div>
       </div>
     </form>
+
+    {lightbox && (
+      /*
+       * Fixed, so it is not a flex item of .hero and cannot disturb the
+       * composition behind it. The backdrop closes on click; the image stops
+       * the click so hitting the picture itself does not dismiss it.
+       */
+      <div
+        className="lightbox"
+        role="dialog"
+        aria-modal="true"
+        aria-label={lightbox.label}
+        onClick={() => setLightbox(null)}
+      >
+        <button
+          type="button"
+          className="lightbox-close"
+          aria-label="Close"
+          onClick={() => setLightbox(null)}
+        >
+          ×
+        </button>
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src={lightbox.url}
+          alt={lightbox.label}
+          onClick={(e) => e.stopPropagation()}
+        />
+      </div>
+    )}
+    </>
   );
 };
