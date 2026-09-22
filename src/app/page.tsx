@@ -500,6 +500,18 @@ body {
 
 .attach-action:hover { background: rgba(255, 255, 255, .10); color: #fff }
 
+.attach-note {
+  padding: 0 calc(8 * var(--u)) calc(2 * var(--u));
+  font-size: calc(8.2 * var(--u));
+  color: #75767A;
+}
+
+/* While a file is over the card, so the drop target is obvious. */
+.card-drop {
+  box-shadow: inset 0 0 0 1px rgba(244, 157, 112, .55),
+              0 calc(22 * var(--u)) calc(60 * var(--u)) rgba(0, 0, 0, .34);
+}
+
 .attach-link { display: flex; gap: calc(4 * var(--u)) }
 
 .attach-link input {

@@ -87,6 +87,7 @@ export const HeroComposer = () => {
   const [menuOpen, setMenuOpen] = useState(false);
   const [linkDraft, setLinkDraft] = useState("");
   const [uploading, setUploading] = useState(false);
+  const [dragging, setDragging] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
 
   // Only signed-in users have settings, so this quietly stays absent otherwise.
@@ -115,20 +116,37 @@ export const HeroComposer = () => {
   const removeAttachment = (id: string) =>
     setAttachments((list) => list.filter((a) => a.id !== id));
 
-  const onPickImage = async (file: File | undefined) => {
-    if (!file) return;
+  /**
+   * One path for every way an image can arrive - the picker, a paste, or a
+   * drop - so they cannot drift apart. Non-images are ignored rather than
+   * rejected loudly, since a paste usually carries text alongside the file.
+   */
+  const uploadImages = async (files: FileList | File[] | null | undefined) => {
+    const images = Array.from(files ?? []).filter((f) =>
+      f.type.startsWith("image/"),
+    );
+    if (!images.length) return;
+
     setMenuOpen(false);
     setUploading(true);
     try {
-      const body = new FormData();
-      body.append("file", file);
-      const res = await fetch("/api/uploads", { method: "POST", body });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data?.error ?? "Upload failed.");
-      setAttachments((list) => [
-        ...list,
-        { id: data.name, kind: "image", label: data.originalName, url: data.url },
-      ]);
+      for (const file of images) {
+        const body = new FormData();
+        body.append("file", file);
+        const res = await fetch("/api/uploads", { method: "POST", body });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data?.error ?? "Upload failed.");
+        setAttachments((list) => [
+          ...list,
+          {
+            id: data.name,
+            kind: "image",
+            // A pasted screenshot arrives as "image.png"; the type is more use.
+            label: data.originalName || `Pasted ${file.type.split("/")[1]}`,
+            url: data.url,
+          },
+        ]);
+      }
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Upload failed.");
     } finally {
@@ -173,10 +191,27 @@ export const HeroComposer = () => {
 
   return (
     <form
-      className="card"
+      className={`card${dragging ? " card-drop" : ""}`}
       onSubmit={(e) => {
         e.preventDefault();
         submit();
+      }}
+      onDragOver={(e) => {
+        // Only react to a file drag, not to text being dragged around.
+        if (!e.dataTransfer.types.includes("Files")) return;
+        e.preventDefault();
+        setDragging(true);
+      }}
+      onDragLeave={(e) => {
+        // Fires for children too, so ignore anything still inside the card.
+        if (e.currentTarget.contains(e.relatedTarget as Node)) return;
+        setDragging(false);
+      }}
+      onDrop={(e) => {
+        if (!e.dataTransfer.types.includes("Files")) return;
+        e.preventDefault();
+        setDragging(false);
+        uploadImages(e.dataTransfer.files);
       }}
     >
       <div className="composer-body">
@@ -188,6 +223,13 @@ export const HeroComposer = () => {
           minRows={1}
           maxRows={6}
           placeholder={placeholder}
+          onPaste={(e) => {
+            // Screenshots paste as files; let text paste through untouched.
+            const files = Array.from(e.clipboardData.files);
+            if (!files.some((f) => f.type.startsWith("image/"))) return;
+            e.preventDefault();
+            uploadImages(files);
+          }}
           onKeyDown={(e) => {
             // Enter sends, Shift+Enter starts a new line. isComposing guards
             // IME input, where Enter is picking a candidate, not submitting.
@@ -281,7 +323,7 @@ export const HeroComposer = () => {
             <button
               type="button"
               className="attach"
-              aria-label="Attach an image or link"
+              aria-label="Add files, photos or a link"
               aria-expanded={menuOpen}
               disabled={isPending || uploading}
               onClick={() => setMenuOpen((o) => !o)}
@@ -320,8 +362,10 @@ export const HeroComposer = () => {
                   className="attach-action"
                   onClick={() => fileInput.current?.click()}
                 >
-                  Upload an image
+                  Add files or photos
                 </button>
+
+                <p className="attach-note">or paste / drop an image</p>
 
                 <div className="attach-link">
                   <input
@@ -347,9 +391,10 @@ export const HeroComposer = () => {
             <input
               ref={fileInput}
               type="file"
+              multiple
               accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"
               hidden
-              onChange={(e) => onPickImage(e.target.files?.[0])}
+              onChange={(e) => uploadImages(e.target.files)}
             />
           </div>
 

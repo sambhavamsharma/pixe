@@ -10,6 +10,8 @@ import {
   GitBranchIcon,
   GlobeIcon,
   MessageSquareIcon,
+  MoreHorizontalIcon,
+  PencilIcon,
   PlusIcon,
   Trash2Icon,
 } from "lucide-react";
@@ -25,6 +27,12 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Checkbox } from "@/components/ui/checkbox";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
 import { useTRPC } from "@/trpc/client";
@@ -96,6 +104,8 @@ export const ChatSidebar = ({ projectId }: Props) => {
   >(null);
   const [skipConfirm, setSkipConfirm] = useState(false);
   const [dontAskAgain, setDontAskAgain] = useState(false);
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [draftName, setDraftName] = useState("");
 
   // Read after mount: localStorage does not exist during SSR.
   useEffect(() => setSkipConfirm(readSkipConfirm()), []);
@@ -117,6 +127,35 @@ export const ChatSidebar = ({ projectId }: Props) => {
       onSettled: () => setPendingDelete(null),
     }),
   );
+
+  const rename = useMutation(
+    trpc.projects.rename.mutationOptions({
+      onSuccess: () => {
+        queryClient.invalidateQueries(trpc.projects.getMany.queryOptions());
+        // The header reads its name from this query, so it has to refetch too.
+        queryClient.invalidateQueries(
+          trpc.projects.getOne.queryOptions({ id: projectId }),
+        );
+      },
+      onError: (error) => toast.error(error.message),
+      onSettled: () => setRenamingId(null),
+    }),
+  );
+
+  const startRename = (id: string, name: string) => {
+    setDraftName(name);
+    setRenamingId(id);
+  };
+
+  const commitRename = (id: string, original: string) => {
+    const name = draftName.trim();
+    // Nothing to do if it was cleared or left alone.
+    if (!name || name === original) {
+      setRenamingId(null);
+      return;
+    }
+    rename.mutate({ id, name });
+  };
 
   const grouped = GROUPS.map((group) => ({
     group,
@@ -173,35 +212,83 @@ export const ChatSidebar = ({ projectId }: Props) => {
                     isActive ? "bg-accent" : "hover:bg-accent/50",
                   )}
                 >
-                  <Link
-                    href={`/projects/${project.id}`}
-                    title={project.name}
-                    className={cn(
-                      "flex min-w-0 flex-1 items-center gap-2 py-1.5 pl-2 pr-8 text-sm",
-                      isActive
-                        ? "text-accent-foreground"
-                        : "text-muted-foreground group-hover/item:text-foreground",
-                    )}
-                  >
-                    <Icon className="size-3.5 flex-none opacity-70" />
-                    <span className="truncate">{project.name}</span>
-                  </Link>
+                  {renamingId === project.id ? (
+                    <div className="flex min-w-0 flex-1 items-center gap-2 py-1 pl-2 pr-1">
+                      <Icon className="size-3.5 flex-none opacity-70" />
+                      <input
+                        autoFocus
+                        value={draftName}
+                        disabled={rename.isPending}
+                        onChange={(e) => setDraftName(e.target.value)}
+                        onFocus={(e) => e.target.select()}
+                        onBlur={() => commitRename(project.id, project.name)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.preventDefault();
+                            commitRename(project.id, project.name);
+                          }
+                          if (e.key === "Escape") {
+                            e.preventDefault();
+                            setRenamingId(null);
+                          }
+                        }}
+                        className="min-w-0 flex-1 rounded-md bg-background px-1.5 py-0.5 text-sm outline-none ring-1 ring-ring"
+                      />
+                    </div>
+                  ) : (
+                    <>
+                      <Link
+                        href={`/projects/${project.id}`}
+                        title={project.name}
+                        className={cn(
+                          "flex min-w-0 flex-1 items-center gap-2 py-1.5 pl-2 pr-8 text-sm",
+                          isActive
+                            ? "text-accent-foreground"
+                            : "text-muted-foreground group-hover/item:text-foreground",
+                        )}
+                      >
+                        <Icon className="size-3.5 flex-none opacity-70" />
+                        <span className="truncate">{project.name}</span>
+                      </Link>
 
-                  {/* Revealed on hover, and always reachable by keyboard. */}
-                  <button
-                    type="button"
-                    aria-label={`Delete ${project.name}`}
-                    onClick={() => {
-                      if (skipConfirm) {
-                        remove.mutate({ id: project.id });
-                        return;
-                      }
-                      setPendingDelete({ id: project.id, name: project.name });
-                    }}
-                    className="absolute right-1 inline-flex size-6 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity hover:bg-background/60 hover:text-destructive focus-visible:opacity-100 group-hover/item:opacity-100"
-                  >
-                    <Trash2Icon className="size-3.5" />
-                  </button>
+                      {/* Revealed on hover, and always reachable by keyboard. */}
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                          <button
+                            type="button"
+                            aria-label={`Actions for ${project.name}`}
+                            className="absolute right-1 inline-flex size-6 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity hover:bg-background/60 hover:text-foreground focus-visible:opacity-100 data-[state=open]:opacity-100 group-hover/item:opacity-100"
+                          >
+                            <MoreHorizontalIcon className="size-3.5" />
+                          </button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end" className="w-36">
+                          <DropdownMenuItem
+                            onSelect={() => startRename(project.id, project.name)}
+                          >
+                            <PencilIcon className="size-3.5" />
+                            Rename
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
+                            variant="destructive"
+                            onSelect={() => {
+                              if (skipConfirm) {
+                                remove.mutate({ id: project.id });
+                                return;
+                              }
+                              setPendingDelete({
+                                id: project.id,
+                                name: project.name,
+                              });
+                            }}
+                          >
+                            <Trash2Icon className="size-3.5" />
+                            Delete
+                          </DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    </>
+                  )}
                 </div>
               );
             })}

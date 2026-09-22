@@ -45,6 +45,29 @@ export const projectsRouter = createTRPCRouter({
 
         return existingproject;
     }),
+    rename: protectedProcedure
+    .input(z.object({
+        id: z.string().min(1, { message: "Id is required" }),
+        name: z.string().trim().min(1, { message: "Name cannot be empty" }).max(120),
+    }))
+    .mutation(async ({ input, ctx }) => {
+        const existing = await prisma.project.findUnique({
+            where: { id: input.id, userId: ctx.auth.userId },
+            select: { id: true, updatedAt: true },
+        });
+
+        if (!existing) {
+            throw new TRPCError({ code: "NOT_FOUND", message: "Project not found" });
+        }
+
+        return prisma.project.update({
+            where: { id: input.id },
+            // updatedAt is @updatedAt, so Prisma would bump it and renaming
+            // would jump the conversation up into "Today". Carrying the old
+            // value through keeps the list where the user left it.
+            data: { name: input.name, updatedAt: existing.updatedAt },
+        });
+    }),
     remove: protectedProcedure
     .input(z.object({
         id: z.string().min(1, { message: "Id is required" })
