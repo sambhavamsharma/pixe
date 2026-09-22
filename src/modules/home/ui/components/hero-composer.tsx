@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { useClerk, SignedIn } from "@clerk/nextjs";
@@ -24,18 +24,48 @@ const PLACEHOLDER: Record<Mode, string> = {
   repo: "What should the agent change in this repo?",
 };
 
+interface Attachment {
+  id: string;
+  kind: "image" | "link";
+  /** Shown on the chip. */
+  label: string;
+  /** What the agent is given. */
+  url: string;
+}
+
+const isHttpish = (value: string) => {
+  const v = value.trim();
+  return v.startsWith("http://") || v.startsWith("https://");
+};
+
 const isRepoUrl = (value: string) => {
   const v = value.trim();
   return v.startsWith("http") || v.startsWith("git@");
 };
 
 /**
+ * Appends attachments to the prompt.
+ *
+ * They ride along as text rather than as a separate field so every mode gets
+ * them without a schema change: the chat model can read a link, and the repo and
+ * website agents can fetch one with their own tools.
+ */
+const withAttachments = (value: string, items: Attachment[], origin: string) => {
+  if (!items.length) return value;
+  const lines = items.map((a) =>
+    a.kind === "image"
+      ? `- image: ${origin}${a.url} (${a.label})`
+      : `- link: ${a.url}`,
+  );
+  return `${value.trim()}\n\nAttachments:\n${lines.join("\n")}`;
+};
+
+/**
  * The landing composer.
  *
- * Replaces the mock card the hero shipped with: the chips are the three real
- * modes, the placeholder is a real textarea, and the send button creates a
- * project and navigates to it. Geometry is unchanged - the chip row and the
- * right cluster keep the measured positions from the hero CSS.
+ * The chips are the three real modes, the input is a real textarea, and the send
+ * button creates a project and navigates to it. Geometry comes from the hero
+ * CSS - the chip row and the right cluster keep their measured positions.
  */
 export const HeroComposer = () => {
   const router = useRouter();
@@ -46,6 +76,12 @@ export const HeroComposer = () => {
   const [mode, setMode] = useState<Mode>("chat");
   const [value, setValue] = useState("");
   const [repoUrl, setRepoUrl] = useState("");
+
+  const [attachments, setAttachments] = useState<Attachment[]>([]);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [linkDraft, setLinkDraft] = useState("");
+  const [uploading, setUploading] = useState(false);
+  const fileInput = useRef<HTMLInputElement>(null);
 
   // Only signed-in users have settings, so this quietly stays absent otherwise.
   const { data: settings } = useQuery({
@@ -72,6 +108,45 @@ export const HeroComposer = () => {
   const repoOk = mode !== "repo" || isRepoUrl(repoUrl);
   const canSubmit = value.trim().length > 0 && repoOk && !isPending;
 
+  const removeAttachment = (id: string) =>
+    setAttachments((list) => list.filter((a) => a.id !== id));
+
+  const onPickImage = async (file: File | undefined) => {
+    if (!file) return;
+    setMenuOpen(false);
+    setUploading(true);
+    try {
+      const body = new FormData();
+      body.append("file", file);
+      const res = await fetch("/api/uploads", { method: "POST", body });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error ?? "Upload failed.");
+      setAttachments((list) => [
+        ...list,
+        { id: data.name, kind: "image", label: data.originalName, url: data.url },
+      ]);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Upload failed.");
+    } finally {
+      setUploading(false);
+      if (fileInput.current) fileInput.current.value = "";
+    }
+  };
+
+  const addLink = () => {
+    const url = linkDraft.trim();
+    if (!isHttpish(url)) {
+      toast.error("Enter a link starting with http:// or https://");
+      return;
+    }
+    setAttachments((list) => [
+      ...list,
+      { id: `${Date.now()}`, kind: "link", label: url, url },
+    ]);
+    setLinkDraft("");
+    setMenuOpen(false);
+  };
+
   const submit = () => {
     if (!canSubmit) {
       if (mode === "repo" && !repoOk) {
@@ -79,7 +154,11 @@ export const HeroComposer = () => {
       }
       return;
     }
-    createProject.mutate({ mode, repoUrl: repoUrl.trim() || undefined, value });
+    createProject.mutate({
+      mode,
+      repoUrl: repoUrl.trim() || undefined,
+      value: withAttachments(value, attachments, window.location.origin),
+    });
   };
 
   const activeModel = settings?.reasoningModel || settings?.codingModel;
@@ -120,6 +199,33 @@ export const HeroComposer = () => {
             placeholder="https://github.com/owner/repo"
           />
         )}
+
+        {attachments.length > 0 && (
+          <ul className="attached">
+            {attachments.map((a) => (
+              <li key={a.id} className="attached-item">
+                {a.kind === "image" ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={a.url} alt="" className="attached-thumb" />
+                ) : (
+                  <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                    <path d="M6.9 9.1a2.9 2.9 0 0 0 4.1 0l2.2-2.2A2.9 2.9 0 0 0 9.1 2.8L7.9 4a.8.8 0 0 0 1.1 1.1l1.2-1.2a1.3 1.3 0 0 1 1.9 1.9L9.9 8a1.3 1.3 0 0 1-1.9 0A.8.8 0 0 0 6.9 9.1Z" />
+                    <path d="M9.1 6.9a2.9 2.9 0 0 0-4.1 0L2.8 9.1a2.9 2.9 0 0 0 4.1 4.1L8.1 12A.8.8 0 0 0 7 10.9l-1.2 1.2a1.3 1.3 0 0 1-1.9-1.9L6.1 8a1.3 1.3 0 0 1 1.9 0A.8.8 0 0 0 9.1 6.9Z" />
+                  </svg>
+                )}
+                <span className="attached-name">{a.label}</span>
+                <button
+                  type="button"
+                  className="attached-x"
+                  aria-label={`Remove ${a.label}`}
+                  onClick={() => removeAttachment(a.id)}
+                >
+                  ×
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
       </div>
 
       <div className="tools">
@@ -151,6 +257,82 @@ export const HeroComposer = () => {
               }
             />
           </SignedIn>
+
+          <div className="attach-wrap">
+            <button
+              type="button"
+              className="attach"
+              aria-label="Attach an image or link"
+              aria-expanded={menuOpen}
+              disabled={isPending || uploading}
+              onClick={() => setMenuOpen((o) => !o)}
+            >
+              {uploading ? (
+                <svg className="spin" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <circle
+                    cx="12"
+                    cy="12"
+                    r="9"
+                    stroke="currentColor"
+                    strokeWidth="3"
+                    strokeLinecap="round"
+                    strokeDasharray="42 14"
+                  />
+                </svg>
+              ) : (
+                <svg
+                  viewBox="0 0 20 20"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M16.5 9.4 10.1 15.8a3.9 3.9 0 0 1-5.5-5.5l6.9-6.9a2.6 2.6 0 0 1 3.7 3.7l-6.9 6.9a1.3 1.3 0 0 1-1.8-1.8l6.2-6.2" />
+                </svg>
+              )}
+            </button>
+
+            {menuOpen && (
+              <div className="attach-menu">
+                <button
+                  type="button"
+                  className="attach-action"
+                  onClick={() => fileInput.current?.click()}
+                >
+                  Upload an image
+                </button>
+
+                <div className="attach-link">
+                  <input
+                    value={linkDraft}
+                    onChange={(e) => setLinkDraft(e.target.value)}
+                    placeholder="Paste a link"
+                    spellCheck={false}
+                    autoComplete="off"
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        addLink();
+                      }
+                    }}
+                  />
+                  <button type="button" onClick={addLink}>
+                    Add
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <input
+              ref={fileInput}
+              type="file"
+              accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"
+              hidden
+              onChange={(e) => onPickImage(e.target.files?.[0])}
+            />
+          </div>
 
           <button
             type="submit"

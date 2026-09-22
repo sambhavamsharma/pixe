@@ -42,7 +42,9 @@ export const HeroNavActions = () => {
             </button>
           }
         />
-        <UserControl />
+        <span className="avatar">
+          <UserControl />
+        </span>
       </SignedIn>
     </div>
   );

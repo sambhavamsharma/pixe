@@ -57,3 +57,6 @@ prisma/*.db-journal
 
 # prisma engine temp artifacts
 src/generated/*.tmp*
+
+# Composer image uploads (local, not part of the repo)
+.uploads/

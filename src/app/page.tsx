@@ -89,7 +89,7 @@ const CSS = `
   --font-text: Inter, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   --font-display: Inter, var(--font-text);
 
-  --mark: 34; --brand-gap: 12; --brand-fs: 18.49;
+  --mark: 34; --brand-gap: 12; --brand-fs: 18.49; --avatar-d: 34;
   --cta-y: 42; --cta-w: 140; --cta-h: 43; --cta-r: 12; --cta-fs: 15.70; --cta-dy: 2;
 
   --hero-gap: 51;
@@ -106,6 +106,7 @@ const CSS = `
   --ph-fs: 9.97;
   --chips-x: 444; --chip-h: 30; --chip-r: 9; --chip-fs: 9.0; --chip-gap: 5.5;
   --son-fs: 10.4; --son-top: 15.5; --chev-gap: 6.2;
+  --att-x: 1043.2; --att-y: 515.1;
   --send-x: 1084; --send-d: 35;
 
   --by-fs: 14.01; --logo-fs: 17; --logo-gap: 48;
@@ -239,6 +240,32 @@ body {
 
 .cta span, .ghost-btn span { transform: translateY(calc(var(--cta-dy) * var(--u))) }
 .ghost-btn.sm span { transform: none }
+
+/*
+ * Clerk renders its own button in here. Sized to the brand mark and given the
+ * same glass ring as the nav buttons, so it reads as part of the bar rather
+ * than pasted on top of it.
+ */
+.avatar {
+  display: inline-flex;
+  border-radius: 50%;
+  padding: calc(2 * var(--u));
+  background: rgba(255, 255, 255, .10);
+  border: 1px solid rgba(255, 255, 255, .18);
+  -webkit-backdrop-filter: blur(calc(12 * var(--u)));
+  backdrop-filter: blur(calc(12 * var(--u)));
+  box-shadow: 0 calc(2 * var(--u)) calc(12 * var(--u)) rgba(0, 0, 0, .30);
+  transition: background .18s ease, border-color .18s ease;
+}
+
+.avatar:hover { background: rgba(255, 255, 255, .18); border-color: rgba(255, 255, 255, .30) }
+
+.avatar .cl-userButtonAvatarBox,
+.avatar .cl-avatarBox {
+  width: calc(var(--avatar-d) * var(--u)) !important;
+  height: calc(var(--avatar-d) * var(--u)) !important;
+  border-radius: 50% !important;
+}
 .cta:hover { filter: brightness(1.16) }
 .ghost-btn:hover { background: rgba(255, 255, 255, .18) }
 .cta:active, .ghost-btn:active { transform: translateY(1px) }
@@ -312,6 +339,25 @@ body {
 .composer-input::placeholder { color: #8B8C8E }
 .composer-input:disabled { opacity: .6 }
 
+/*
+ * The generic focus ring drew a hard orange box around the whole textarea, and
+ * the textarea kept a scrollbar - visible as up/down arrows - even when the
+ * text fit. Focus is shown on the card instead, which is what the control
+ * actually is; the arrows go with the scrollbar.
+ */
+.composer-input:focus,
+.composer-input:focus-visible,
+.composer-repo:focus,
+.composer-repo:focus-visible { outline: none }
+
+.composer-input { scrollbar-width: none }
+.composer-input::-webkit-scrollbar { width: 0; height: 0; display: none }
+
+.card:focus-within {
+  box-shadow: inset 0 0 0 1px rgba(214, 228, 255, .26),
+              0 calc(22 * var(--u)) calc(60 * var(--u)) rgba(0, 0, 0, .34);
+}
+
 .composer-repo {
   width: 100%;
   outline: none;
@@ -322,6 +368,45 @@ body {
 }
 
 .composer-repo::placeholder { color: #75767A }
+
+.attached { display: flex; flex-wrap: wrap; gap: calc(6 * var(--u)); list-style: none }
+
+.attached-item {
+  display: inline-flex; align-items: center;
+  gap: calc(5 * var(--u));
+  max-width: calc(200 * var(--u));
+  height: calc(22 * var(--u));
+  padding: 0 calc(4 * var(--u)) 0 calc(6 * var(--u));
+  border-radius: calc(6 * var(--u));
+  background: rgba(255, 255, 255, .08);
+  border: 1px solid rgba(255, 255, 255, .10);
+  font-size: calc(8.6 * var(--u));
+  color: #b9babd;
+}
+
+.attached-item > svg { width: calc(10 * var(--u)); height: auto; flex: none; opacity: .8 }
+
+.attached-thumb {
+  width: calc(14 * var(--u)); height: calc(14 * var(--u));
+  border-radius: calc(3 * var(--u));
+  object-fit: cover;
+  flex: none;
+}
+
+.attached-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+
+.attached-x {
+  flex: none;
+  width: calc(14 * var(--u)); height: calc(14 * var(--u));
+  border-radius: calc(4 * var(--u));
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: calc(12 * var(--u));
+  line-height: 1;
+  color: #8B8C8E;
+  cursor: pointer;
+}
+
+.attached-x:hover { color: #fff; background: rgba(255, 255, 255, .12) }
 
 /*
  * The chip row is 30u tall. The send circle is 35u and deliberately hangs 7u
@@ -397,6 +482,77 @@ body {
 .model:hover { color: #fff }
 .model svg { width: calc(6.8 * var(--u)); height: auto; flex: none }
 
+.attach-wrap {
+  left: calc((var(--att-x) - var(--chips-x)) * var(--u));
+  top: calc((var(--att-y) - var(--chips-y)) * var(--u));
+}
+
+.attach {
+  display: block;
+  color: #A9AAAD;
+  cursor: pointer;
+  transition: color .18s ease;
+}
+
+.attach:hover:not(:disabled) { color: #fff }
+.attach:disabled { opacity: .5; cursor: default }
+.attach svg { width: calc(19.79 * var(--u)); height: auto }
+
+/* Opens upward: the card sits low enough that a downward menu leaves the frame. */
+.attach-menu {
+  position: absolute;
+  bottom: calc(30 * var(--u));
+  right: 0;
+  z-index: 3;
+  width: calc(190 * var(--u));
+  padding: calc(6 * var(--u));
+  display: flex; flex-direction: column; gap: calc(4 * var(--u));
+  border-radius: calc(10 * var(--u));
+  background: rgba(30, 30, 33, .97);
+  border: 1px solid rgba(255, 255, 255, .12);
+  box-shadow: 0 calc(10 * var(--u)) calc(30 * var(--u)) rgba(0, 0, 0, .45);
+}
+
+.attach-action {
+  height: calc(26 * var(--u));
+  padding: 0 calc(8 * var(--u));
+  border-radius: calc(6 * var(--u));
+  font-size: calc(9.4 * var(--u));
+  color: #d4d5d8;
+  text-align: left;
+  cursor: pointer;
+}
+
+.attach-action:hover { background: rgba(255, 255, 255, .10); color: #fff }
+
+.attach-link { display: flex; gap: calc(4 * var(--u)) }
+
+.attach-link input {
+  flex: 1; min-width: 0;
+  height: calc(26 * var(--u));
+  padding: 0 calc(8 * var(--u));
+  border-radius: calc(6 * var(--u));
+  background: rgba(255, 255, 255, .07);
+  border: 1px solid rgba(255, 255, 255, .10);
+  font-size: calc(9.4 * var(--u));
+  color: #fff;
+  outline: none;
+}
+
+.attach-link input::placeholder { color: #75767A }
+
+.attach-link button {
+  flex: none;
+  padding: 0 calc(9 * var(--u));
+  border-radius: calc(6 * var(--u));
+  background: rgba(255, 255, 255, .14);
+  font-size: calc(9.4 * var(--u));
+  color: #fff;
+  cursor: pointer;
+}
+
+.attach-link button:hover { background: rgba(255, 255, 255, .22) }
+
 .send {
   left: calc((var(--send-x) - var(--chips-x)) * var(--u));
   top: calc(2 * var(--u));
@@ -422,6 +578,7 @@ body {
 }
 
 .send .spin { width: calc(16 * var(--u)); animation: spin .8s linear infinite }
+.attach .spin { width: calc(16 * var(--u)); animation: spin .8s linear infinite }
 @keyframes spin { to { transform: rotate(360deg) } }
 
 /* ---------------------------------------------------------------- proof -- */
@@ -596,6 +753,10 @@ body {
   }
   .cta { min-width: 0 }
   .ghost-btn.sm { height: clamp(28px, 3.4vh, 32px); padding: 0 10px; font-size: clamp(11px, 1.2vw, 12.5px) }
+  :root { --avatar-d: 30 }
+  .attach-wrap { position: relative; margin-left: clamp(9px, 1.4vw, 20px) }
+  .attach svg { width: clamp(16px, 1.9vw, 20px) }
+  .attach-menu { bottom: 140%; right: 0; width: 200px }
 
   .h1 { font-size: clamp(27px, 4.3vw, 44px); line-height: 1.12 }
 
@@ -690,8 +851,12 @@ body {
   /* Model stays left; send hugs the right on the same row. */
   .right { position: static; display: flex; align-items: center; justify-content: flex-start }
   .right > * { position: static }
-  .model { max-width: 60vw }
-  .send { margin-left: auto; width: 40px; height: 40px }
+  .model { max-width: 46vw }
+  .attach-wrap { position: relative; margin-left: auto }
+  .attach svg { width: 20px }
+  .attach-menu { bottom: 140%; right: 0; width: 200px }
+  .send { margin-left: 14px; width: 40px; height: 40px }
+  .attached-item { height: 24px; font-size: 11px; max-width: 100% }
 
   .logos { gap: clamp(20px, 6vw, 46px) }
   .proof { gap: clamp(14px, 3vh, 26px) }
