@@ -572,7 +572,7 @@ body {
   bottom: calc(28 * var(--u));
   right: 0;
   z-index: 3;
-  width: calc(186 * var(--u));
+  width: calc(208 * var(--u));
   padding: calc(6 * var(--u));
   display: flex; flex-direction: column; gap: calc(4 * var(--u));
   border-radius: calc(10 * var(--u));
@@ -582,16 +582,36 @@ body {
 }
 
 .attach-action {
-  height: calc(24 * var(--u));
+  display: flex; align-items: center;
+  gap: calc(8 * var(--u));
+  height: calc(26 * var(--u));
   padding: 0 calc(8 * var(--u));
   border-radius: calc(6 * var(--u));
-  font-size: calc(9 * var(--u));
+  font-size: calc(9.4 * var(--u));
   color: #d4d5d8;
   text-align: left;
   cursor: pointer;
 }
 
 .attach-action:hover { background: rgba(255, 255, 255, .10); color: #fff }
+.attach-action > svg { width: calc(12 * var(--u)); height: auto; flex: none; opacity: .85 }
+.attach-action > span { flex: 1; min-width: 0 }
+
+.attach-action kbd {
+  font-family: var(--font-text);
+  font-size: calc(8 * var(--u));
+  color: #75767A;
+}
+
+.attach-chevron { width: calc(5 * var(--u)) !important; opacity: .7 }
+
+.attach-connectors {
+  display: flex; flex-direction: column;
+  gap: calc(4 * var(--u));
+  padding: calc(4 * var(--u)) 0 calc(2 * var(--u));
+  margin: 0 calc(2 * var(--u));
+  border-top: 1px solid rgba(255, 255, 255, .08);
+}
 
 .attach-note {
   padding: 0 calc(8 * var(--u)) calc(2 * var(--u));

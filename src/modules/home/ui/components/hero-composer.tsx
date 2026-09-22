@@ -21,11 +21,13 @@ const MODES: ReadonlyArray<{ value: Mode; label: string }> = [
 
 interface Attachment {
   id: string;
-  kind: "image" | "link";
+  kind: "image" | "page";
   /** Shown on the chip. */
   label: string;
   /** What the agent is given. */
   url: string;
+  /** For a fetched page: its readable text, so the model gets the content. */
+  text?: string;
 }
 
 const isHttpish = (value: string) => {
@@ -58,12 +60,25 @@ const isRepoUrl = (value: string) => {
  */
 const withAttachments = (value: string, items: Attachment[], origin: string) => {
   if (!items.length) return value;
-  const lines = items.map((a) =>
-    a.kind === "image"
-      ? `- image: ${origin}${a.url} (${a.label})`
-      : `- link: ${a.url}`,
-  );
-  return `${value.trim()}\n\nAttachments:\n${lines.join("\n")}`;
+
+  const images = items.filter((a) => a.kind === "image");
+  const pages = items.filter((a) => a.kind === "page");
+
+  let out = value.trim();
+
+  if (images.length) {
+    out += `\n\nAttachments:\n${images
+      .map((a) => `- image: ${origin}${a.url} (${a.label})`)
+      .join("\n")}`;
+  }
+
+  // A fetched page travels as its text, not its address: a local model cannot
+  // open a URL, so sending one would attach nothing at all.
+  for (const page of pages) {
+    out += `\n\n--- Page: ${page.label} (${page.url}) ---\n${page.text ?? ""}`;
+  }
+
+  return out;
 };
 
 /**
@@ -86,6 +101,8 @@ export const HeroComposer = () => {
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [menuOpen, setMenuOpen] = useState(false);
   const [linkDraft, setLinkDraft] = useState("");
+  const [showConnectors, setShowConnectors] = useState(false);
+  const [fetching, setFetching] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [lightbox, setLightbox] = useState<Attachment | null>(null);
@@ -118,6 +135,18 @@ export const HeroComposer = () => {
     setAttachments((list) => list.filter((a) => a.id !== id));
     setLightbox((open) => (open?.id === id ? null : open));
   };
+
+  // Ctrl+U matches the shortcut printed in the menu.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key.toLowerCase() === "u" && (e.ctrlKey || e.metaKey)) {
+        e.preventDefault();
+        fileInput.current?.click();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   // Escape closes the expanded image, which is what everyone reaches for first.
   useEffect(() => {
@@ -168,18 +197,48 @@ export const HeroComposer = () => {
     }
   };
 
-  const addLink = () => {
+  /**
+   * Fetches the page server-side and attaches its text.
+   *
+   * Attaching the bare URL was pointless: the agent runs on a local model with
+   * no way to open it, so the link arrived as a string nobody could follow.
+   */
+  const addPage = async () => {
     const url = linkDraft.trim();
     if (!isHttpish(url)) {
       toast.error("Enter a link starting with http:// or https://");
       return;
     }
-    setAttachments((list) => [
-      ...list,
-      { id: `${Date.now()}`, kind: "link", label: url, url },
-    ]);
-    setLinkDraft("");
-    setMenuOpen(false);
+
+    setFetching(true);
+    try {
+      const res = await fetch("/api/connectors/fetch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error ?? "Could not fetch that page.");
+
+      setAttachments((list) => [
+        ...list,
+        {
+          id: `page-${Date.now()}`,
+          kind: "page",
+          label: data.title || data.host,
+          url: data.url,
+          text: data.text,
+        },
+      ]);
+      setLinkDraft("");
+      setMenuOpen(false);
+      setShowConnectors(false);
+      if (data.truncated) toast.info("Page attached (trimmed to fit).");
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not fetch that page.");
+    } finally {
+      setFetching(false);
+    }
   };
 
   const submit = () => {
@@ -284,7 +343,7 @@ export const HeroComposer = () => {
                   </button>
                 </li>
               ) : (
-                <li key={a.id} className="attached-item">
+                <li key={a.id} className="attached-item" title={a.url}>
                   <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
                     <path d="M6.9 9.1a2.9 2.9 0 0 0 4.1 0l2.2-2.2A2.9 2.9 0 0 0 9.1 2.8L7.9 4a.8.8 0 0 0 1.1 1.1l1.2-1.2a1.3 1.3 0 0 1 1.9 1.9L9.9 8a1.3 1.3 0 0 1-1.9 0A.8.8 0 0 0 6.9 9.1Z" />
                     <path d="M9.1 6.9a2.9 2.9 0 0 0-4.1 0L2.8 9.1a2.9 2.9 0 0 0 4.1 4.1L8.1 12A.8.8 0 0 0 7 10.9l-1.2 1.2a1.3 1.3 0 0 1-1.9-1.9L6.1 8a1.3 1.3 0 0 1 1.9 0A.8.8 0 0 0 9.1 6.9Z" />
@@ -395,29 +454,54 @@ export const HeroComposer = () => {
                   className="attach-action"
                   onClick={() => fileInput.current?.click()}
                 >
-                  Add files or photos
+                  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M13 7.5 7.9 12.6a3.1 3.1 0 0 1-4.4-4.4l5.5-5.5a2.1 2.1 0 0 1 2.9 2.9l-5.5 5.5a1 1 0 0 1-1.4-1.4l5-5" />
+                  </svg>
+                  <span>Add files or photos</span>
+                  <kbd>Ctrl+U</kbd>
                 </button>
 
-                <p className="attach-note">or paste / drop an image</p>
+                <button
+                  type="button"
+                  className="attach-action"
+                  aria-expanded={showConnectors}
+                  onClick={() => setShowConnectors((open) => !open)}
+                >
+                  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M6.5 9.5 4.8 11.2a2.4 2.4 0 0 1-3.4-3.4l1.7-1.7M9.5 6.5l1.7-1.7a2.4 2.4 0 0 1 3.4 3.4l-1.7 1.7M6 10l4-4" />
+                  </svg>
+                  <span>Connectors</span>
+                  <svg className="attach-chevron" viewBox="0 0 6 10" fill="currentColor" aria-hidden="true">
+                    <path d="M1 .8 5.2 5 1 9.2" stroke="currentColor" strokeWidth="1.4" fill="none" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
+                </button>
 
-                <div className="attach-link">
-                  <input
-                    value={linkDraft}
-                    onChange={(e) => setLinkDraft(e.target.value)}
-                    placeholder="Paste a link"
-                    spellCheck={false}
-                    autoComplete="off"
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") {
-                        e.preventDefault();
-                        addLink();
-                      }
-                    }}
-                  />
-                  <button type="button" onClick={addLink}>
-                    Add
-                  </button>
-                </div>
+                {showConnectors && (
+                  <div className="attach-connectors">
+                    <p className="attach-note">Web page — fetched and read for you</p>
+                    <div className="attach-link">
+                      <input
+                        value={linkDraft}
+                        disabled={fetching}
+                        onChange={(e) => setLinkDraft(e.target.value)}
+                        placeholder="https://example.com"
+                        spellCheck={false}
+                        autoComplete="off"
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.preventDefault();
+                            addPage();
+                          }
+                        }}
+                      />
+                      <button type="button" disabled={fetching} onClick={addPage}>
+                        {fetching ? "…" : "Add"}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                <p className="attach-note">or paste / drop an image</p>
               </div>
             )}
 
