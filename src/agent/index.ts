@@ -1,16 +1,18 @@
 import prisma from "@/lib/db";
 import { runAgentTask } from "./run-task";
+import { runChatTask } from "./run-chat-task";
 import { runWebsiteTask } from "./run-website-task";
 
 /**
  * Dispatch a task to the pipeline for the project's mode.
  *
- *   "repo"    — change an existing Git repository (explore -> plan -> edit ->
- *               verify), producing a branch and a diff.
+ *   "chat"    — a plain conversation; no tools, no sandbox.
  *   "website" — build a new Next.js app in a sandbox (plan -> code -> design ->
  *               verify), producing a live preview.
+ *   "repo"    — change an existing Git repository (explore -> plan -> edit ->
+ *               verify), producing a branch and a diff.
  *
- * Both share the provider layer, auth, persistence and the activity feed; they
+ * All three share the provider layer, auth, persistence and the chat UI; they
  * differ in their workspace, prompts, verification and output.
  */
 export async function runProjectTask(input: {
@@ -22,11 +24,14 @@ export async function runProjectTask(input: {
     select: { mode: true },
   });
 
-  if (project?.mode === "website") {
-    return runWebsiteTask(input);
+  switch (project?.mode) {
+    case "website":
+      return runWebsiteTask(input);
+    case "repo":
+      return runAgentTask(input);
+    default:
+      return runChatTask(input);
   }
-
-  return runAgentTask(input);
 }
 
-export { runAgentTask, runWebsiteTask };
+export { runAgentTask, runChatTask, runWebsiteTask };

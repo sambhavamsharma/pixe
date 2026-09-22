@@ -35,6 +35,7 @@ export const ProjectView = ({ projectId }: Props) => {
         trpc.projects.getOne.queryOptions({ id: projectId })
     );
     const isWebsite = project.mode === "website";
+    const isChat = project.mode === "chat";
 
     const { has } = useAuth();
     const hasProAccess = has?.({ plan: "pro" });
@@ -42,6 +43,35 @@ export const ProjectView = ({ projectId }: Props) => {
 
     const [activeFragment, setActiveFragment] = useState<Fragment | null>(null);
     const [tabState, setTabState] = useState<"diff" | "code">("diff");
+
+    const conversation = (
+        <>
+            <ProjectHeader projectId={projectId} />
+            <ErrorBoundary fallback={<p>Messages container error</p>}>
+                <Suspense fallback={<p>Loading messages...</p>}>
+                    <MessagesContainer
+                        projectId={projectId}
+                        activeFragment={activeFragment}
+                        setActiveFragment={setActiveFragment}
+                    />
+                </Suspense>
+            </ErrorBoundary>
+        </>
+    );
+
+    if (isChat) {
+        return (
+            <div className="h-screen flex flex-col">
+                <div className="flex items-center justify-end gap-x-2 p-2 border-b">
+                    <SettingsDialog />
+                    <UserControl />
+                </div>
+                <div className="flex-1 min-h-0 flex flex-col mx-auto w-full max-w-3xl">
+                    {conversation}
+                </div>
+            </div>
+        );
+    }
 
     return (
         <div className="h-screen">

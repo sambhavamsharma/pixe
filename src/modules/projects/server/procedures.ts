@@ -19,6 +19,14 @@ const repoName = (url: string): string | null => {
     return parts.slice(-2).join("/");
 };
 
+/** A short project name taken from the first thing the user said. */
+const titleFromPrompt = (value: string): string | null => {
+    const clean = value.trim().replace(/\s+/g, " ");
+    if (!clean) return null;
+    const words = clean.split(" ").slice(0, 6).join(" ");
+    return words.length > 48 ? words.slice(0, 48) + "..." : words;
+};
+
 export const projectsRouter = createTRPCRouter({
     getOne: protectedProcedure
     .input(z.object({
@@ -76,7 +84,7 @@ export const projectsRouter = createTRPCRouter({
                 value: z.string()
                     .min(1, { message: "Value is required" })
                     .max(10000, { message: "Value is too long" }),
-                mode: z.enum(["repo", "website"]).default("repo"),
+                mode: z.enum(["chat", "website", "repo"]).default("chat"),
                 // Only required in repo mode; website mode builds from scratch.
                 repoUrl: z.string().max(500).optional(),
                 baseBranch: z.string().max(200).optional(),
@@ -95,7 +103,10 @@ export const projectsRouter = createTRPCRouter({
         .mutation(async ({ input,ctx }) => {
 
              try {
-                await consumeCredits();
+                // Chat is a conversation, not a generation - it costs no credit.
+                if (input.mode !== "chat") {
+                    await consumeCredits();
+                }
                 } catch (error) {
                     if (error instanceof Error) {
                         throw new TRPCError({ code: "BAD_REQUEST", message: "Something went wrong"});
@@ -114,7 +125,8 @@ export const projectsRouter = createTRPCRouter({
                     name:
                         (input.mode === "repo"
                             ? repoName(input.repoUrl ?? "")
-                            : null) ?? generateSlug(2, { format: "kebab" }),
+                            : titleFromPrompt(input.value)) ??
+                        generateSlug(2, { format: "kebab" }),
                     mode: input.mode,
                     repoUrl: input.mode === "repo" ? input.repoUrl?.trim() : null,
                     baseBranch: input.baseBranch?.trim() || "main",

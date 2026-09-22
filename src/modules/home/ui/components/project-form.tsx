@@ -14,11 +14,11 @@ import { useTRPC } from "@/trpc/client";
 import { Button } from "@/components/ui/button"; 
 import { Form, FormField } from "@/components/ui/form"
 import { useRouter } from "next/navigation";
-import { PROJECT_TEMPLATES } from "../../constants";
+import { TEMPLATES_BY_MODE } from "../../constants";
 import { useClerk } from "@clerk/nextjs";
 
 const formSchema = z.object({
-    mode: z.enum(["repo", "website"]),
+    mode: z.enum(["chat", "website", "repo"]),
     repoUrl: z.string().max(500).optional(),
     value: z.string()
         .min(1, { message: "Describe what you want" })
@@ -40,7 +40,7 @@ export const ProjectForm = () => {
     const form = useForm<z.infer<typeof formSchema>> ({
         resolver: zodResolver(formSchema),
         defaultValues: {
-            mode: "repo",
+            mode: "chat",
             repoUrl: "",
             value: "",
         }
@@ -103,8 +103,9 @@ export const ProjectForm = () => {
             >
                 <div className="flex items-center gap-1 pt-3 pb-1">
                     {([
-                        ["repo", "Edit a repo"],
+                        ["chat", "Chat"],
                         ["website", "Build a website"],
+                        ["repo", "Edit a repo"],
                     ] as const).map(([value, label]) => (
                         <button
                             key={value}
@@ -157,7 +158,9 @@ export const ProjectForm = () => {
                             placeholder={
                                 mode === "repo"
                                     ? "What should the agent change in this repo?"
-                                    : "What would you like to build?"
+                                    : mode === "website"
+                                      ? "What would you like to build?"
+                                      : "Ask me anything..."
                             }
                             onKeyDown={(e) => {
                                 if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
@@ -191,7 +194,7 @@ export const ProjectForm = () => {
                 </div>
             </form>
             <div className="flex-wrap justify-center gap-2 hidden md:flex max-w-3xl">
-                {PROJECT_TEMPLATES.map((template) => (
+                {(TEMPLATES_BY_MODE[mode] ?? []).map((template) => (
                     <Button
                         key={template.title}
                         variant="outline"
