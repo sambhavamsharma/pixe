@@ -3,6 +3,7 @@ import Link from "next/link";
 import type { Metadata, Viewport } from "next";
 
 import { HeroComposer } from "@/modules/home/ui/components/hero-composer";
+import { HeroShaders } from "@/modules/home/ui/components/hero-shaders";
 import { HeroNavActions } from "@/modules/home/ui/components/hero-nav-actions";
 
 /**
@@ -33,9 +34,6 @@ export const viewport: Viewport = {
   initialScale: 1,
   viewportFit: "cover",
 };
-
-const VIDEO_SRC =
-  "https://d8j0ntlcm91z4.cloudfront.net/user_example/hf_20260826_124724_bc041163-d651-425f-aea3-2acc1efc2c96.mp4";
 
 /**
  * Adds the entrance class before first paint, then tears it down so the
@@ -110,6 +108,15 @@ const CSS = `
 
   --by-fs: 14.01; --logo-fs: 17; --logo-gap: 48;
 
+  /*
+   * The shader backdrop is near-white, so the hero runs dark-on-light. The
+   * composer stays dark on purpose: it is the one thing you act on, and a dark
+   * panel on light grey reads as the focal point rather than as a leftover.
+   */
+  --stage-bg: #EFEFEF;
+  --ink: #111827;
+  --ink-soft: #4b5563;
+
   --e-primary: cubic-bezier(.16, 1, .3, 1);
   --e-soft: cubic-bezier(.22, 1, .36, 1);
 }
@@ -129,8 +136,23 @@ html, body { height: 100% }
 
 body {
   overflow: hidden;
-  background: #0a0d12;
-  color: #fff;
+  background: var(--stage-bg);
+}
+
+.stage :focus-visible { outline: 2px solid #F8B285; outline-offset: 3px; border-radius: 4px }
+
+/* ---------------------------------------------------------------- stage -- */
+
+/*
+ * color/font-family live here, not on body, for the same reason as the
+ * :where(.stage ...) reset above: Radix and Clerk portal their dialogs onto
+ * <body>, and a bare "body { color: var(--ink) }" (near-black, meant for
+ * this page's light hero) out-cascaded the app's dark-mode "text-foreground"
+ * and made every unstyled label/title in the Settings dialog unreadable.
+ */
+.stage {
+  position: fixed; inset: 0; overflow: hidden; background: var(--stage-bg);
+  color: var(--ink);
   font-family: var(--font-text);
   font-synthesis: none;
   -webkit-font-smoothing: antialiased;
@@ -138,17 +160,11 @@ body {
   text-rendering: geometricPrecision;
 }
 
-.stage :focus-visible { outline: 2px solid #F8B285; outline-offset: 3px; border-radius: 4px }
-
-/* ---------------------------------------------------------------- stage -- */
-
-.stage { position: fixed; inset: 0; overflow: hidden; background: #0a0d12 }
-
-.stage-video {
+.stage-shader {
   position: absolute; inset: 0;
   width: 100%; height: 100%;
-  object-fit: cover;
   z-index: 0;
+  pointer-events: none;
 }
 
 .frame {
@@ -171,13 +187,12 @@ body {
 .brand {
   display: inline-flex; align-items: center;
   gap: calc(var(--brand-gap) * var(--u));
-  text-decoration: none; color: #fff;
+  text-decoration: none; color: var(--ink);
 }
 
 .brand .mark {
   width: calc(var(--mark) * var(--u));
   height: calc(var(--mark) * var(--u));
-  filter: drop-shadow(0 calc(1 * var(--u)) calc(10 * var(--u)) rgba(0, 0, 0, .35));
 }
 
 .brand .word {
@@ -187,7 +202,6 @@ body {
   letter-spacing: var(--brand-ls);
   font-variation-settings: "opsz" 32;
   transform: translateY(calc(1 * var(--u)));
-  text-shadow: 0 calc(1 * var(--u)) calc(10 * var(--u)) rgba(0, 0, 0, .30);
   white-space: nowrap;
 }
 
@@ -221,11 +235,11 @@ body {
               0 calc(2 * var(--u)) calc(14 * var(--u)) rgba(0, 0, 0, .28);
 }
 
+/* White pill on the light backdrop; the solid .cta beside it stays dark. */
 .ghost-btn {
-  background: rgba(255, 255, 255, .10);
-  border: 1px solid rgba(255, 255, 255, .16);
-  -webkit-backdrop-filter: blur(calc(12 * var(--u)));
-  backdrop-filter: blur(calc(12 * var(--u)));
+  color: var(--ink);
+  background: #ffffff;
+  box-shadow: 0 calc(2 * var(--u)) calc(8 * var(--u)) rgba(0, 0, 0, .08);
 }
 
 /* Settings sits next to the avatar, where a full-size CTA reads as too loud. */
@@ -241,7 +255,7 @@ body {
 .ghost-btn.sm span { transform: none }
 
 .cta:hover { filter: brightness(1.16) }
-.ghost-btn:hover { background: rgba(255, 255, 255, .18) }
+.ghost-btn:hover { box-shadow: 0 calc(4 * var(--u)) calc(16 * var(--u)) rgba(0, 0, 0, .12) }
 .cta:active, .ghost-btn:active { transform: translateY(1px) }
 
 /* ----------------------------------------------------------------- hero -- */
@@ -260,10 +274,9 @@ body {
   font-weight: var(--w-display);
   line-height: 1.10;
   letter-spacing: var(--display-ls);
-  color: #fff;
+  color: var(--ink);
   text-align: center;
   font-variation-settings: "opsz" 32;
-  text-shadow: 0 calc(2 * var(--u)) calc(22 * var(--u)) rgba(0, 0, 0, .30);
 }
 
 /* ------------------------------------------------------------- composer -- */
@@ -692,9 +705,8 @@ body {
   font-size: calc(var(--by-fs) * var(--u));
   font-weight: var(--w-proof);
   letter-spacing: var(--proof-ls);
-  color: rgba(255, 255, 255, .95);
+  color: var(--ink-soft);
   font-variation-settings: "opsz" 32;
-  text-shadow: 0 calc(1 * var(--u)) calc(12 * var(--u)) rgba(0, 0, 0, .35);
   white-space: nowrap;
   /* 14.01 * 1.12 = 15.7u tall, so the box bottom plus the 52.3u gap lands the
      logo row on its measured top. The default line-height overshoots by ~5u. */
@@ -709,10 +721,9 @@ body {
   font-weight: var(--w-medium);
   letter-spacing: -0.02em;
   line-height: 1.2;
-  color: #fff;
+  color: var(--ink);
   white-space: nowrap;
   font-variation-settings: "opsz" 32;
-  text-shadow: 0 calc(1 * var(--u)) calc(10 * var(--u)) rgba(0, 0, 0, .30);
 }
 
 /* --------------------------------------------------------- mobile menu -- */
@@ -722,8 +733,9 @@ body {
 .burger {
   width: 38px; height: 38px;
   border-radius: 11px;
-  background: rgba(255, 255, 255, .10);
-  border: 1px solid rgba(255, 255, 255, .14);
+  color: var(--ink);
+  background: #ffffff;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, .08);
   align-items: center; justify-content: center;
   cursor: pointer;
   flex: none;
@@ -741,16 +753,14 @@ body {
   margin-top: 12px;
   padding: 14px;
   display: flex; flex-direction: column; gap: 12px;
-  background: rgba(24, 24, 27, .86);
-  -webkit-backdrop-filter: blur(20px);
-  backdrop-filter: blur(20px);
+  background: #ffffff;
   border-radius: 16px;
-  border: 1px solid rgba(255, 255, 255, .09);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, .14);
 }
 
 .sheet .panel a {
   font-size: 15px;
-  color: #fff;
+  color: var(--ink);
   text-decoration: none;
   letter-spacing: var(--nav-ls);
 }
@@ -958,15 +968,7 @@ export default function Page() {
       <script dangerouslySetInnerHTML={{ __html: BOOT_JS }} />
 
       <div className="stage">
-        <video
-          className="stage-video"
-          src={VIDEO_SRC}
-          autoPlay
-          muted
-          loop
-          playsInline
-          aria-hidden="true"
-        />
+        <HeroShaders />
 
         <div className="frame">
           <input type="checkbox" id="menu" aria-label="Toggle menu" />
