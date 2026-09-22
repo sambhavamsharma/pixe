@@ -152,48 +152,64 @@ async function probeProvider(config: {
     };
   }
 
-  // Reachable and authorised. Now: can it drive the build modes?
+  /*
+   * Reachable and authorised. Now: can it drive the build modes?
+   *
+   * Tried more than once on purpose. Tool calling is not deterministic in
+   * smaller models - qwen3:4b emits one about three times in four - so a single
+   * sample would fail a model that works, and the button would send people off
+   * changing settings that were already right. Any success is a pass.
+   *
+   * The budget is generous because a reasoning model spends part of it thinking
+   * before it gets to the call.
+   */
   let toolCalling = false;
   let toolDetail = "";
   let toolFix = "";
+  const TOOL_ATTEMPTS = 3;
+
   try {
-    const second = await call({
-      model: config.model,
-      messages: [
-        { role: "system", content: "Use the provided tool. Do not answer in text." },
-        { role: "user", content: "Write a file called a.txt containing the word hello." },
-      ],
-      tools: [
-        {
-          type: "function",
-          function: {
-            name: "writeFile",
-            description: "Write one file.",
-            parameters: {
-              type: "object",
-              properties: { path: { type: "string" }, content: { type: "string" } },
-              required: ["path", "content"],
+    for (let attempt = 0; attempt < TOOL_ATTEMPTS && !toolCalling; attempt++) {
+      const second = await call({
+        model: config.model,
+        messages: [
+          { role: "system", content: "Use the provided tool. Do not answer in text." },
+          { role: "user", content: "Write a file called a.txt containing the word hello." },
+        ],
+        tools: [
+          {
+            type: "function",
+            function: {
+              name: "writeFile",
+              description: "Write one file.",
+              parameters: {
+                type: "object",
+                properties: { path: { type: "string" }, content: { type: "string" } },
+                required: ["path", "content"],
+              },
             },
           },
-        },
-      ],
-      max_tokens: 256,
-      stream: false,
-    });
+        ],
+        max_tokens: 1024,
+        stream: false,
+      });
 
-    if (second.ok) {
+      if (!second.ok) {
+        const e = explain(second.status, second.text);
+        toolDetail = e.detail;
+        toolFix = e.fix;
+        break;
+      }
+
       const parsed = JSON.parse(second.text) as {
         choices?: { message?: { tool_calls?: unknown[] } }[];
       };
       toolCalling = Boolean(parsed.choices?.[0]?.message?.tool_calls?.length);
+
       if (!toolCalling) {
-        toolDetail = "It answered, but returned no tool call.";
+        toolDetail = `It answered, but returned no tool call in ${TOOL_ATTEMPTS} tries.`;
         toolFix = "Chat will work. For the build modes pick a model that supports tool calling — most instruct models do; some reasoning-only ones do not.";
       }
-    } else {
-      const e = explain(second.status, second.text);
-      toolDetail = e.detail;
-      toolFix = e.fix;
     }
   } catch {
     toolDetail = "The tool-calling check could not be completed.";
@@ -247,12 +263,21 @@ export const settingsRouter = createTRPCRouter({
         where: { userId: ctx.auth.userId },
       });
 
-      // Test what is on screen, so it can be checked before saving. A blank key
-      // field means "keep the saved keys", so fall back to those.
+      /*
+       * Test what is on screen, so it can be checked before saving. A blank key
+       * field means "keep the saved keys", so fall back to those.
+       *
+       * The endpoint only falls back while the provider is unchanged. Switching
+       * the dropdown and leaving the endpoint blank used to inherit the old
+       * provider's URL - so picking Ollama could quietly test the previous
+       * cloud endpoint, and report its error against an Ollama model id.
+       */
+      const sameProvider = saved?.provider === input.provider;
+
       const merged = resolveProviderConfig(
         {
           provider: input.provider,
-          baseUrl: input.baseUrl || saved?.baseUrl,
+          baseUrl: input.baseUrl || (sameProvider ? saved?.baseUrl : undefined),
           apiKey: input.apiKey?.trim() ? input.apiKey : saved?.apiKey,
           apiKeys: input.apiKey?.trim() ? undefined : saved?.apiKeys,
           reasoningModel: input.reasoningModel || saved?.reasoningModel,
