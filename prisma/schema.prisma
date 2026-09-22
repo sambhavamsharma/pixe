@@ -69,6 +69,7 @@ model Fragment {
   // Repo mode: the unified diff and the branch it lives on.
   diff String @default("")
   branch String?
+  commitSha String?
 
   // Website mode: URL of the running preview.
   sandboxUrl String?

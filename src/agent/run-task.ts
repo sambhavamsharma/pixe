@@ -14,6 +14,7 @@ import { lastAssistantTextMessageContent } from "@/inngest/utils";
 import {
   getChangedFileContents,
   getDiff,
+  commitAll,
   openRepoWorkspace,
   readRepoFile,
   resolveInRepo,
@@ -30,6 +31,7 @@ import {
   TITLE_PROMPT,
 } from "@/prompt";
 import prisma from "@/lib/db";
+import { checkFileContent } from "@/lib/file-content";
 import {
   resolveProviderConfig,
   type ResolvedProviderConfig,
@@ -431,10 +433,13 @@ export async function runAgentTask(input: {
         { path: filePath, content },
         { step, network }: Tool.Options<AgentState>
       ) => {
+        const checked = checkFileContent(filePath, content);
+        if (checked.error) return checked.error;
+
         const result = await withStep(step, "writeFile", async () => {
           const ws = await getWs();
           try {
-            await writeRepoFile(ws, filePath, content);
+            await writeRepoFile(ws, filePath, checked.content);
             await logActivity(projectId, "edit", "Created file", filePath);
             return `OK: wrote ${filePath}`;
           } catch (e) {
@@ -781,6 +786,22 @@ export async function runAgentTask(input: {
       summary || "Change"
     );
 
+    // Commit the verified change so the branch is a real unit of work.
+    // Nothing is pushed - publishing stays the user's decision.
+    const commit = await step.run("commit-change", async () => {
+      if (isError) return { committed: false, sha: null as string | null };
+      const ws = await getWs();
+      const title = parseAgentOutput(titleOutput as any);
+      const body = (summary || "").replace(/<\/?task_summary>/g, "").trim();
+      const res = await commitAll(ws, `${title}
+
+${body}`.trim());
+      if (res.committed) {
+        await logActivity(projectId, "done", "Committed", `${res.sha} on ${change.branch}`);
+      }
+      return { committed: res.committed, sha: res.sha };
+    });
+
     await step.run("finish-activity", async () => {
       await logActivity(
         projectId,
@@ -815,6 +836,7 @@ export async function runAgentTask(input: {
               files: change.files,
               diff: change.diff,
               branch: change.branch,
+              commitSha: commit.sha,
               checksPassed: checksPassed ?? null,
               checksOutput: truncate(checksOutput, 20_000),
             },
@@ -825,6 +847,7 @@ export async function runAgentTask(input: {
 
     return {
       branch: change.branch,
+      commit: commit.sha,
       files: change.fileCount,
       checksPassed,
       workspace: workspaceInfo.dir,

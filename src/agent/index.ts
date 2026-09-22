@@ -6,6 +6,7 @@ import {
   markKeyOk,
 } from "@/lib/key-pool";
 import { resolveProviderConfig } from "@/lib/providers";
+import { installProviderThrottle } from "@/lib/provider-throttle";
 import { runAgentTask } from "./run-task";
 import { runChatTask } from "./run-chat-task";
 import { runWebsiteTask } from "./run-website-task";
@@ -38,6 +39,9 @@ export async function runProjectTask(input: {
   projectId: string;
   value: string;
 }) {
+  // Pace provider calls and retry rate limits before any model runs.
+  installProviderThrottle();
+
   const project = await prisma.project.findUnique({
     where: { id: input.projectId },
     select: { mode: true, userId: true },

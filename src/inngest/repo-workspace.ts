@@ -240,3 +240,43 @@ export async function getChangedFileContents(
   }
   return out;
 }
+
+/**
+ * Commit everything currently staged onto the working branch.
+ *
+ * The change is committed locally so the branch is a real, reviewable unit of
+ * work — but it is never pushed. Publishing stays an explicit user decision.
+ */
+export async function commitAll(
+  ws: RepoWorkspace,
+  message: string
+): Promise<{ committed: boolean; sha: string | null; detail: string }> {
+  await run(ws, `git add -A`);
+
+  const staged = await run(ws, `git diff --cached --name-only`);
+  if (!staged.stdout.trim()) {
+    return { committed: false, sha: null, detail: "nothing to commit" };
+  }
+
+  // Pass the message via stdin so quotes and newlines survive intact.
+  const commit = await run(
+    ws,
+    `git commit -F - <<'PIXE_MSG_EOF'
+${message}
+PIXE_MSG_EOF`
+  );
+  if (commit.exitCode !== 0) {
+    return {
+      committed: false,
+      sha: null,
+      detail: commit.stderr || commit.stdout,
+    };
+  }
+
+  const sha = await run(ws, `git rev-parse --short HEAD`);
+  return {
+    committed: true,
+    sha: sha.stdout.trim() || null,
+    detail: commit.stdout.trim(),
+  };
+}

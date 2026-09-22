@@ -104,6 +104,7 @@ export const FragmentScalarFieldEnum = {
   files: 'files',
   diff: 'diff',
   branch: 'branch',
+  commitSha: 'commitSha',
   sandboxUrl: 'sandboxUrl',
   checksPassed: 'checksPassed',
   checksOutput: 'checksOutput',

@@ -22,6 +22,7 @@ import {
   WEBSITE_PLAN_PROMPT,
 } from "@/prompt-website";
 import prisma from "@/lib/db";
+import { checkFileContent } from "@/lib/file-content";
 import {
   resolveProviderConfig,
   type ResolvedProviderConfig,
@@ -36,7 +37,14 @@ interface AgentState {
   codingDone?: boolean;
   designDone?: boolean;
   buildPassed?: boolean;
+  // A planner that answers with a tool call produces no text, so the plan
+  // never gets set and the router would re-select it until the whole budget
+  // is gone - leaving the coder no turns. Bound the attempts.
+  planTries: number;
 }
+
+/** After this many planning attempts, move on regardless. */
+const PLAN_ATTEMPT_LIMIT = 2;
 
 // Model configuration is resolved per run from the user's in-app Settings
 // (Settings table), falling back to environment variables and then to each
@@ -60,6 +68,13 @@ const AGENT_MAX_ITER = Number(process.env.AGENT_MAX_ITER ?? 12);
 // want the fastest possible build.
 const ENABLE_DESIGN_PASS =
   (process.env.ENABLE_DESIGN_PASS ?? "true") !== "false";
+
+// The planning pass helps strong models and actively harms small ones. Measured
+// with llama3.1:8b: the coder writes 6 files when it runs first, and 0 once a
+// planner has spoken - the plan in the conversation makes it answer in prose
+// instead of calling tools. Disable planning when running a local model.
+const ENABLE_PLAN_PASS =
+  (process.env.ENABLE_PLAN_PASS ?? "true") !== "false";
 
 const makeModelFactory = (config: ResolvedProviderConfig) => {
   return (
@@ -111,6 +126,19 @@ const logActivity = async (
     // ignore
   }
 };
+
+/**
+ * Run tool work, using an Inngest step when one exists.
+ *
+ * This pipeline runs outside Inngest, so agent-kit passes no `step`. The old
+ * `step?.run(...)` form then short-circuits to undefined and the work never
+ * happens - the tool looks like it was called but nothing is written.
+ */
+const withStep = async <T>(
+  step: { run: (id: string, fn: () => Promise<T>) => Promise<T> } | undefined,
+  id: string,
+  fn: () => Promise<T>
+): Promise<T> => (step ? step.run(id, fn) : fn());
 
 const parseAgentOutput = (value: Message) => {
   const output = (value as any)[0];
@@ -215,6 +243,7 @@ export async function runWebsiteTask(input: {
       {
         summary: "",
         files: {},
+        planTries: 0,
       },
       {
         messages: previousMessages,
@@ -230,7 +259,7 @@ export async function runWebsiteTask(input: {
         command: z.string(),
       }),
       handler: async ({ command }, { step }) => {
-        return await step?.run("terminal", async () => {
+        return await withStep(step, "terminal", async () => {
           const buffers = { stdout: "", stderr: "" };
 
           try {
@@ -254,44 +283,55 @@ export async function runWebsiteTask(input: {
       },
     });
 
+    // ONE file per call, enforced by the schema.
+    //
+    // This tool used to take an array of files. Models batched a whole app into
+    // a single call, and a tool-call argument containing several pages of JSX —
+    // with backticks, quotes and newlines — regularly came back as malformed
+    // JSON, which killed the run ("Failed to parse JSON with backticks").
+    // Repo mode never hit this because its edits are small. One file per call
+    // keeps each payload small enough to survive serialisation.
     const createOrUpdateFilesTool = createTool({
       name: "createOrUpdateFiles",
-      description: "Create or update files in the sandbox",
+      description:
+        "Create or update ONE file in the sandbox. Call it once per file — never try to send several files in a single call.",
       parameters: z.object({
-        files: z.array(
-          z.object({
-            path: z.string(),
-            content: z.string(),
-          })
-        ),
+        path: z.string().describe('Relative path, e.g. "app/page.tsx"'),
+        content: z.string().describe("The complete contents of that one file"),
       }),
       handler: async (
-        { files },
+        { path: filePath, content },
         { step, network }: Tool.Options<AgentState>
       ) => {
-        const newFiles = await step?.run(
+        // Reject content that cannot compile before it reaches disk, and hand
+        // the model a corrective message instead of a broken file.
+        const checked = checkFileContent(filePath, content);
+        if (checked.error) return checked.error;
+
+        const result = await withStep<{ path: string; content: string } | string>(
+          step,
           "createOrUpdateFiles",
           async () => {
-            try {
-              const updatedFiles = network.state.data.files || {};
-              const sandbox = await getSandbox(sandboxId);
-
-              for (const file of files) {
-                await sandbox.files.write(file.path, file.content);
-                updatedFiles[file.path] = file.content;
-                await logActivity(input.projectId, "code", "Wrote file", file.path);
-              }
-
-              return updatedFiles;
-            } catch (e) {
-              return "Error: " + e;
-            }
+          try {
+            const sandbox = await getSandbox(sandboxId);
+            await sandbox.files.write(filePath, checked.content);
+            await logActivity(input.projectId, "code", "Wrote file", filePath);
+            return { path: filePath, content: checked.content };
+          } catch (e) {
+            return "Error: " + e;
+          }
           }
         );
 
-        if (typeof newFiles === "object") {
-          network.state.data.files = newFiles;
+        if (result && typeof result === "object") {
+          const written = result as { path: string; content: string };
+          network.state.data.files = {
+            ...(network.state.data.files || {}),
+            [written.path]: written.content,
+          };
+          return `OK: wrote ${written.path}`;
         }
+        return typeof result === "string" ? result : "Error: write failed";
       },
     });
 
@@ -302,7 +342,7 @@ export async function runWebsiteTask(input: {
         files: z.array(z.string()),
       }),
       handler: async ({ files }, { step }) => {
-        return await step?.run("readFiles", async () => {
+        return await withStep(step, "readFiles", async () => {
           try {
             const sandbox = await getSandbox(sandboxId);
             const contents = [];
@@ -403,7 +443,7 @@ stderr: ${buffers.stderr}`,
         "Type-check the project and confirm the running dev server renders the page. Returns 'OK' or the errors to fix. Does NOT build/start the app, so it is always safe to call. You MUST call this before finishing.",
       parameters: z.object({}),
       handler: async (_args, { step, network }: Tool.Options<AgentState>) => {
-        return await step?.run("verifyApp", async () => {
+        return await withStep(step, "verifyApp", async () => {
           const { passed, report } = await runVerification();
           network.state.data.buildPassed = passed;
           await logActivity(
@@ -438,11 +478,18 @@ stderr: ${buffers.stderr}`,
       description: "Plans the app before any code is written",
       system: WEBSITE_PLAN_PROMPT,
       model: model(reasoningModel, 0.3),
+      // The planner keeps the read-only tools. It does not need them to plan,
+      // but the conversation may already contain tool calls and the model will
+      // try to reuse them; without these it requests a tool that does not exist
+      // and the provider rejects the whole turn.
+      tools: [terminalTool, readFileTool],
       lifecycle: {
         onResponse: async ({ result, network }) => {
           const text = lastAssistantTextMessageContent(result);
-          if (text && network) {
-            network.state.data.plan = text;
+          if (network) {
+            const d = network.state.data;
+            d.planTries = (d.planTries ?? 0) + 1;
+            if (text) d.plan = text;
           }
           return result;
         },
@@ -506,8 +553,8 @@ stderr: ${buffers.stderr}`,
           await logActivity(input.projectId, phase, label);
         };
 
-        // 1. Plan first.
-        if (!data.plan) {
+        // 1. Plan first - but never let planning consume the whole budget.
+        if (ENABLE_PLAN_PASS && !data.plan && (data.planTries ?? 0) < PLAN_ATTEMPT_LIMIT) {
           await announce("plan", "Planning the app");
           return planningAgent;
         }
