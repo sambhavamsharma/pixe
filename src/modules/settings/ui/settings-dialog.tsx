@@ -47,7 +47,15 @@ const EMPTY: FormState = {
   utilityModel: "",
 };
 
-export const SettingsDialog = () => {
+interface SettingsDialogProps {
+  /**
+   * Replaces the default gear button. The landing page hangs the dialog off its
+   * model label, which is the control that actually reads as "change the model".
+   */
+  trigger?: React.ReactNode;
+}
+
+export const SettingsDialog = ({ trigger }: SettingsDialogProps = {}) => {
   const trpc = useTRPC();
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
@@ -101,13 +109,17 @@ export const SettingsDialog = () => {
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <Hint text="Model settings" side="bottom">
-        <DialogTrigger asChild>
-          <Button variant="ghost" size="icon" aria-label="Model settings">
-            <SettingsIcon className="size-4" />
-          </Button>
-        </DialogTrigger>
-      </Hint>
+      {trigger ? (
+        <DialogTrigger asChild>{trigger}</DialogTrigger>
+      ) : (
+        <Hint text="Model settings" side="bottom">
+          <DialogTrigger asChild>
+            <Button variant="ghost" size="icon" aria-label="Model settings">
+              <SettingsIcon className="size-4" />
+            </Button>
+          </DialogTrigger>
+        </Hint>
+      )}
 
       <DialogContent className="sm:max-w-lg max-h-[85vh] overflow-y-auto">
         <DialogHeader>
