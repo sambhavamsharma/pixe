@@ -965,6 +965,7 @@ export const SettingsScalarFieldEnum = {
   provider: 'provider',
   baseUrl: 'baseUrl',
   apiKey: 'apiKey',
+  apiKeys: 'apiKeys',
   reasoningModel: 'reasoningModel',
   codingModel: 'codingModel',
   utilityModel: 'utilityModel',

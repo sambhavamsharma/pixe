@@ -157,27 +157,34 @@ export const SettingsDialog = () => {
             {info.needsApiKey && (
               <div className="flex flex-col gap-y-2">
                 <Label htmlFor="apiKey">
-                  API key
+                  API keys
                   {settings?.hasApiKey && (
                     <span className="ml-2 inline-flex items-center gap-1 text-xs font-normal text-muted-foreground">
-                      <CheckIcon className="size-3" /> saved
+                      <CheckIcon className="size-3" />
+                      {settings.keyPool.total} saved
+                      {settings.keyPool.resting.length > 0 &&
+                        ` · ${settings.keyPool.resting.length} resting`}
                     </span>
                   )}
                 </Label>
-                <Input
+                <textarea
                   id="apiKey"
-                  type="password"
+                  rows={3}
                   autoComplete="off"
+                  spellCheck={false}
                   value={form.apiKey}
                   onChange={(e) => set({ apiKey: e.target.value })}
+                  className="w-full rounded-md border bg-transparent px-3 py-2 text-sm font-mono outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
                   placeholder={
                     settings?.hasApiKey
-                      ? "Leave blank to keep the saved key"
-                      : "Paste your API key"
+                      ? "Leave blank to keep the saved keys"
+                      : "One key per line"
                   }
                 />
                 <p className="text-xs text-muted-foreground">
-                  Stored in your local database and never sent to the browser.
+                  Add several keys, one per line. If one is rate-limited or runs
+                  out of credit, Pixe rests it and retries on the next. Stored
+                  locally and never sent back to the browser.
                 </p>
               </div>
             )}

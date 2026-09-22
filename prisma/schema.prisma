@@ -109,7 +109,9 @@ model Settings {
 
   provider String @default("ollama")
   baseUrl String?
+  // Single key (legacy) and a newline-separated pool used for failover.
   apiKey String?
+  apiKeys String?
 
   reasoningModel String?
   codingModel String?

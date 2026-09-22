@@ -1,3 +1,5 @@
+import { parseKeys, pickKey } from "./key-pool";
+
 /**
  * Model provider registry.
  *
@@ -113,6 +115,8 @@ export function isProviderId(value: string): value is ProviderId {
 /** Resolved, ready-to-use configuration for the agent pipeline. */
 export interface ResolvedProviderConfig {
   provider: ProviderId;
+  /** Every key configured for this provider, in order. */
+  apiKeys: string[];
   baseUrl: string;
   apiKey: string;
   reasoningModel: string;
@@ -130,6 +134,7 @@ export function resolveProviderConfig(
     provider?: string | null;
     baseUrl?: string | null;
     apiKey?: string | null;
+    apiKeys?: string | null;
     reasoningModel?: string | null;
     codingModel?: string | null;
     utilityModel?: string | null;
@@ -160,18 +165,26 @@ export function resolveProviderConfig(
     openrouter: env.OPENROUTER_API_KEY,
   };
 
+  // Prefer the configured pool; fall back to the single key, then env.
+  const poolKeys = parseKeys(
+    [settings?.apiKeys, settings?.apiKey].filter(Boolean).join(",")
+  );
+  const envKey = apiKeyEnv[provider];
+  const allKeys = poolKeys.length ? poolKeys : parseKeys(envKey);
+  // A key that is resting is skipped; if all are resting we still return one so
+  // the caller gets a real provider error rather than a confusing empty key.
+  const chosenKey = pickKey(allKeys) ?? allKeys[0] ?? "";
+
   return {
     provider,
+    apiKeys: allKeys,
     baseUrl: pick(
       settings?.baseUrl,
       fromEnv(env.MODEL_BASE_URL ?? env.OLLAMA_BASE_URL),
       info.defaultBaseUrl
     ),
     apiKey: pick(
-      settings?.apiKey,
-      // An API key is provider-specific, so it is always safe to read the
-      // matching variable regardless of MODEL_PROVIDER.
-      apiKeyEnv[provider],
+      chosenKey,
       // Local providers ignore the key, but the SDK requires a non-empty value.
       info.needsApiKey ? undefined : "local"
     ),

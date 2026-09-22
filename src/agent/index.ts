@@ -1,19 +1,38 @@
 import prisma from "@/lib/db";
+import {
+  isKeyFailure,
+  keyLabel,
+  markKeyFailed,
+  markKeyOk,
+} from "@/lib/key-pool";
+import { resolveProviderConfig } from "@/lib/providers";
 import { runAgentTask } from "./run-task";
 import { runChatTask } from "./run-chat-task";
 import { runWebsiteTask } from "./run-website-task";
+
+/** What a runner reports back when the provider rejected the request. */
+interface RunnerResult {
+  ok?: boolean;
+  reason?: string;
+  status?: string;
+}
+
+const isProviderRejection = (result: unknown): result is RunnerResult => {
+  const r = result as RunnerResult | undefined;
+  return Boolean(r && r.ok === false && isKeyFailure(r.status));
+};
 
 /**
  * Dispatch a task to the pipeline for the project's mode.
  *
  *   "chat"    — a plain conversation; no tools, no sandbox.
- *   "website" — build a new Next.js app in a sandbox (plan -> code -> design ->
- *               verify), producing a live preview.
- *   "repo"    — change an existing Git repository (explore -> plan -> edit ->
- *               verify), producing a branch and a diff.
+ *   "website" — build a new Next.js app in a sandbox, producing a live preview.
+ *   "repo"    — change an existing Git repository, producing a branch and a diff.
  *
- * All three share the provider layer, auth, persistence and the chat UI; they
- * differ in their workspace, prompts, verification and output.
+ * When several API keys are configured and the provider rejects one (rate
+ * limited, out of credits, revoked), that key is rested and the task is retried
+ * on the next key. Attempts are capped at the number of keys, so a provider
+ * that is down for every key fails once rather than looping.
  */
 export async function runProjectTask(input: {
   projectId: string;
@@ -21,17 +40,54 @@ export async function runProjectTask(input: {
 }) {
   const project = await prisma.project.findUnique({
     where: { id: input.projectId },
-    select: { mode: true },
+    select: { mode: true, userId: true },
   });
 
-  switch (project?.mode) {
-    case "website":
-      return runWebsiteTask(input);
-    case "repo":
-      return runAgentTask(input);
-    default:
-      return runChatTask(input);
+  const runner =
+    project?.mode === "website"
+      ? runWebsiteTask
+      : project?.mode === "repo"
+        ? runAgentTask
+        : runChatTask;
+
+  const settings = project
+    ? await prisma.settings.findUnique({ where: { userId: project.userId } })
+    : null;
+  const { apiKeys } = resolveProviderConfig(settings, process.env);
+
+  const maxAttempts = Math.max(1, apiKeys.length);
+  let lastResult: unknown;
+
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    // Re-resolve each time so the pool hands us a key that is not resting.
+    const { apiKey } = resolveProviderConfig(settings, process.env);
+
+    // Each attempt writes its own failure message; clear the previous one so
+    // the user is left with a single, final explanation.
+    if (attempt > 0) {
+      await prisma.message.deleteMany({
+        where: { projectId: input.projectId, role: "ASSISTANT", type: "ERROR" },
+      });
+    }
+
+    lastResult = await runner(input);
+
+    if (!isProviderRejection(lastResult)) {
+      if (apiKey) markKeyOk(apiKey);
+      return lastResult;
+    }
+
+    const status = (lastResult as RunnerResult).status;
+    if (apiKey) {
+      markKeyFailed(apiKey, status);
+      console.warn(
+        `[keys] ${keyLabel(apiKey)} rejected (${status}); ` +
+          (attempt + 1 < maxAttempts ? "trying the next key" : "no keys left")
+      );
+    }
   }
+
+  return lastResult;
 }
 
 export { runAgentTask, runChatTask, runWebsiteTask };

@@ -2,12 +2,13 @@ import { z } from "zod";
 
 import { prisma } from "@/lib/db";
 import { PROVIDERS, resolveProviderConfig } from "@/lib/providers";
+import { parseKeys, poolStatus } from "@/lib/key-pool";
 import { createTRPCRouter, protectedProcedure } from "@/trpc/init";
 
 const settingsInput = z.object({
   provider: z.enum(PROVIDERS),
   baseUrl: z.string().max(500).optional(),
-  apiKey: z.string().max(500).optional(),
+  apiKey: z.string().max(4000).optional(),
   reasoningModel: z.string().max(200).optional(),
   codingModel: z.string().max(200).optional(),
   utilityModel: z.string().max(200).optional(),
@@ -27,8 +28,10 @@ export const settingsRouter = createTRPCRouter({
       reasoningModel: settings?.reasoningModel ?? "",
       codingModel: settings?.codingModel ?? "",
       utilityModel: settings?.utilityModel ?? "",
-      // Never send the stored key back to the client — only whether one is set.
-      hasApiKey: Boolean(settings?.apiKey),
+      // Never send stored keys back to the client — only how many there are
+      // and which are currently resting after a rejection.
+      hasApiKey: resolved.apiKeys.length > 0,
+      keyPool: poolStatus(resolved.apiKeys),
       // What the pipeline would actually use right now.
       resolved: {
         reasoningModel: resolved.reasoningModel,
@@ -44,10 +47,12 @@ export const settingsRouter = createTRPCRouter({
     .mutation(async ({ input, ctx }) => {
       const userId = ctx.auth.userId;
 
-      // An omitted apiKey leaves the stored one untouched; an empty string
-      // clears it.
-      const apiKey =
-        input.apiKey === undefined ? undefined : input.apiKey.trim() || null;
+      // The field accepts several keys (one per line, or comma separated).
+      // An omitted value keeps what is stored; an empty string clears it.
+      const keys =
+        input.apiKey === undefined ? undefined : parseKeys(input.apiKey);
+      const apiKeys =
+        keys === undefined ? undefined : keys.join("\n") || null;
 
       const data = {
         provider: input.provider,
@@ -55,7 +60,8 @@ export const settingsRouter = createTRPCRouter({
         reasoningModel: input.reasoningModel?.trim() || null,
         codingModel: input.codingModel?.trim() || null,
         utilityModel: input.utilityModel?.trim() || null,
-        ...(apiKey === undefined ? {} : { apiKey }),
+        // Keep the pool authoritative and clear the legacy single-key field.
+        ...(apiKeys === undefined ? {} : { apiKeys, apiKey: null }),
       };
 
       await prisma.settings.upsert({

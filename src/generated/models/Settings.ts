@@ -29,6 +29,7 @@ export type SettingsMinAggregateOutputType = {
   provider: string | null
   baseUrl: string | null
   apiKey: string | null
+  apiKeys: string | null
   reasoningModel: string | null
   codingModel: string | null
   utilityModel: string | null
@@ -41,6 +42,7 @@ export type SettingsMaxAggregateOutputType = {
   provider: string | null
   baseUrl: string | null
   apiKey: string | null
+  apiKeys: string | null
   reasoningModel: string | null
   codingModel: string | null
   utilityModel: string | null
@@ -53,6 +55,7 @@ export type SettingsCountAggregateOutputType = {
   provider: number
   baseUrl: number
   apiKey: number
+  apiKeys: number
   reasoningModel: number
   codingModel: number
   utilityModel: number
@@ -67,6 +70,7 @@ export type SettingsMinAggregateInputType = {
   provider?: true
   baseUrl?: true
   apiKey?: true
+  apiKeys?: true
   reasoningModel?: true
   codingModel?: true
   utilityModel?: true
@@ -79,6 +83,7 @@ export type SettingsMaxAggregateInputType = {
   provider?: true
   baseUrl?: true
   apiKey?: true
+  apiKeys?: true
   reasoningModel?: true
   codingModel?: true
   utilityModel?: true
@@ -91,6 +96,7 @@ export type SettingsCountAggregateInputType = {
   provider?: true
   baseUrl?: true
   apiKey?: true
+  apiKeys?: true
   reasoningModel?: true
   codingModel?: true
   utilityModel?: true
@@ -176,6 +182,7 @@ export type SettingsGroupByOutputType = {
   provider: string
   baseUrl: string | null
   apiKey: string | null
+  apiKeys: string | null
   reasoningModel: string | null
   codingModel: string | null
   utilityModel: string | null
@@ -209,6 +216,7 @@ export type SettingsWhereInput = {
   provider?: Prisma.StringFilter<"Settings"> | string
   baseUrl?: Prisma.StringNullableFilter<"Settings"> | string | null
   apiKey?: Prisma.StringNullableFilter<"Settings"> | string | null
+  apiKeys?: Prisma.StringNullableFilter<"Settings"> | string | null
   reasoningModel?: Prisma.StringNullableFilter<"Settings"> | string | null
   codingModel?: Prisma.StringNullableFilter<"Settings"> | string | null
   utilityModel?: Prisma.StringNullableFilter<"Settings"> | string | null
@@ -221,6 +229,7 @@ export type SettingsOrderByWithRelationInput = {
   provider?: Prisma.SortOrder
   baseUrl?: Prisma.SortOrderInput | Prisma.SortOrder
   apiKey?: Prisma.SortOrderInput | Prisma.SortOrder
+  apiKeys?: Prisma.SortOrderInput | Prisma.SortOrder
   reasoningModel?: Prisma.SortOrderInput | Prisma.SortOrder
   codingModel?: Prisma.SortOrderInput | Prisma.SortOrder
   utilityModel?: Prisma.SortOrderInput | Prisma.SortOrder
@@ -236,6 +245,7 @@ export type SettingsWhereUniqueInput = Prisma.AtLeast<{
   provider?: Prisma.StringFilter<"Settings"> | string
   baseUrl?: Prisma.StringNullableFilter<"Settings"> | string | null
   apiKey?: Prisma.StringNullableFilter<"Settings"> | string | null
+  apiKeys?: Prisma.StringNullableFilter<"Settings"> | string | null
   reasoningModel?: Prisma.StringNullableFilter<"Settings"> | string | null
   codingModel?: Prisma.StringNullableFilter<"Settings"> | string | null
   utilityModel?: Prisma.StringNullableFilter<"Settings"> | string | null
@@ -248,6 +258,7 @@ export type SettingsOrderByWithAggregationInput = {
   provider?: Prisma.SortOrder
   baseUrl?: Prisma.SortOrderInput | Prisma.SortOrder
   apiKey?: Prisma.SortOrderInput | Prisma.SortOrder
+  apiKeys?: Prisma.SortOrderInput | Prisma.SortOrder
   reasoningModel?: Prisma.SortOrderInput | Prisma.SortOrder
   codingModel?: Prisma.SortOrderInput | Prisma.SortOrder
   utilityModel?: Prisma.SortOrderInput | Prisma.SortOrder
@@ -266,6 +277,7 @@ export type SettingsScalarWhereWithAggregatesInput = {
   provider?: Prisma.StringWithAggregatesFilter<"Settings"> | string
   baseUrl?: Prisma.StringNullableWithAggregatesFilter<"Settings"> | string | null
   apiKey?: Prisma.StringNullableWithAggregatesFilter<"Settings"> | string | null
+  apiKeys?: Prisma.StringNullableWithAggregatesFilter<"Settings"> | string | null
   reasoningModel?: Prisma.StringNullableWithAggregatesFilter<"Settings"> | string | null
   codingModel?: Prisma.StringNullableWithAggregatesFilter<"Settings"> | string | null
   utilityModel?: Prisma.StringNullableWithAggregatesFilter<"Settings"> | string | null
@@ -278,6 +290,7 @@ export type SettingsCreateInput = {
   provider?: string
   baseUrl?: string | null
   apiKey?: string | null
+  apiKeys?: string | null
   reasoningModel?: string | null
   codingModel?: string | null
   utilityModel?: string | null
@@ -290,6 +303,7 @@ export type SettingsUncheckedCreateInput = {
   provider?: string
   baseUrl?: string | null
   apiKey?: string | null
+  apiKeys?: string | null
   reasoningModel?: string | null
   codingModel?: string | null
   utilityModel?: string | null
@@ -302,6 +316,7 @@ export type SettingsUpdateInput = {
   provider?: Prisma.StringFieldUpdateOperationsInput | string
   baseUrl?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   apiKey?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  apiKeys?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   reasoningModel?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   codingModel?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   utilityModel?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
@@ -314,6 +329,7 @@ export type SettingsUncheckedUpdateInput = {
   provider?: Prisma.StringFieldUpdateOperationsInput | string
   baseUrl?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   apiKey?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  apiKeys?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   reasoningModel?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   codingModel?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   utilityModel?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
@@ -326,6 +342,7 @@ export type SettingsCreateManyInput = {
   provider?: string
   baseUrl?: string | null
   apiKey?: string | null
+  apiKeys?: string | null
   reasoningModel?: string | null
   codingModel?: string | null
   utilityModel?: string | null
@@ -338,6 +355,7 @@ export type SettingsUpdateManyMutationInput = {
   provider?: Prisma.StringFieldUpdateOperationsInput | string
   baseUrl?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   apiKey?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  apiKeys?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   reasoningModel?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   codingModel?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   utilityModel?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
@@ -350,6 +368,7 @@ export type SettingsUncheckedUpdateManyInput = {
   provider?: Prisma.StringFieldUpdateOperationsInput | string
   baseUrl?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   apiKey?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  apiKeys?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   reasoningModel?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   codingModel?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   utilityModel?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
@@ -362,6 +381,7 @@ export type SettingsCountOrderByAggregateInput = {
   provider?: Prisma.SortOrder
   baseUrl?: Prisma.SortOrder
   apiKey?: Prisma.SortOrder
+  apiKeys?: Prisma.SortOrder
   reasoningModel?: Prisma.SortOrder
   codingModel?: Prisma.SortOrder
   utilityModel?: Prisma.SortOrder
@@ -374,6 +394,7 @@ export type SettingsMaxOrderByAggregateInput = {
   provider?: Prisma.SortOrder
   baseUrl?: Prisma.SortOrder
   apiKey?: Prisma.SortOrder
+  apiKeys?: Prisma.SortOrder
   reasoningModel?: Prisma.SortOrder
   codingModel?: Prisma.SortOrder
   utilityModel?: Prisma.SortOrder
@@ -386,6 +407,7 @@ export type SettingsMinOrderByAggregateInput = {
   provider?: Prisma.SortOrder
   baseUrl?: Prisma.SortOrder
   apiKey?: Prisma.SortOrder
+  apiKeys?: Prisma.SortOrder
   reasoningModel?: Prisma.SortOrder
   codingModel?: Prisma.SortOrder
   utilityModel?: Prisma.SortOrder
@@ -400,6 +422,7 @@ export type SettingsSelect<ExtArgs extends runtime.Types.Extensions.InternalArgs
   provider?: boolean
   baseUrl?: boolean
   apiKey?: boolean
+  apiKeys?: boolean
   reasoningModel?: boolean
   codingModel?: boolean
   utilityModel?: boolean
@@ -412,6 +435,7 @@ export type SettingsSelectCreateManyAndReturn<ExtArgs extends runtime.Types.Exte
   provider?: boolean
   baseUrl?: boolean
   apiKey?: boolean
+  apiKeys?: boolean
   reasoningModel?: boolean
   codingModel?: boolean
   utilityModel?: boolean
@@ -424,6 +448,7 @@ export type SettingsSelectUpdateManyAndReturn<ExtArgs extends runtime.Types.Exte
   provider?: boolean
   baseUrl?: boolean
   apiKey?: boolean
+  apiKeys?: boolean
   reasoningModel?: boolean
   codingModel?: boolean
   utilityModel?: boolean
@@ -436,6 +461,7 @@ export type SettingsSelectScalar = {
   provider?: boolean
   baseUrl?: boolean
   apiKey?: boolean
+  apiKeys?: boolean
   reasoningModel?: boolean
   codingModel?: boolean
   utilityModel?: boolean
@@ -443,7 +469,7 @@ export type SettingsSelectScalar = {
   updatedAt?: boolean
 }
 
-export type SettingsOmit<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetOmit<"userId" | "provider" | "baseUrl" | "apiKey" | "reasoningModel" | "codingModel" | "utilityModel" | "createdAt" | "updatedAt", ExtArgs["result"]["settings"]>
+export type SettingsOmit<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetOmit<"userId" | "provider" | "baseUrl" | "apiKey" | "apiKeys" | "reasoningModel" | "codingModel" | "utilityModel" | "createdAt" | "updatedAt", ExtArgs["result"]["settings"]>
 
 export type $SettingsPayload<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = {
   name: "Settings"
@@ -453,6 +479,7 @@ export type $SettingsPayload<ExtArgs extends runtime.Types.Extensions.InternalAr
     provider: string
     baseUrl: string | null
     apiKey: string | null
+    apiKeys: string | null
     reasoningModel: string | null
     codingModel: string | null
     utilityModel: string | null
@@ -885,6 +912,7 @@ export interface SettingsFieldRefs {
   readonly provider: Prisma.FieldRef<"Settings", 'String'>
   readonly baseUrl: Prisma.FieldRef<"Settings", 'String'>
   readonly apiKey: Prisma.FieldRef<"Settings", 'String'>
+  readonly apiKeys: Prisma.FieldRef<"Settings", 'String'>
   readonly reasoningModel: Prisma.FieldRef<"Settings", 'String'>
   readonly codingModel: Prisma.FieldRef<"Settings", 'String'>
   readonly utilityModel: Prisma.FieldRef<"Settings", 'String'>
