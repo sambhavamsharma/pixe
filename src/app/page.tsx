@@ -212,6 +212,12 @@ const CSS = `
   gap: calc(10 * var(--u));
 }
 
+/* Holds the nav's height for the frame before the auth buttons mount. */
+.nav-actions-hold {
+  display: block;
+  height: calc(var(--cta-h) * var(--u));
+}
+
 .cta, .ghost-btn {
   height: calc(var(--cta-h) * var(--u));
   border-radius: calc(var(--cta-r) * var(--u));
