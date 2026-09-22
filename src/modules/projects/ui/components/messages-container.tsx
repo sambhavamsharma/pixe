@@ -8,15 +8,19 @@ import { useEffect, useRef } from "react";
 import { Fragment } from "@/generated/client";
 import { MessageLoading } from "./message-loading";
 import { AgentActivity } from "./agent-activity";
+import { ChatLoading } from "./chat-loading";
 
 interface Props {
   projectId: string;
+  /** Chat gets a quiet indicator; build modes get the shimmer + activity feed. */
+  mode?: string;
   activeFragment: Fragment | null;
   setActiveFragment: (fragment: Fragment | null) => void;
 }
 
 export const MessagesContainer = ({ 
   projectId,
+  mode,
   activeFragment,
   setActiveFragment,
 }: Props) => {
@@ -68,12 +72,15 @@ export const MessagesContainer = ({
               type={message.type}
             />
           ))}
-          {isLastMessageUser && (
-            <>
-              <MessageLoading />
-              <AgentActivity projectId={projectId} />
-            </>
-          )}
+          {isLastMessageUser &&
+            (mode === "chat" ? (
+              <ChatLoading />
+            ) : (
+              <>
+                <MessageLoading />
+                <AgentActivity projectId={projectId} />
+              </>
+            ))}
           <div ref={bottomRef} />
         </div>
       </div>

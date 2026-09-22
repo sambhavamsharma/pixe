@@ -51,6 +51,7 @@ export const ProjectView = ({ projectId }: Props) => {
                 <Suspense fallback={<p>Loading messages...</p>}>
                     <MessagesContainer
                         projectId={projectId}
+                        mode={project.mode}
                         activeFragment={activeFragment}
                         setActiveFragment={setActiveFragment}
                     />
@@ -86,6 +87,7 @@ export const ProjectView = ({ projectId }: Props) => {
                         <Suspense fallback={<p>Loading messages...</p>}>
                             <MessagesContainer 
                                 projectId={projectId} 
+                                mode={project.mode}
                                 activeFragment={activeFragment}
                                 setActiveFragment={setActiveFragment}
                         />
