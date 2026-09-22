@@ -102,8 +102,8 @@ const CSS = `
   --w-body: var(--w-regular); --w-label: var(--w-medium);
   --w-model: var(--w-regular); --w-proof: 480;
 
-  --card-w: 708; --card-h: 104; --card-r: 22;
-  --ph-fs: 9.97;
+  --card-w: 708; --card-h: 112; --card-r: 22;
+  --ph-fs: 13.5;
   --chip-h: 25; --chip-r: 7; --chip-fs: 8.8;
   --son-fs: 9.8; --chev-gap: 5.4;
   --send-d: 29;
@@ -309,7 +309,7 @@ body {
   font-family: var(--font-text);
   font-size: calc(var(--ph-fs) * var(--u));
   font-weight: var(--w-body);
-  line-height: 1.4;
+  line-height: 1.45;
   letter-spacing: var(--body-ls);
 }
 
@@ -352,7 +352,7 @@ body {
   outline: none;
   color: #c8c8cb;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: calc(8.4 * var(--u));
+  font-size: calc(10 * var(--u));
   line-height: 1;
   text-overflow: ellipsis;
 }
@@ -738,7 +738,7 @@ body {
     gap: clamp(9px, 1.4vh, 14px);
   }
 
-  .composer-input { font-size: clamp(11px, 1.35vw, 14px) }
+  .composer-input { font-size: clamp(13px, 1.6vw, 16px) }
 
   .tools { gap: clamp(8px, 1.1vw, 14px) }
   .chip { height: clamp(26px, 3vh, 30px); padding: 0 clamp(7px, 1vw, 11px); font-size: clamp(9.6px, 1.12vw, 12px) }
@@ -793,7 +793,7 @@ body {
     padding: clamp(12px, 3.2vw, 16px);
   }
 
-  .composer-input { font-size: clamp(11px, 2.95vw, 14px) }
+  .composer-input { font-size: clamp(14px, 4vw, 16px) }
   .repo-inline { flex: 1 1 auto; width: 100% }
   .repo-inline input { font-size: clamp(10px, 2.7vw, 12.5px) }
 

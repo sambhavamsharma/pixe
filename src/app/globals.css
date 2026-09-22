@@ -59,38 +59,46 @@
 }
 
 .dark {
-  --background: oklch(0.2166 0.0215 292.8474);
-  --foreground: oklch(0.9053 0.0245 293.5570);
-  --card: oklch(0.2544 0.0301 292.7315);
-  --card-foreground: oklch(0.9053 0.0245 293.5570);
-  --popover: oklch(0.2544 0.0301 292.7315);
-  --popover-foreground: oklch(0.9053 0.0245 293.5570);
-  --primary: oklch(0.7058 0.0777 302.0489);
-  --primary-foreground: oklch(0.2166 0.0215 292.8474);
-  --secondary: oklch(0.4604 0.0472 295.5578);
-  --secondary-foreground: oklch(0.9053 0.0245 293.5570);
-  --muted: oklch(0.2560 0.0320 294.8380);
-  --muted-foreground: oklch(0.6974 0.0282 300.0614);
-  --accent: oklch(0.3181 0.0321 308.6149);
-  --accent-foreground: oklch(0.8391 0.0692 2.6681);
-  --destructive: oklch(0.6875 0.1420 21.4566);
-  --destructive-foreground: oklch(0.2166 0.0215 292.8474);
-  --border: oklch(0.3063 0.0359 293.3367);
-  --input: oklch(0.2847 0.0346 291.2726);
-  --ring: oklch(0.7058 0.0777 302.0489);
-  --chart-1: oklch(0.7058 0.0777 302.0489);
-  --chart-2: oklch(0.8391 0.0692 2.6681);
+  /*
+   * Neutral dark surfaces with a single warm accent.
+   *
+   * Every one of these used to carry ~0.02-0.08 chroma at hue 292-308, so the
+   * whole app read as purple-grey. Chroma is 0 on the surfaces now, and the one
+   * accent is the orange the landing hero already uses for its send button -
+   * so the app and the landing page share an accent instead of disagreeing.
+   */
+  --background: oklch(0.1900 0 0);
+  --foreground: oklch(0.9200 0 0);
+  --card: oklch(0.2250 0 0);
+  --card-foreground: oklch(0.9200 0 0);
+  --popover: oklch(0.2250 0 0);
+  --popover-foreground: oklch(0.9200 0 0);
+  --primary: oklch(0.7660 0.1070 52);
+  --primary-foreground: oklch(0.2000 0.0180 52);
+  --secondary: oklch(0.2750 0 0);
+  --secondary-foreground: oklch(0.9200 0 0);
+  --muted: oklch(0.2550 0 0);
+  --muted-foreground: oklch(0.6900 0 0);
+  --accent: oklch(0.2950 0 0);
+  --accent-foreground: oklch(0.9600 0 0);
+  --destructive: oklch(0.6300 0.1900 25);
+  --destructive-foreground: oklch(0.9700 0 0);
+  --border: oklch(0.2800 0 0);
+  --input: oklch(0.2650 0 0);
+  --ring: oklch(0.7660 0.1070 52);
+  --chart-1: oklch(0.7660 0.1070 52);
+  --chart-2: oklch(0.7200 0.0900 210);
   --chart-3: oklch(0.7321 0.0749 169.8670);
   --chart-4: oklch(0.8540 0.0882 76.8292);
-  --chart-5: oklch(0.7857 0.0645 258.0839);
-  --sidebar: oklch(0.1985 0.0200 293.6639);
-  --sidebar-foreground: oklch(0.9053 0.0245 293.5570);
-  --sidebar-primary: oklch(0.7058 0.0777 302.0489);
-  --sidebar-primary-foreground: oklch(0.2166 0.0215 292.8474);
-  --sidebar-accent: oklch(0.3181 0.0321 308.6149);
-  --sidebar-accent-foreground: oklch(0.8391 0.0692 2.6681);
-  --sidebar-border: oklch(0.2847 0.0346 291.2726);
-  --sidebar-ring: oklch(0.7058 0.0777 302.0489);
+  --chart-5: oklch(0.7000 0 0);
+  --sidebar: oklch(0.1650 0 0);
+  --sidebar-foreground: oklch(0.9200 0 0);
+  --sidebar-primary: oklch(0.7660 0.1070 52);
+  --sidebar-primary-foreground: oklch(0.2000 0.0180 52);
+  --sidebar-accent: oklch(0.2750 0 0);
+  --sidebar-accent-foreground: oklch(0.9600 0 0);
+  --sidebar-border: oklch(0.2600 0 0);
+  --sidebar-ring: oklch(0.7660 0.1070 52);
   --font-sans: Geist, sans-serif;
   --font-serif: "Lora", Georgia, serif;
   --font-mono: "Fira Code", "Courier New", monospace;

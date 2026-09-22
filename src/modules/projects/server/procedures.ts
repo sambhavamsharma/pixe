@@ -46,6 +46,32 @@ export const projectsRouter = createTRPCRouter({
 
         return existingproject;
     }),
+    remove: protectedProcedure
+    .input(z.object({
+        id: z.string().min(1, { message: "Id is required" })
+    }))
+    .mutation(async ({ input, ctx }) => {
+        // Scoped to the caller, so an id alone is not enough to delete someone
+        // else's project.
+        const existing = await prisma.project.findUnique({
+            where: { id: input.id, userId: ctx.auth.userId },
+            select: { id: true },
+        });
+
+        if (!existing) {
+            throw new TRPCError({ code: "NOT_FOUND", message: "Project not found" });
+        }
+
+        // Messages cascade from the project and fragments from the message, but
+        // ActivityEvent has no foreign key - only a projectId column - so it is
+        // not covered by the cascade and would be left orphaned.
+        await prisma.$transaction([
+            prisma.activityEvent.deleteMany({ where: { projectId: input.id } }),
+            prisma.project.delete({ where: { id: input.id } }),
+        ]);
+
+        return { id: input.id };
+    }),
     getMany: protectedProcedure
     .query(async ({ ctx }) => {
         const projects = await prisma.project.findMany({

@@ -1,5 +1,3 @@
-import Image from "next/image";
-
 /**
  * Quiet "thinking" indicator for chat mode.
  *
@@ -10,19 +8,9 @@ import Image from "next/image";
  */
 export const ChatLoading = () => {
   return (
-    <div className="flex flex-col group px-2 pb-4">
-      <div className="flex items-center gap-2 pl-2 mb-2">
-        <Image
-          src="/logo.svg"
-          alt="Pixe"
-          width={18}
-          height={18}
-          className="shrink-0"
-        />
-        <span className="text-sm font-medium">Pixe</span>
-      </div>
-
-      <div className="pl-8 flex items-center h-6" aria-label="Pixe is thinking">
+    <div className="flex flex-col group pb-8">
+      {/* No name badge, matching the replies themselves. */}
+      <div className="flex h-6 items-center" aria-label="Pixe is thinking">
         <span className="flex items-center gap-1.5">
           {[0, 150, 300].map((delay) => (
             <span

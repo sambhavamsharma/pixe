@@ -191,7 +191,13 @@ export const HeroComposer = () => {
           maxRows={6}
           placeholder={placeholder}
           onKeyDown={(e) => {
-            if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+            // Enter sends, Shift+Enter starts a new line. isComposing guards
+            // IME input, where Enter is picking a candidate, not submitting.
+            if (
+              e.key === "Enter" &&
+              !e.shiftKey &&
+              !e.nativeEvent.isComposing
+            ) {
               e.preventDefault();
               submit();
             }

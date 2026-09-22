@@ -102,7 +102,7 @@ export const MessageForm = ({ projectId, mode }: Props) => {
                             onBlur={() => setIsFocused(false)}
                             minRows={2}
                             maxRows={8}
-                            className="pt-4 resize-none border-none w-full outline-none bg-transparent"
+                            className="pt-4 resize-none border-none w-full outline-none bg-transparent text-[15px] leading-7"
                             placeholder={
                                 mode === "repo"
                                     ? "What should the agent change in this repo?"
@@ -111,7 +111,14 @@ export const MessageForm = ({ projectId, mode }: Props) => {
                                       : "Reply to Pixe..."
                             }
                             onKeyDown={(e) => {
-                                if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+                                // Enter sends, Shift+Enter starts a new line.
+                                // isComposing guards IME input, where Enter is
+                                // picking a candidate rather than submitting.
+                                if (
+                                    e.key === "Enter" &&
+                                    !e.shiftKey &&
+                                    !e.nativeEvent.isComposing
+                                ) {
                                     e.preventDefault();
                                     form.handleSubmit(onSubmit)(e);
                                 }
@@ -122,9 +129,13 @@ export const MessageForm = ({ projectId, mode }: Props) => {
                 <div className="flex gap-x-2 items-end justify-between pt-2">
                     <div className="text-[10px] text-muted-foreground font-mono">
                         <kbd className="ml-auto pointer-events-none inline-flex h-5 select-none items-center gap-1 rounded border bg-muted px-1.5 font-mono text-[10px] font-medium text-muted-foreground">
-                            <span>&#8984;</span>Enter
+                            Enter
                         </kbd>
-                        &nbsp;to submit
+                        &nbsp;to send, &nbsp;
+                        <kbd className="pointer-events-none inline-flex h-5 select-none items-center gap-1 rounded border bg-muted px-1.5 font-mono text-[10px] font-medium text-muted-foreground">
+                            Shift+Enter
+                        </kbd>
+                        &nbsp;for a new line
                     </div>
                     <Button 
                         disabled={isButtonDisabled}

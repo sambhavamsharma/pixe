@@ -1,5 +1,6 @@
 "use client";
 
+import { cn } from "@/lib/utils";
 import { useTRPC } from "@/trpc/client";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { MessageCard } from "./message-card";
@@ -14,6 +15,8 @@ interface Props {
   projectId: string;
   /** Chat gets a quiet indicator; build modes get the shimmer + activity feed. */
   mode?: string;
+  /** Widen the column when the sidebar is collapsed, so the space is used. */
+  wide?: boolean;
   activeFragment: Fragment | null;
   setActiveFragment: (fragment: Fragment | null) => void;
 }
@@ -21,6 +24,7 @@ interface Props {
 export const MessagesContainer = ({ 
   projectId,
   mode,
+  wide,
   activeFragment,
   setActiveFragment,
 }: Props) => {
@@ -59,9 +63,15 @@ export const MessagesContainer = ({
   return (
     <div className="flex flex-col flex-1 min-h-0">
       <div className="flex-1 min-h-0 overflow-auto">
-        {/* One readable column, centred, so a long reply does not run the full
-            width of a wide screen. */}
-        <div className="mx-auto w-full max-w-4xl px-6 pt-6">
+        {/* A centred column, so a long reply does not run the full width of a
+            wide screen - but wider when the sidebar is away and there would
+            otherwise be empty space either side of it. */}
+        <div
+          className={cn(
+            "mx-auto w-full px-6 pt-6",
+            wide ? "max-w-6xl" : "max-w-4xl",
+          )}
+        >
           {messages.map((message) => (
             <MessageCard 
               key={message.id}
@@ -89,7 +99,7 @@ export const MessagesContainer = ({
 
       <div className="relative px-4 pb-4 pt-1">
         <div className="absolute -top-8 left-0 right-0 h-8 bg-linear-to-b from-transparent to-background pointer-events-none" />
-        <div className="mx-auto w-full max-w-4xl">
+        <div className={cn("mx-auto w-full", wide ? "max-w-6xl" : "max-w-4xl")}>
           <MessageForm projectId={projectId} mode={mode} />
         </div>
       </div>

@@ -26,6 +26,7 @@ import Link from "next/link";
 import { FileExplorer } from "@/components/file-explorer"
 import { UserControl } from "@/components/user-components";
 import { SettingsDialog } from "@/modules/settings/ui/settings-dialog";
+import { useMediaQuery } from "@/hooks/use-media-query";
 import { useAuth } from "@clerk/nextjs";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { useTRPC } from "@/trpc/client";
@@ -59,14 +60,48 @@ export const ProjectView = ({ projectId }: Props) => {
     const [tabState, setTabState] = useState<"diff" | "code">("diff");
     const [sidebarOpen, setSidebarOpen] = useState(true);
 
+    // A resizable panel that is merely hidden with CSS still takes part in the
+    // group's sizing, so on narrow screens the sidebar must not be rendered.
+    const isWide = useMediaQuery("(min-width: 1024px)");
+    const showSidebar = isWide && sidebarOpen;
+
+    /**
+     * The collapse toggle belongs at the top-left corner of the window, next to
+     * what it collapses. It used to sit in the preview pane's header, halfway
+     * across the screen from the sidebar.
+     */
+    const sidebarToggle = isWide ? (
+        <Button
+            size="icon"
+            variant="ghost"
+            className="flex-none"
+            aria-label={sidebarOpen ? "Hide conversations" : "Show conversations"}
+            onClick={() => setSidebarOpen((open) => !open)}
+        >
+            <PanelLeftIcon className="size-4" />
+        </Button>
+    ) : null;
+
     const conversation = (
         <>
-            <ProjectHeader projectId={projectId} />
+            <div className="flex items-center gap-x-1 border-b px-2 py-1.5">
+                {sidebarToggle}
+                <div className="min-w-0 flex-1">
+                    <ProjectHeader projectId={projectId} />
+                </div>
+                {isChat && (
+                    <div className="flex flex-none items-center gap-x-1">
+                        <SettingsDialog />
+                        <UserControl />
+                    </div>
+                )}
+            </div>
             <ErrorBoundary fallback={<p>Messages container error</p>}>
                 <Suspense fallback={<p>Loading messages...</p>}>
                     <MessagesContainer
                         projectId={projectId}
                         mode={project.mode}
+                        wide={isChat && !showSidebar}
                         activeFragment={activeFragment}
                         setActiveFragment={setActiveFragment}
                     />
@@ -75,52 +110,41 @@ export const ProjectView = ({ projectId }: Props) => {
         </>
     );
 
-    const sidebarToggle = (
-        <Button
-            size="icon"
-            variant="ghost"
-            className="hidden lg:inline-flex"
-            aria-label={sidebarOpen ? "Hide conversations" : "Show conversations"}
-            onClick={() => setSidebarOpen((open) => !open)}
-        >
-            <PanelLeftIcon className="size-4" />
-        </Button>
-    );
-
     /**
-     * One shell for all three modes. The conversation list used to exist only
-     * on the landing page, which meant every mode had to go back there to
-     * switch work - and in chat it left the whole left half of the screen empty.
+     * One shell for all three modes. The conversation list used to exist only on
+     * the landing page, so switching work meant going back there first - and in
+     * chat it left the whole left half of the screen empty.
      */
     const shell = (content: React.ReactNode) => (
-        <div className="h-screen flex">
-            {sidebarOpen && (
-                // Hidden below lg, where there is no spare width to give it.
-                <div className="hidden lg:flex">
-                    <ChatSidebar projectId={projectId} />
-                </div>
-            )}
-            <div className="flex-1 min-w-0 flex flex-col">{content}</div>
+        <div className="h-screen">
+            <ResizablePanelGroup direction="horizontal" autoSaveId="pixe-shell">
+                {showSidebar && (
+                    <>
+                        <ResizablePanel
+                            id="sidebar"
+                            order={1}
+                            defaultSize={18}
+                            minSize={12}
+                            maxSize={32}
+                        >
+                            <ChatSidebar projectId={projectId} />
+                        </ResizablePanel>
+                        <ResizableHandle className="transition-colors hover:bg-primary" />
+                    </>
+                )}
+                <ResizablePanel id="main" order={2} defaultSize={82} minSize={40}>
+                    <div className="flex h-full flex-col">{content}</div>
+                </ResizablePanel>
+            </ResizablePanelGroup>
         </div>
     );
 
     if (isChat) {
-        return shell(
-            <>
-                <div className="flex items-center gap-x-2 border-b p-2">
-                    {sidebarToggle}
-                    <div className="ml-auto flex items-center gap-x-2">
-                        <SettingsDialog />
-                        <UserControl />
-                    </div>
-                </div>
-                <div className="flex min-h-0 flex-1 flex-col">{conversation}</div>
-            </>
-        );
+        return shell(conversation);
     }
 
     return shell(
-        <ResizablePanelGroup direction="horizontal">
+        <ResizablePanelGroup direction="horizontal" autoSaveId="pixe-workspace">
             <ResizablePanel
                 defaultSize={35}
                 minSize={20}
@@ -128,7 +152,7 @@ export const ProjectView = ({ projectId }: Props) => {
             >
                 {conversation}
             </ResizablePanel>
-            <ResizableHandle className="hover:bg-primary transition-colors" />
+            <ResizableHandle className="transition-colors hover:bg-primary" />
             <ResizablePanel defaultSize={65} minSize={40}>
                 <Tabs
                     className="h-full gap-y-0"
@@ -137,7 +161,6 @@ export const ProjectView = ({ projectId }: Props) => {
                     onValueChange={(value) => setTabState(value as "diff" | "code")}
                 >
                     <div className="flex w-full items-center gap-x-2 border-b p-2">
-                        {sidebarToggle}
                         <TabsList className="h-8 gap-1 border-0 bg-transparent p-0 shadow-none">
                             <TabsTrigger value="diff" className={TAB_CLASS}>
                                 {isWebsite ? <EyeIcon /> : <GitPullRequestIcon />}{" "}
@@ -159,7 +182,7 @@ export const ProjectView = ({ projectId }: Props) => {
                             <UserControl />
                         </div>
                     </div>
-                    <TabsContent value="diff">
+                    <TabsContent value="diff" className="min-h-0 flex-1">
                         {!!activeFragment &&
                             (isWebsite ? (
                                 <PreviewView data={activeFragment} />
@@ -167,7 +190,7 @@ export const ProjectView = ({ projectId }: Props) => {
                                 <ChangeView data={activeFragment} />
                             ))}
                     </TabsContent>
-                    <TabsContent value="code" className="min-h-0">
+                    <TabsContent value="code" className="min-h-0 flex-1">
                         {!!activeFragment?.files && (
                             <FileExplorer
                                 files={activeFragment.files as { [path: string]: string }}
