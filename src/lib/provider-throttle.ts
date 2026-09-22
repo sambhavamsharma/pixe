@@ -97,6 +97,22 @@ export function installProviderThrottle(): void {
       for (;;) {
         const res = await original(input, init);
 
+        /*
+         * Some providers answer a refusal with a status and NO body - Shakti
+         * Studio returns a bare 402 when the account cannot afford the request.
+         * agent-kit does not check res.ok, it just calls .json(), so an empty
+         * body surfaced as "Unexpected end of JSON input" and told the user
+         * nothing. Turn it into the shape the runners already read.
+         */
+        if (!res.ok) {
+          const body = await res.clone().text();
+          if (!body.trim()) {
+            throw new Error(
+              `The model provider returned status code: ${res.status} with an empty response.`,
+            );
+          }
+        }
+
         // Only a rate limit is worth retrying here; a bad key or an empty
         // balance will not fix itself, and the key pool handles those.
         if (res.status !== 429 || attempt >= MAX_RETRIES) return res;
