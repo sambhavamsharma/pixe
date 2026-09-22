@@ -16,18 +16,15 @@ import { PreviewView } from "../components/preview-view";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
     Code2Icon,
-    CrownIcon,
     EyeIcon,
     GitPullRequestIcon,
     PanelLeftIcon,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import Link from "next/link";
 import { FileExplorer } from "@/components/file-explorer"
 import { UserControl } from "@/components/user-components";
 import { SettingsDialog } from "@/modules/settings/ui/settings-dialog";
 import { useMediaQuery } from "@/hooks/use-media-query";
-import { useAuth } from "@clerk/nextjs";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { useTRPC } from "@/trpc/client";
 import { ErrorBoundary } from "react-error-boundary";
@@ -52,9 +49,6 @@ export const ProjectView = ({ projectId }: Props) => {
     );
     const isWebsite = project.mode === "website";
     const isChat = project.mode === "chat";
-
-    const { has } = useAuth();
-    const hasProAccess = has?.({ plan: "pro" });
 
     const [activeFragment, setActiveFragment] = useState<Fragment | null>(null);
     const [tabState, setTabState] = useState<"diff" | "code">("diff");
@@ -177,13 +171,6 @@ export const ProjectView = ({ projectId }: Props) => {
                         </TabsList>
                         <div className="ml-auto flex items-center gap-x-2">
                             <SettingsDialog />
-                            {!hasProAccess && (
-                                <Button asChild size="sm" variant="tertiary">
-                                    <Link href="/pricing">
-                                        <CrownIcon /> Upgrade
-                                    </Link>
-                                </Button>
-                            )}
                             <UserControl />
                         </div>
                     </div>

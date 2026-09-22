@@ -1,6 +1,5 @@
 import { runProjectTask } from "@/agent";
 import { prisma } from "@/lib/db"
-import { consumeCredits } from "@/lib/usage";
 import { createTRPCRouter, protectedProcedure } from "@/trpc/init"
 import { TRPCError } from "@trpc/server";
 import { generateSlug } from "random-word-slugs"
@@ -127,24 +126,6 @@ export const projectsRouter = createTRPCRouter({
             ),
         )
         .mutation(async ({ input,ctx }) => {
-
-             try {
-                // Chat is a conversation, not a generation - it costs no credit.
-                if (input.mode !== "chat") {
-                    await consumeCredits();
-                }
-                } catch (error) {
-                    if (error instanceof Error) {
-                        throw new TRPCError({ code: "BAD_REQUEST", message: "Something went wrong"});
-                    } else {
-                        throw new TRPCError({
-                            code: "TOO_MANY_REQUESTS",
-                            message: "You have run out of credits"
-                        });
-                    }
-                }
-            
-
             const createdProject = await prisma.project.create({
                 data: {
                     userId: ctx.auth.userId,
