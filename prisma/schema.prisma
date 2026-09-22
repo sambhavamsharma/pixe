@@ -41,6 +41,12 @@ model Project {
   // minutes a build takes. Cleared at the start of each run.
   liveFiles String?
 
+  // Progress of the run happening right now, as JSON: { turn, max, startedAt }.
+  // The turn count is the only real measure of progress the agent loop has, and
+  // the start time is what makes an estimate possible at all. Cleared with
+  // liveFiles at the start of each run.
+  liveProgress String?
+
   messages Message[]
 }
 

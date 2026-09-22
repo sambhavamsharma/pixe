@@ -23,7 +23,7 @@ import {
 } from "@/prompt-website";
 import prisma from "@/lib/db";
 import { checkFileContent } from "@/lib/file-content";
-import { recordLiveFile } from "@/lib/run-context";
+import { recordLiveFile, recordProgress } from "@/lib/run-context";
 import {
   PROVIDER_INFO,
   resolveProviderConfig,
@@ -523,6 +523,8 @@ stderr: ${buffers.stderr}`,
 
     const announced = new Set<string>();
 
+    let turn = 0;
+
     const network = createNetwork<AgentState>({
       name: "coding-agent-network",
       agents: [planningAgent, codeAgent, designAgent],
@@ -530,6 +532,10 @@ stderr: ${buffers.stderr}`,
       defaultState: state,
       router: async ({ network }) => {
         const data = network.state.data;
+
+        // The router runs once per turn, so it is where a turn is countable.
+        turn += 1;
+        await recordProgress(input.projectId, turn, AGENT_MAX_ITER);
 
         const announce = async (phase: string, label: string) => {
           if (announced.has(phase)) return;

@@ -80,12 +80,60 @@ export async function recordLiveFile(
   }
 }
 
-/** Clears the previous run's files so a new run does not inherit them. */
+/** Clears the previous run's files and progress. */
 export async function clearLiveFiles(projectId: string): Promise<void> {
   try {
     await prisma.project.update({
       where: { id: projectId },
-      data: { liveFiles: null },
+      data: { liveFiles: null, liveProgress: null },
+    });
+  } catch {
+    // ignored on purpose
+  }
+}
+
+export interface LiveProgress {
+  /** Turns completed so far. */
+  turn: number;
+  /** The loop's ceiling, which is the worst case rather than the expectation. */
+  max: number;
+  /** Epoch ms, so elapsed time can be measured against real turns. */
+  startedAt: number;
+}
+
+/**
+ * Records that the agent has begun another turn.
+ *
+ * The turn count is the only honest measure of progress the loop has - it knows
+ * its ceiling but not how many turns this particular job needs, since the agent
+ * stops as soon as it is finished. Timing is taken from the first turn so an
+ * estimate reflects how fast this model actually is, rather than a guess.
+ */
+export async function recordProgress(
+  projectId: string,
+  turn: number,
+  max: number,
+): Promise<void> {
+  try {
+    const existing = await prisma.project.findUnique({
+      where: { id: projectId },
+      select: { liveProgress: true },
+    });
+
+    let startedAt = Date.now();
+    if (existing?.liveProgress) {
+      try {
+        const prev = JSON.parse(existing.liveProgress) as LiveProgress;
+        if (prev.startedAt) startedAt = prev.startedAt;
+      } catch {
+        // keep the fresh timestamp
+      }
+    }
+
+    const next: LiveProgress = { turn, max, startedAt };
+    await prisma.project.update({
+      where: { id: projectId },
+      data: { liveProgress: JSON.stringify(next) },
     });
   } catch {
     // ignored on purpose

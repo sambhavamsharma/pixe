@@ -89,7 +89,7 @@ export const MessagesContainer = ({
               <ChatLoading />
             ) : (
               <>
-                <MessageLoading />
+                <MessageLoading projectId={projectId} />
                 <AgentActivity projectId={projectId} />
               </>
             ))}

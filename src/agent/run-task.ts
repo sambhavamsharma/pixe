@@ -31,6 +31,7 @@ import {
 } from "@/prompt";
 import prisma from "@/lib/db";
 import { checkFileContent } from "@/lib/file-content";
+import { recordProgress } from "@/lib/run-context";
 import {
   resolveProviderConfig,
 } from "@/lib/providers";
@@ -625,12 +626,18 @@ export async function runAgentTask(input: {
 
     const announced = new Set<string>();
 
+    let turn = 0;
+
     const network = createNetwork<AgentState>({
       name: "repo-agent-network",
       agents: [exploreAgent, planAgent, editAgent],
       maxIter: AGENT_MAX_ITER,
       defaultState: state,
       router: async ({ network }) => {
+        // The router runs once per turn, so it is where a turn is countable.
+        turn += 1;
+        await recordProgress(input.projectId, turn, AGENT_MAX_ITER);
+
         const d = network.state.data;
 
         // Announce a phase the first time the router selects it.

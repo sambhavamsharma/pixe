@@ -41,6 +41,15 @@ const iconFor = (label: string) => {
  * can see real progress — which files are being read, edited and tested —
  * rather than a spinner with no information.
  */
+/** "2m 10s", or "45s" - short enough to sit on one line. */
+const humanise = (ms: number) => {
+  const total = Math.round(ms / 1000);
+  if (total < 60) return `${total}s`;
+  const m = Math.floor(total / 60);
+  const s = total % 60;
+  return s ? `${m}m ${s}s` : `${m}m`;
+};
+
 export const AgentActivity = ({ projectId }: Props) => {
   const trpc = useTRPC();
 
@@ -49,9 +58,18 @@ export const AgentActivity = ({ projectId }: Props) => {
     refetchInterval: 1500,
   });
 
+  const { data: live } = useQuery({
+    ...trpc.projects.liveFiles.queryOptions({ projectId }),
+    refetchInterval: 1500,
+  });
+
   if (!events?.length) return null;
 
   const latest = events[events.length - 1];
+  const progress = live?.progress ?? null;
+  const pct = progress
+    ? Math.min(100, Math.round((progress.turn / progress.max) * 100))
+    : 0;
 
   return (
     <div className="px-2 pb-4">
@@ -64,6 +82,34 @@ export const AgentActivity = ({ projectId }: Props) => {
               : `Working — ${latest.label.toLowerCase()}`}
           </span>
         </div>
+
+        {progress && (
+          <div className="pb-2.5">
+            <div className="flex items-baseline justify-between pb-1 text-[11px] text-muted-foreground">
+              <span>
+                Turn {progress.turn} of {progress.max}
+              </span>
+              {progress.etaMs !== null && (
+                /* Up to, not exactly: the loop stops as soon as the agent is
+                   done, which is usually before its ceiling. */
+                <span>up to {humanise(progress.etaMs)} left</span>
+              )}
+            </div>
+            <div
+              className="h-1 w-full overflow-hidden rounded-full bg-muted"
+              role="progressbar"
+              aria-valuenow={pct}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-label="Build progress"
+            >
+              <div
+                className="h-full rounded-full bg-primary transition-[width] duration-500"
+                style={{ width: `${pct}%` }}
+              />
+            </div>
+          </div>
+        )}
 
         <ol className="flex flex-col gap-1.5 max-h-64 overflow-y-auto">
           {events.map((event, i) => {

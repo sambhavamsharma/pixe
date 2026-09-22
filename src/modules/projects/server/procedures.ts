@@ -114,16 +114,54 @@ export const projectsRouter = createTRPCRouter({
     .query(async ({ input, ctx }) => {
         const project = await prisma.project.findUnique({
             where: { id: input.projectId, userId: ctx.auth.userId },
-            select: { liveFiles: true },
+            select: { liveFiles: true, liveProgress: true },
         });
 
-        if (!project?.liveFiles) return { files: {} as Record<string, string> };
-
-        try {
-            return { files: JSON.parse(project.liveFiles) as Record<string, string> };
-        } catch {
-            return { files: {} as Record<string, string> };
+        let files: Record<string, string> = {};
+        if (project?.liveFiles) {
+            try {
+                files = JSON.parse(project.liveFiles) as Record<string, string>;
+            } catch {
+                files = {};
+            }
         }
+
+        let progress: {
+            turn: number;
+            max: number;
+            /** Milliseconds, or null until a turn has actually finished. */
+            etaMs: number | null;
+            elapsedMs: number;
+        } | null = null;
+
+        if (project?.liveProgress) {
+            try {
+                const p = JSON.parse(project.liveProgress) as {
+                    turn: number;
+                    max: number;
+                    startedAt: number;
+                };
+                const elapsedMs = Date.now() - p.startedAt;
+
+                /*
+                 * Estimated from this run's own pace rather than a fixed guess,
+                 * because a turn takes wildly different times on a local 4B and
+                 * a hosted 70B. It projects to the loop's ceiling, so it is an
+                 * upper bound: the agent usually stops earlier, the moment it
+                 * decides it is done.
+                 */
+                const etaMs =
+                    p.turn > 0 && elapsedMs > 0
+                        ? Math.max(0, (elapsedMs / p.turn) * (p.max - p.turn))
+                        : null;
+
+                progress = { turn: p.turn, max: p.max, etaMs, elapsedMs };
+            } catch {
+                progress = null;
+            }
+        }
+
+        return { files, progress };
     }),
     activity: protectedProcedure
         .input(z.object({ projectId: z.string().min(1) }))
