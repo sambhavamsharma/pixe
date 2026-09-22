@@ -9,6 +9,7 @@ import TextareaAutosize from "react-textarea-autosize";
 
 import { useTRPC } from "@/trpc/client";
 import { SettingsDialog } from "@/modules/settings/ui/settings-dialog";
+import { PROMPTS, useTypewriter } from "./use-typewriter";
 
 type Mode = "chat" | "website" | "repo";
 
@@ -17,12 +18,6 @@ const MODES: ReadonlyArray<{ value: Mode; label: string }> = [
   { value: "website", label: "Build a website" },
   { value: "repo", label: "Edit a repo" },
 ];
-
-const PLACEHOLDER: Record<Mode, string> = {
-  chat: "Ask me anything...",
-  website: "Build a fintech tracking app with bank level privacy and...",
-  repo: "What should the agent change in this repo?",
-};
 
 interface Attachment {
   id: string;
@@ -64,8 +59,8 @@ const withAttachments = (value: string, items: Attachment[], origin: string) => 
  * The landing composer.
  *
  * The chips are the three real modes, the input is a real textarea, and the send
- * button creates a project and navigates to it. Geometry comes from the hero
- * CSS - the chip row and the right cluster keep their measured positions.
+ * button creates a project and navigates to it. Layout comes from the hero CSS,
+ * where the toolbar is one centred flex row.
  */
 export const HeroComposer = () => {
   const router = useRouter();
@@ -163,6 +158,10 @@ export const HeroComposer = () => {
 
   const activeModel = settings?.reasoningModel || settings?.codingModel;
 
+  // Only animate while the field is empty - once there is a draft the
+  // placeholder is hidden anyway, and the timer would just burn renders.
+  const placeholder = useTypewriter(PROMPTS[mode], value.length === 0 && !isPending);
+
   return (
     <form
       className="card"
@@ -179,7 +178,7 @@ export const HeroComposer = () => {
           disabled={isPending}
           minRows={1}
           maxRows={6}
-          placeholder={PLACEHOLDER[mode]}
+          placeholder={placeholder}
           onKeyDown={(e) => {
             if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
               e.preventDefault();

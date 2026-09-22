@@ -102,12 +102,11 @@ const CSS = `
   --w-body: var(--w-regular); --w-label: var(--w-medium);
   --w-model: var(--w-regular); --w-proof: 480;
 
-  --card-x: 425; --card-y: 413; --card-w: 708; --card-h: 143; --card-r: 26;
+  --card-w: 708; --card-h: 104; --card-r: 22;
   --ph-fs: 9.97;
-  --chips-x: 444; --chip-h: 30; --chip-r: 9; --chip-fs: 9.0; --chip-gap: 5.5;
-  --son-fs: 10.4; --son-top: 15.5; --chev-gap: 6.2;
-  --att-x: 1043.2; --att-y: 515.1;
-  --send-x: 1084; --send-d: 35;
+  --chip-h: 25; --chip-r: 7; --chip-fs: 8.8;
+  --son-fs: 9.8; --chev-gap: 5.4;
+  --send-d: 29;
 
   --by-fs: 14.01; --logo-fs: 17; --logo-gap: 48;
 
@@ -295,18 +294,17 @@ body {
 /* ------------------------------------------------------------- composer -- */
 
 /*
- * A flex column rather than a fixed box, so the card can grow when repo mode
- * adds its URL field. Padding reproduces the measured frame: text starts 33u
- * from the top, the chip row's left edge is 19u in, and the row's bottom sits
- * 21u above the card's bottom - which is what keeps the toolbar pinned as the
- * card grows.
+ * A flex column so the card can grow for repo mode and attachment chips.
+ * Horizontal padding is uniform, so the text and the mode row share one left
+ * edge - the reference had them 8u apart, which just read as a misalignment.
  */
 .card {
   position: relative;
   display: flex; flex-direction: column;
+  gap: calc(10 * var(--u));
   width: calc(var(--card-w) * var(--u));
   min-height: calc(var(--card-h) * var(--u));
-  padding: calc(33 * var(--u)) calc(24 * var(--u)) calc(21 * var(--u)) calc(19 * var(--u));
+  padding: calc(20 * var(--u)) calc(18 * var(--u)) calc(14 * var(--u));
   border-radius: calc(var(--card-r) * var(--u));
   margin-right: calc(3 * var(--u));
   background: rgba(41, 41, 43, .955);
@@ -314,14 +312,18 @@ body {
   backdrop-filter: blur(calc(26 * var(--u))) saturate(112%);
   box-shadow: inset 0 0 0 1px rgba(214, 228, 255, .14),
               0 calc(22 * var(--u)) calc(60 * var(--u)) rgba(0, 0, 0, .30);
+  transition: box-shadow .18s ease;
 }
 
-/* 27u (the measured text inset) minus the card's 19u padding. */
+.card:focus-within {
+  box-shadow: inset 0 0 0 1px rgba(214, 228, 255, .26),
+              0 calc(22 * var(--u)) calc(60 * var(--u)) rgba(0, 0, 0, .34);
+}
+
 .composer-body {
   flex: 1;
   display: flex; flex-direction: column;
   gap: calc(8 * var(--u));
-  margin-left: calc(8 * var(--u));
 }
 
 .composer-input {
@@ -332,7 +334,7 @@ body {
   font-family: var(--font-text);
   font-size: calc(var(--ph-fs) * var(--u));
   font-weight: var(--w-body);
-  line-height: 1.35;
+  line-height: 1.4;
   letter-spacing: var(--body-ls);
 }
 
@@ -353,41 +355,35 @@ body {
 .composer-input { scrollbar-width: none }
 .composer-input::-webkit-scrollbar { width: 0; height: 0; display: none }
 
-.card:focus-within {
-  box-shadow: inset 0 0 0 1px rgba(214, 228, 255, .26),
-              0 calc(22 * var(--u)) calc(60 * var(--u)) rgba(0, 0, 0, .34);
-}
-
 .composer-repo {
   width: 100%;
   outline: none;
   color: #c8c8cb;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: calc(9 * var(--u));
+  font-size: calc(8.6 * var(--u));
   line-height: 1.4;
 }
 
 .composer-repo::placeholder { color: #75767A }
 
-.attached { display: flex; flex-wrap: wrap; gap: calc(6 * var(--u)); list-style: none }
+.attached { display: flex; flex-wrap: wrap; gap: calc(5 * var(--u)); list-style: none }
 
 .attached-item {
   display: inline-flex; align-items: center;
   gap: calc(5 * var(--u));
-  max-width: calc(200 * var(--u));
-  height: calc(22 * var(--u));
+  max-width: calc(190 * var(--u));
+  height: calc(20 * var(--u));
   padding: 0 calc(4 * var(--u)) 0 calc(6 * var(--u));
   border-radius: calc(6 * var(--u));
-  background: rgba(255, 255, 255, .08);
-  border: 1px solid rgba(255, 255, 255, .10);
-  font-size: calc(8.6 * var(--u));
+  background: rgba(255, 255, 255, .07);
+  font-size: calc(8.2 * var(--u));
   color: #b9babd;
 }
 
-.attached-item > svg { width: calc(10 * var(--u)); height: auto; flex: none; opacity: .8 }
+.attached-item > svg { width: calc(9.5 * var(--u)); height: auto; flex: none; opacity: .8 }
 
 .attached-thumb {
-  width: calc(14 * var(--u)); height: calc(14 * var(--u));
+  width: calc(13 * var(--u)); height: calc(13 * var(--u));
   border-radius: calc(3 * var(--u));
   object-fit: cover;
   flex: none;
@@ -397,10 +393,10 @@ body {
 
 .attached-x {
   flex: none;
-  width: calc(14 * var(--u)); height: calc(14 * var(--u));
+  width: calc(13 * var(--u)); height: calc(13 * var(--u));
   border-radius: calc(4 * var(--u));
   display: inline-flex; align-items: center; justify-content: center;
-  font-size: calc(12 * var(--u));
+  font-size: calc(11 * var(--u));
   line-height: 1;
   color: #8B8C8E;
   cursor: pointer;
@@ -409,61 +405,48 @@ body {
 .attached-x:hover { color: #fff; background: rgba(255, 255, 255, .12) }
 
 /*
- * The chip row is 30u tall. The send circle is 35u and deliberately hangs 7u
- * below it, so on desktop the right cluster is absolutely placed rather than
- * flex-aligned - vertically centring these controls is the single easiest way
- * to get this card wrong.
+ * One flex row, everything on a shared centre line. The reference pinned these
+ * absolutely and let the send circle hang below the chip row, which up close
+ * read as three controls that had missed each other.
  */
 .tools {
   position: relative;
   flex: none;
-  height: calc(var(--chip-h) * var(--u));
   display: flex; align-items: center;
+  gap: calc(12 * var(--u));
 }
 
-.chips { display: flex; align-items: center; gap: calc(var(--chip-gap) * var(--u)) }
+.chips { display: flex; align-items: center; gap: calc(2 * var(--u)) }
 
+/* Text, not buttons: no border, no gradient, and a tint only when selected. */
 .chip {
   height: calc(var(--chip-h) * var(--u));
-  padding: 0 calc(13 * var(--u));
+  padding: 0 calc(10 * var(--u));
   border-radius: calc(var(--chip-r) * var(--u));
   font-family: var(--font-text);
   font-size: calc(var(--chip-fs) * var(--u));
   font-weight: var(--w-label);
   letter-spacing: var(--label-ls);
   line-height: 1;
-  color: #909093;
+  color: #8B8C8E;
   display: inline-flex; align-items: center;
   white-space: nowrap;
   cursor: pointer;
-  background: linear-gradient(180deg,
-    rgba(255, 255, 255, .088) 0%,
-    rgba(255, 255, 255, .050) 45%,
-    rgba(255, 255, 255, .038) 100%);
-  border: 1px solid rgba(255, 255, 255, .05);
-  transition: color .18s ease, background .18s ease;
+  background: none;
+  transition: color .16s ease, background .16s ease;
 }
 
-.chip:hover {
-  background: linear-gradient(180deg, rgba(255, 255, 255, .14), rgba(255, 255, 255, .07));
-  color: #c8c8cb;
-}
-
-.chip-on, .chip-on:hover {
-  color: #fff;
-  background: linear-gradient(180deg, rgba(255, 255, 255, .22), rgba(255, 255, 255, .13));
-  border-color: rgba(255, 255, 255, .20);
-}
-
-.chip span { transform: translateY(calc(1 * var(--u))) }
+.chip:hover { color: #d4d5d8; background: rgba(255, 255, 255, .06) }
+.chip-on, .chip-on:hover { color: #fff; background: rgba(255, 255, 255, .11) }
 .chip:disabled { opacity: .55; cursor: default }
 
-.right { position: absolute; inset: 0; pointer-events: none }
-.right > * { position: absolute; pointer-events: auto }
+.right {
+  margin-left: auto;
+  display: flex; align-items: center;
+  gap: calc(12 * var(--u));
+}
 
 .model {
-  left: calc((955 - var(--chips-x) - 0.8) * var(--u));
-  top: calc(var(--son-top) * var(--u));
   font-family: var(--font-text);
   font-size: calc(var(--son-fs) * var(--u));
   font-weight: var(--w-model);
@@ -472,39 +455,37 @@ body {
   color: #98999C;
   display: inline-flex; align-items: center;
   gap: calc(var(--chev-gap) * var(--u));
-  max-width: calc(120 * var(--u));
+  max-width: calc(130 * var(--u));
   overflow: hidden;
   white-space: nowrap;
   cursor: pointer;
-  transition: color .18s ease;
+  transition: color .16s ease;
 }
 
 .model:hover { color: #fff }
 .model svg { width: calc(6.8 * var(--u)); height: auto; flex: none }
 
-.attach-wrap {
-  left: calc((var(--att-x) - var(--chips-x)) * var(--u));
-  top: calc((var(--att-y) - var(--chips-y)) * var(--u));
-}
+.attach-wrap { position: relative; display: flex; align-items: center }
 
 .attach {
-  display: block;
+  display: flex; align-items: center; justify-content: center;
   color: #A9AAAD;
   cursor: pointer;
-  transition: color .18s ease;
+  transition: color .16s ease;
 }
 
 .attach:hover:not(:disabled) { color: #fff }
 .attach:disabled { opacity: .5; cursor: default }
-.attach svg { width: calc(19.79 * var(--u)); height: auto }
+.attach svg { width: calc(16 * var(--u)); height: auto }
+.attach .spin { width: calc(15 * var(--u)); animation: spin .8s linear infinite }
 
 /* Opens upward: the card sits low enough that a downward menu leaves the frame. */
 .attach-menu {
   position: absolute;
-  bottom: calc(30 * var(--u));
+  bottom: calc(28 * var(--u));
   right: 0;
   z-index: 3;
-  width: calc(190 * var(--u));
+  width: calc(186 * var(--u));
   padding: calc(6 * var(--u));
   display: flex; flex-direction: column; gap: calc(4 * var(--u));
   border-radius: calc(10 * var(--u));
@@ -514,10 +495,10 @@ body {
 }
 
 .attach-action {
-  height: calc(26 * var(--u));
+  height: calc(24 * var(--u));
   padding: 0 calc(8 * var(--u));
   border-radius: calc(6 * var(--u));
-  font-size: calc(9.4 * var(--u));
+  font-size: calc(9 * var(--u));
   color: #d4d5d8;
   text-align: left;
   cursor: pointer;
@@ -529,12 +510,12 @@ body {
 
 .attach-link input {
   flex: 1; min-width: 0;
-  height: calc(26 * var(--u));
+  height: calc(24 * var(--u));
   padding: 0 calc(8 * var(--u));
   border-radius: calc(6 * var(--u));
   background: rgba(255, 255, 255, .07);
   border: 1px solid rgba(255, 255, 255, .10);
-  font-size: calc(9.4 * var(--u));
+  font-size: calc(9 * var(--u));
   color: #fff;
   outline: none;
 }
@@ -546,7 +527,7 @@ body {
   padding: 0 calc(9 * var(--u));
   border-radius: calc(6 * var(--u));
   background: rgba(255, 255, 255, .14);
-  font-size: calc(9.4 * var(--u));
+  font-size: calc(9 * var(--u));
   color: #fff;
   cursor: pointer;
 }
@@ -554,8 +535,7 @@ body {
 .attach-link button:hover { background: rgba(255, 255, 255, .22) }
 
 .send {
-  left: calc((var(--send-x) - var(--chips-x)) * var(--u));
-  top: calc(2 * var(--u));
+  flex: none;
   width: calc(var(--send-d) * var(--u));
   height: calc(var(--send-d) * var(--u));
   border-radius: 50%;
@@ -566,7 +546,7 @@ body {
   transition: filter .18s ease, transform .12s ease, opacity .18s ease;
 }
 
-.send svg { width: calc(11.66 * var(--u)); height: auto }
+.send svg { width: calc(10.5 * var(--u)); height: auto }
 .send:hover:not(:disabled) { filter: brightness(1.07) }
 .send:active:not(:disabled) { transform: scale(.95) }
 
@@ -577,8 +557,7 @@ body {
   box-shadow: none;
 }
 
-.send .spin { width: calc(16 * var(--u)); animation: spin .8s linear infinite }
-.attach .spin { width: calc(16 * var(--u)); animation: spin .8s linear infinite }
+.send .spin { width: calc(15 * var(--u)); animation: spin .8s linear infinite }
 @keyframes spin { to { transform: rotate(360deg) } }
 
 /* ---------------------------------------------------------------- proof -- */
@@ -835,27 +814,25 @@ body {
     max-width: 600px;
     min-height: 0;
     margin-right: 0;
-    gap: clamp(16px, 4.6vh, 34px);
-    padding: clamp(13px, 3.4vw, 18px);
+    gap: clamp(10px, 2.2vh, 16px);
+    padding: clamp(12px, 3.2vw, 16px);
   }
 
-  .composer-body { margin-left: 0; gap: 10px }
   .composer-input { font-size: clamp(11px, 2.95vw, 14px) }
-  .composer-repo { font-size: clamp(10px, 2.7vw, 13px) }
+  .composer-repo { font-size: clamp(10px, 2.7vw, 12.5px) }
 
-  .tools { height: auto; flex-direction: column; align-items: stretch; gap: 12px }
+  /* Stacks: modes on their own row, then the controls. */
+  .tools { flex-direction: column; align-items: stretch; gap: 10px }
+  .chips { flex-wrap: wrap; gap: 4px }
+  .chip { height: 28px; padding: 0 10px; font-size: 11px }
 
-  .chips { flex-wrap: wrap; gap: 8px }
-  .chip { padding: 0 12px; font-size: 11px }
-
-  /* Model stays left; send hugs the right on the same row. */
-  .right { position: static; display: flex; align-items: center; justify-content: flex-start }
-  .right > * { position: static }
+  /* Model stays left; attach and send hug the right on the same row. */
+  .right { margin-left: 0; justify-content: flex-start; gap: 12px }
   .model { max-width: 46vw }
-  .attach-wrap { position: relative; margin-left: auto }
-  .attach svg { width: 20px }
-  .attach-menu { bottom: 140%; right: 0; width: 200px }
-  .send { margin-left: 14px; width: 40px; height: 40px }
+  .attach-wrap { margin-left: auto }
+  .attach svg { width: 18px }
+  .attach-menu { bottom: 150%; width: 200px }
+  .send { width: 34px; height: 34px }
   .attached-item { height: 24px; font-size: 11px; max-width: 100% }
 
   .logos { gap: clamp(20px, 6vw, 46px) }
