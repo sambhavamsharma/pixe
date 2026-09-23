@@ -176,14 +176,26 @@ async function resetAppDir(): Promise<void> {
   await fs.cp(templateApp, workspaceApp, { recursive: true });
 }
 
+/**
+ * Waits for the dev server to answer - any answer.
+ *
+ * This used to require a 200, which is the wrong test for this particular
+ * server: it hosts whatever the agent has written so far, so a compile error
+ * renders as a 500 while the server itself is perfectly healthy. Sitting in
+ * that state, every build spent the full two minutes polling for a 200 that was
+ * never coming, against a server that was replying in 36ms.
+ *
+ * A response of any status means it is listening. Only a refused connection
+ * means it is not up yet.
+ */
 async function waitForServer(timeoutMs = 120_000): Promise<boolean> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     try {
-      const res = await fetch(`http://localhost:${LOCAL_PORT}`);
-      if (res.status === 200) return true;
+      await fetch(`http://localhost:${LOCAL_PORT}`);
+      return true;
     } catch {
-      // not up yet
+      // connection refused - genuinely not up yet
     }
     await new Promise((r) => setTimeout(r, 500));
   }
@@ -191,13 +203,11 @@ async function waitForServer(timeoutMs = 120_000): Promise<boolean> {
 }
 
 async function ensureServer(): Promise<void> {
-  // Already serving?
+  // Already serving? Any response means yes - see waitForServer.
   try {
-    const res = await fetch(`http://localhost:${LOCAL_PORT}`);
-    if (res.status === 200) {
-      g.__pixeSandboxServer!.ready = true;
-      return;
-    }
+    await fetch(`http://localhost:${LOCAL_PORT}`);
+    g.__pixeSandboxServer!.ready = true;
+    return;
   } catch {
     // fall through to start
   }
