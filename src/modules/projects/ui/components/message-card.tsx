@@ -7,15 +7,24 @@ import { format } from "date-fns";
 import { ChevronRightIcon, Code2Icon } from "lucide-react";
 
 interface UserMessageProps {
-    content: string
+    content: string;
+    createdAt: Date;
 }
 
-const UserMessage = ({ content }: UserMessageProps) => {
+const UserMessage = ({ content, createdAt }: UserMessageProps) => {
     return (
-        <div className="flex justify-end pb-6">
-            <div className="max-w-[85%] rounded-3xl bg-muted px-4 py-2.5 text-[15px] leading-7 whitespace-pre-wrap wrap-break-words">
+        // Timestamp on hover, matching the assistant's. Shown on the bubble
+        // rather than beside it so it cannot widen the row.
+        <div className="group flex flex-col items-end pb-6">
+            <div
+                className="max-w-[85%] rounded-3xl bg-muted px-4 py-2.5 text-[15px] leading-7 whitespace-pre-wrap wrap-break-words"
+                title={format(createdAt, "HH:mm 'on' MMM dd, yyyy")}
+            >
                 {content}
             </div>
+            <span className="mt-1 text-xs text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100">
+                {format(createdAt, "HH:mm 'on' MMM dd, yyyy")}
+            </span>
         </div>
     )
 }
@@ -131,6 +140,6 @@ export const MessageCard = ({
     }
 
     return (
-        <UserMessage content={content} />
+        <UserMessage content={content} createdAt={createdAt} />
     );
 };

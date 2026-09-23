@@ -39,8 +39,15 @@ export async function noteActivity(
     await prisma.activityEvent.create({
       data: { projectId, phase, label, detail: detail ?? null },
     });
-  } catch {
-    // ignored on purpose
+  } catch (e) {
+    /*
+     * Never fatal - a progress note is not worth failing a build over - but not
+     * silent either. Swallowing this hid a stale Prisma client for a whole
+     * debugging session: the column existed in the schema and in a fresh
+     * process, while the long-running dev server still held a client generated
+     * before it, so every write here threw and nothing said so.
+     */
+    console.warn("[run-context] write failed:", (e as Error)?.message);
   }
 }
 
@@ -75,8 +82,15 @@ export async function recordLiveFile(
       where: { id: projectId },
       data: { liveFiles: JSON.stringify(files) },
     });
-  } catch {
-    // ignored on purpose
+  } catch (e) {
+    /*
+     * Never fatal - a progress note is not worth failing a build over - but not
+     * silent either. Swallowing this hid a stale Prisma client for a whole
+     * debugging session: the column existed in the schema and in a fresh
+     * process, while the long-running dev server still held a client generated
+     * before it, so every write here threw and nothing said so.
+     */
+    console.warn("[run-context] write failed:", (e as Error)?.message);
   }
 }
 
@@ -87,8 +101,15 @@ export async function clearLiveFiles(projectId: string): Promise<void> {
       where: { id: projectId },
       data: { liveFiles: null, liveProgress: null },
     });
-  } catch {
-    // ignored on purpose
+  } catch (e) {
+    /*
+     * Never fatal - a progress note is not worth failing a build over - but not
+     * silent either. Swallowing this hid a stale Prisma client for a whole
+     * debugging session: the column existed in the schema and in a fresh
+     * process, while the long-running dev server still held a client generated
+     * before it, so every write here threw and nothing said so.
+     */
+    console.warn("[run-context] write failed:", (e as Error)?.message);
   }
 }
 
@@ -135,7 +156,14 @@ export async function recordProgress(
       where: { id: projectId },
       data: { liveProgress: JSON.stringify(next) },
     });
-  } catch {
-    // ignored on purpose
+  } catch (e) {
+    /*
+     * Never fatal - a progress note is not worth failing a build over - but not
+     * silent either. Swallowing this hid a stale Prisma client for a whole
+     * debugging session: the column existed in the schema and in a fresh
+     * process, while the long-running dev server still held a client generated
+     * before it, so every write here threw and nothing said so.
+     */
+    console.warn("[run-context] write failed:", (e as Error)?.message);
   }
 }
