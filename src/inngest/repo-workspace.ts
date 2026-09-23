@@ -191,6 +191,26 @@ export async function openRepoWorkspace(input: {
 
     await run(ws, `git config user.email "agent@pixe.local"`);
     await run(ws, `git config user.name "Pixe Agent"`);
+
+    /*
+     * Cut the working branch from the base that was asked for, rather than
+     * from wherever the remote's HEAD happens to point.
+     *
+     * A clone checks out the remote's default branch, which is not always the
+     * base: a repository whose default is still "master" while the base is
+     * "main", a team working off "develop", or a bare remote whose HEAD was
+     * never set - where the clone lands on a detached HEAD with an empty
+     * working tree, and every tool that follows sees no files at all.
+     */
+    const onBase = await run(ws, `git checkout ${JSON.stringify(baseBranch)}`);
+    if (onBase.exitCode !== 0) {
+      const head = await run(ws, `git rev-parse --abbrev-ref HEAD`);
+      console.warn(
+        `[repo] could not check out ${baseBranch} in ${input.repoUrl}; ` +
+          `branching from ${head.stdout.trim() || "the cloned HEAD"} instead`
+      );
+    }
+
     // Record where we started so diffs have a stable base.
     await run(ws, `git checkout -b ${branch}`);
   }

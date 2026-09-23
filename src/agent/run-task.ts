@@ -33,6 +33,7 @@ import {
 } from "@/prompt";
 import prisma from "@/lib/db";
 import { checkFileContent } from "@/lib/file-content";
+import { toolParams } from "@/lib/tool-schema";
 import { recordProgress } from "@/lib/run-context";
 import {
   resolveProviderConfig,
@@ -303,8 +304,11 @@ export async function runAgentTask(input: {
       name: "listFiles",
       description:
         "List tracked files in the repository, optionally under a subdirectory. Respects .gitignore.",
-      parameters: z.object({
-        path: z.string().optional().describe("Subdirectory, e.g. 'src/api'"),
+      parameters: toolParams({
+        path: z
+          .string()
+          .nullable()
+          .describe("Subdirectory, e.g. 'src/api'. null for the whole repo."),
       }),
       handler: async ({ path: sub }, { step }) => {
         return await withStep(step, "listFiles", async () => {
@@ -321,12 +325,12 @@ export async function runAgentTask(input: {
       name: "searchRepo",
       description:
         "Search the repository's tracked files for a pattern (regex). Returns file:line matches.",
-      parameters: z.object({
+      parameters: toolParams({
         pattern: z.string(),
         glob: z
           .string()
-          .optional()
-          .describe("Optional pathspec filter, e.g. '*.ts'"),
+          .nullable()
+          .describe("Pathspec filter, e.g. '*.ts'. null to search everything."),
       }),
       handler: async ({ pattern, glob }, { step }) => {
         return await withStep(step, "searchRepo", async () => {
@@ -346,7 +350,7 @@ export async function runAgentTask(input: {
       name: "readFiles",
       description:
         "Read one or more files from the repository. Paths are repo-relative.",
-      parameters: z.object({ files: z.array(z.string()) }),
+      parameters: toolParams({ files: z.array(z.string()) }),
       handler: async ({ files }, { step }) => {
         return await withStep(step, "readFiles", async () => {
           const ws = await getWs();
@@ -376,7 +380,7 @@ export async function runAgentTask(input: {
       name: "editFile",
       description:
         "Replace an exact string in an existing file. oldText must appear exactly once — include surrounding context to make it unique. Preferred over writeFile for existing files.",
-      parameters: z.object({
+      parameters: toolParams({
         path: z.string(),
         oldText: z.string(),
         newText: z.string(),
@@ -418,7 +422,7 @@ export async function runAgentTask(input: {
       name: "writeFile",
       description:
         "Create a new file, or fully replace one. Use editFile for targeted changes to existing files.",
-      parameters: z.object({ path: z.string(), content: z.string() }),
+      parameters: toolParams({ path: z.string(), content: z.string() }),
       handler: async (
         { path: filePath, content },
         { step, network }: Tool.Options<AgentState>
@@ -448,7 +452,7 @@ export async function runAgentTask(input: {
       name: "runCommand",
       description:
         "Run a shell command in the repository root. Returns exit code, stdout and stderr. Use for installs, scripts and inspection. Never use it to push, force-push, or otherwise publish.",
-      parameters: z.object({ command: z.string() }),
+      parameters: toolParams({ command: z.string() }),
       handler: async ({ command }, { step }) => {
         return await withStep(step, "runCommand", async () => {
           // Publishing is a user decision, not the agent's.
@@ -551,11 +555,11 @@ export async function runAgentTask(input: {
       name: "runChecks",
       description:
         "Run the repository's own tests/lint/build. Call this before finishing and fix anything it reports.",
-      parameters: z.object({
+      parameters: toolParams({
         command: z
           .string()
-          .optional()
-          .describe("Override the auto-detected command"),
+          .nullable()
+          .describe("Override the auto-detected command, or null to detect it"),
       }),
       handler: async (
         { command },
@@ -565,7 +569,7 @@ export async function runAgentTask(input: {
           step,
           "runChecks",
           async () => {
-          return await runRepoChecks(await getWs(), command);
+          return await runRepoChecks(await getWs(), command ?? undefined);
         });
 
         if (outcome) {
@@ -598,7 +602,7 @@ export async function runAgentTask(input: {
       name: "verifyIntegration",
       description:
         "Check the branch is mergeable: no conflict markers, no unmerged paths, nothing half-applied, merges cleanly into the base branch, and the repository's own checks still pass. Call this before finishing.",
-      parameters: z.object({}),
+      parameters: toolParams({}),
       handler: async (_args, { step, network }: Tool.Options<AgentState>) => {
         const outcome = await withStep<{ passed: boolean; report: string }>(
           step,

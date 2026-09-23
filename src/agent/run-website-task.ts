@@ -30,6 +30,7 @@ import {
   localImportSpecifiers,
 } from "@/lib/file-content";
 import { attachmentNote, stageAttachments } from "@/lib/attachment-assets";
+import { toolParams } from "@/lib/tool-schema";
 import {
   readLiveFiles,
   recordLiveFile,
@@ -445,7 +446,7 @@ export async function runWebsiteTask(input: {
     const terminalTool = createTool({
       name: "terminal",
       description: "Use terminal to run commands",
-      parameters: z.object({
+      parameters: toolParams({
         command: z.string(),
       }),
       handler: async ({ command }, { step }) => {
@@ -485,7 +486,7 @@ export async function runWebsiteTask(input: {
       name: "createOrUpdateFiles",
       description:
         "Create or update ONE file in the sandbox. Call it once per file — never try to send several files in a single call.",
-      parameters: z.object({
+      parameters: toolParams({
         path: z.string().describe('Relative path, e.g. "app/page.tsx"'),
         content: z.string().describe("The complete contents of that one file"),
       }),
@@ -561,7 +562,7 @@ export async function runWebsiteTask(input: {
     const readFileTool = createTool({
       name: "readFile",
       description: "Read a file from the sandbox",
-      parameters: z.object({
+      parameters: toolParams({
         files: z.array(z.string()),
       }),
       handler: async ({ files }, { step }) => {
@@ -715,7 +716,7 @@ stderr: ${buffers.stderr}`,
       name: "verifyApp",
       description:
         "Type-check the project and confirm the running dev server renders the page. Returns 'OK' or the errors to fix. Does NOT build/start the app, so it is always safe to call. You MUST call this before finishing.",
-      parameters: z.object({}),
+      parameters: toolParams({}),
       handler: async (_args, { step, network }: Tool.Options<AgentState>) => {
         return await withStep(step, "verifyApp", async () => {
           // Announced before it runs, not after. A type-check plus a render
