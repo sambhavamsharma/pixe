@@ -25,8 +25,13 @@ interface Props {
 const PHASE_TEXT: Record<string, string> = {
   setup: "Preparing the sandbox…",
   repo: "Cloning the repository…",
+  explore: "Reading the codebase…",
   plan: "Working out what to change…",
+  scaffold: "Building the header, footer and layout…",
   code: "Writing the code…",
+  edit: "Making the changes…",
+  verify: "Getting the build to pass…",
+  integrate: "Checking the branch merges cleanly…",
   design: "Refining the design…",
   checks: "Running checks…",
   retry: "Rate limited — waiting to retry…",

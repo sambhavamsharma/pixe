@@ -18,6 +18,7 @@ import {
   readRepoFile,
   resolveInRepo,
   run,
+  runIntegrationChecks,
   truncate,
   writeRepoFile,
   type RepoWorkspace,
@@ -25,6 +26,7 @@ import {
 import {
   EDIT_PROMPT,
   EXPLORE_PROMPT,
+  INTEGRATION_PROMPT,
   PLAN_PROMPT,
   RESPONSE_PROMPT,
   TITLE_PROMPT,
@@ -43,6 +45,10 @@ interface AgentState {
   summary: string;
   checksPassed?: boolean;
   checksOutput?: string;
+  /** Set once the branch is conflict-free and actually merges into the base. */
+  integrationPassed?: boolean;
+  integrationOutput?: string;
+  integrationTries?: number;
   edits: number;
   // Per-phase attempt counters. A phase whose agent never emits its sentinel
   // tag would otherwise be re-selected by the router forever and consume the
@@ -52,6 +58,15 @@ interface AgentState {
 }
 
 /** After this many attempts, accept an agent's raw output for its phase. */
+/**
+ * Turns the integration engineer gets before the branch is handed back as-is.
+ *
+ * Resolving a real conflict with a moved base branch takes a few rounds of
+ * read-edit-verify, so this is not one or two; but a model that cannot land it
+ * in this many is not going to.
+ */
+const INTEGRATION_ATTEMPT_LIMIT = 8;
+
 const PHASE_ATTEMPT_LIMIT = 2;
 
 /**
@@ -447,6 +462,91 @@ export async function runAgentTask(input: {
       },
     });
 
+    /**
+     * Run whatever this repository uses to check itself.
+     *
+     * Shared by runChecks and verifyIntegration: resolving a merge
+     * conflict can easily break the tests, so the final gate has to be
+     * able to re-run them rather than trust an earlier green.
+     */
+    const runRepoChecks = async (
+      ws: RepoWorkspace,
+      command?: string
+    ): Promise<{ passed: boolean; report: string }> => {
+    const commands: string[] = [];
+    if (command) {
+      commands.push(command);
+    } else {
+      try {
+        const pkg = JSON.parse(await readRepoFile(ws, "package.json"));
+        const scripts: Record<string, string> = pkg.scripts ?? {};
+        if (scripts.test && !/no test specified/i.test(scripts.test)) {
+          commands.push("npm test --silent");
+        }
+        if (scripts.lint) commands.push("npm run lint --silent");
+        if (scripts.typecheck) commands.push("npm run typecheck --silent");
+        if (!commands.length && scripts.build) {
+          commands.push("npm run build --silent");
+        }
+      } catch {
+        // not a node project
+      }
+
+      if (!commands.length) {
+        const hasPy = await Promise.all(
+          ["pyproject.toml", "pytest.ini", "tox.ini", "setup.cfg"].map(
+            (f) =>
+              fs
+                .access(resolveInRepo(ws, f))
+                .then(() => true)
+                .catch(() => false)
+          )
+        );
+        if (hasPy.some(Boolean)) commands.push("pytest -q");
+      }
+    }
+
+    if (!commands.length) {
+      return {
+        passed: true,
+        report:
+          "No test/lint/build commands were found in this repository, so there is nothing to run. Make sure your change is correct by reading the code carefully.",
+      };
+    }
+
+    // Node projects need dependencies before their scripts will run.
+    if (commands.some((c) => c.startsWith("npm"))) {
+      const installed = await fs
+        .access(resolveInRepo(ws, "node_modules"))
+        .then(() => true)
+        .catch(() => false);
+      if (!installed) {
+        const lock = await fs
+          .access(resolveInRepo(ws, "package-lock.json"))
+          .then(() => true)
+          .catch(() => false);
+        await run(ws, lock ? "npm ci" : "npm install", {
+          timeoutMs: 600_000,
+        });
+      }
+    }
+
+    const sections: string[] = [];
+    let passed = true;
+    for (const cmd of commands) {
+      const res = await run(ws, cmd, { timeoutMs: 600_000 });
+      if (res.exitCode !== 0) passed = false;
+      sections.push(`$ ${cmd}\n${formatResult(res)}`);
+    }
+
+    return {
+      passed,
+      report:
+        (passed ? "CHECKS PASSED\n\n" : "CHECKS FAILED\n\n") +
+        truncate(sections.join("\n\n"), 8_000),
+    };
+    };
+
     const runChecksTool = createTool({
       name: "runChecks",
       description:
@@ -465,80 +565,7 @@ export async function runAgentTask(input: {
           step,
           "runChecks",
           async () => {
-          const ws = await getWs();
-
-          const commands: string[] = [];
-          if (command) {
-            commands.push(command);
-          } else {
-            try {
-              const pkg = JSON.parse(await readRepoFile(ws, "package.json"));
-              const scripts: Record<string, string> = pkg.scripts ?? {};
-              if (scripts.test && !/no test specified/i.test(scripts.test)) {
-                commands.push("npm test --silent");
-              }
-              if (scripts.lint) commands.push("npm run lint --silent");
-              if (scripts.typecheck) commands.push("npm run typecheck --silent");
-              if (!commands.length && scripts.build) {
-                commands.push("npm run build --silent");
-              }
-            } catch {
-              // not a node project
-            }
-
-            if (!commands.length) {
-              const hasPy = await Promise.all(
-                ["pyproject.toml", "pytest.ini", "tox.ini", "setup.cfg"].map(
-                  (f) =>
-                    fs
-                      .access(resolveInRepo(ws, f))
-                      .then(() => true)
-                      .catch(() => false)
-                )
-              );
-              if (hasPy.some(Boolean)) commands.push("pytest -q");
-            }
-          }
-
-          if (!commands.length) {
-            return {
-              passed: true,
-              report:
-                "No test/lint/build commands were found in this repository, so there is nothing to run. Make sure your change is correct by reading the code carefully.",
-            };
-          }
-
-          // Node projects need dependencies before their scripts will run.
-          if (commands.some((c) => c.startsWith("npm"))) {
-            const installed = await fs
-              .access(resolveInRepo(ws, "node_modules"))
-              .then(() => true)
-              .catch(() => false);
-            if (!installed) {
-              const lock = await fs
-                .access(resolveInRepo(ws, "package-lock.json"))
-                .then(() => true)
-                .catch(() => false);
-              await run(ws, lock ? "npm ci" : "npm install", {
-                timeoutMs: 600_000,
-              });
-            }
-          }
-
-          const sections: string[] = [];
-          let passed = true;
-          for (const cmd of commands) {
-            const res = await run(ws, cmd, { timeoutMs: 600_000 });
-            if (res.exitCode !== 0) passed = false;
-            sections.push(`$ ${cmd}\n${formatResult(res)}`);
-          }
-
-          return {
-            passed,
-            report:
-              (passed ? "CHECKS PASSED\n\n" : "CHECKS FAILED\n\n") +
-              truncate(sections.join("\n\n"), 8_000),
-          };
+          return await runRepoChecks(await getWs(), command);
         });
 
         if (outcome) {
@@ -552,6 +579,57 @@ export async function runAgentTask(input: {
           );
         }
         return outcome?.report ?? "runChecks produced no output.";
+      },
+    });
+
+    /*
+     * The last gate before a branch is handed over.
+     *
+     * The repository's own tests answer "does the code work". None of them
+     * answer "can this be merged" - a run could finish green having left
+     * conflict markers in a file, an interrupted rebase in .git, or a change
+     * that passes locally and conflicts with the base branch the moment
+     * anyone tries to land it. runIntegrationChecks answers that
+     * deterministically; this tool hands the answer to an agent that can act
+     * on it, and re-runs the repo's checks too, since resolving a conflict
+     * can easily break them.
+     */
+    const verifyIntegrationTool = createTool({
+      name: "verifyIntegration",
+      description:
+        "Check the branch is mergeable: no conflict markers, no unmerged paths, nothing half-applied, merges cleanly into the base branch, and the repository's own checks still pass. Call this before finishing.",
+      parameters: z.object({}),
+      handler: async (_args, { step, network }: Tool.Options<AgentState>) => {
+        const outcome = await withStep<{ passed: boolean; report: string }>(
+          step,
+          "verifyIntegration",
+          async () => {
+            await logActivity(projectId, "verify", "Checking the branch merges");
+            const ws = await getWs();
+            const integration = await runIntegrationChecks(ws);
+            const checks = await runRepoChecks(ws);
+
+            return {
+              passed: integration.passed && checks.passed,
+              report: [integration.report, checks.report].join("\n\n"),
+            };
+          }
+        );
+
+        if (outcome) {
+          const d = network.state.data;
+          d.integrationPassed = outcome.passed;
+          d.integrationOutput = outcome.report;
+          // A conflict fix can break the tests, so keep these in step.
+          d.checksPassed = outcome.passed ? true : d.checksPassed;
+          await logActivity(
+            projectId,
+            "verify",
+            outcome.passed ? "Branch is mergeable" : "Branch is not mergeable",
+            outcome.passed ? undefined : "fixing it"
+          );
+        }
+        return outcome?.report ?? "verifyIntegration produced no output.";
       },
     });
 
@@ -624,13 +702,53 @@ export async function runAgentTask(input: {
       },
     });
 
+    /*
+     * Integration engineer: the last agent before a human sees the branch.
+     *
+     * The edit agent's job ends at "the code works". This one's begins at
+     * "the branch can be landed" - conflict markers, unmerged paths, an
+     * interrupted rebase, and whether the change still merges into the base
+     * branch now that the base has moved. Those are different skills and a
+     * different prompt, and folding them into the editor meant they were
+     * simply never done.
+     */
+    const integrationAgent = createAgent<AgentState>({
+      name: "integration-agent",
+      description: "Confirms the branch is mergeable and fixes it if not",
+      system: INTEGRATION_PROMPT,
+      model: model(reasoningModel, 0.15),
+      tools: [
+        readFilesTool,
+        searchRepoTool,
+        editFileTool,
+        writeFileTool,
+        runCommandTool,
+        verifyIntegrationTool,
+      ],
+      lifecycle: {
+        onResponse: async ({ result, network }) => {
+          const text = lastAssistantTextMessageContent(result);
+          if (network) {
+            const d = network.state.data;
+            d.integrationTries = (d.integrationTries ?? 0) + 1;
+            if (text && text.includes("<integration_approved>")) {
+              // Advisory only - the real gate is verifyIntegration's own
+              // verdict, checked in the router below.
+              d.integrationOutput = text;
+            }
+          }
+          return result;
+        },
+      },
+    });
+
     const announced = new Set<string>();
 
     let turn = 0;
 
     const network = createNetwork<AgentState>({
       name: "repo-agent-network",
-      agents: [exploreAgent, planAgent, editAgent],
+      agents: [exploreAgent, planAgent, editAgent, integrationAgent],
       maxIter: AGENT_MAX_ITER,
       defaultState: state,
       router: async ({ network }) => {
@@ -666,6 +784,19 @@ export async function runAgentTask(input: {
         }
         if (d.checksPassed === false) return editAgent;
         if ((d.edits ?? 0) === 0) return editAgent;
+
+        /*
+         * Finally: is this branch actually mergeable? Bounded, so a model
+         * that cannot resolve a conflict hands back a branch with an honest
+         * report rather than looping until the budget is gone.
+         */
+        if (
+          d.integrationPassed !== true &&
+          (d.integrationTries ?? 0) < INTEGRATION_ATTEMPT_LIMIT
+        ) {
+          await announce("integrate", "Checking the branch is mergeable");
+          return integrationAgent;
+        }
 
         return;
       },
@@ -734,7 +865,29 @@ export async function runAgentTask(input: {
     const checksPassed = result.state.data.checksPassed;
     const checksOutput = result.state.data.checksOutput ?? "";
 
-    const isError = !summary || change.fileCount === 0 || checksPassed === false;
+    /*
+     * Re-run the mergeability check here rather than trusting the agent's
+     * word for it, exactly as the website pipeline re-verifies its build. An
+     * agent that ran out of turns mid-fix would otherwise hand over a branch
+     * with conflict markers in it and call the run a success.
+     */
+    const integration = await step.run("final-integration-check", async () => {
+      try {
+        return await runIntegrationChecks(await getWs());
+      } catch (e) {
+        return {
+          passed: false,
+          report: `Could not check the branch: ${(e as Error)?.message}`,
+          mergeUntested: true,
+        };
+      }
+    });
+
+    const isError =
+      !summary ||
+      change.fileCount === 0 ||
+      checksPassed === false ||
+      !integration.passed;
 
     const errorMessage = !summary
       ? `The agent reached the "${lastPhase}" stage but stopped after ${AGENT_MAX_ITER} turns without finishing` +
@@ -746,8 +899,12 @@ export async function runAgentTask(input: {
         " code but fail to produce a valid edit. Try a larger model in Settings."
       : change.fileCount === 0
         ? "The agent reported success but changed no files in the repository."
-        : "The repository's checks are failing after the change:\n\n" +
-          truncate(checksOutput, 1_500);
+        : !integration.passed
+          ? "The change is made, but the branch cannot be merged as it " +
+            "stands:\n\n" +
+            truncate(integration.report, 1_500)
+          : "The repository's checks are failing after the change:\n\n" +
+            truncate(checksOutput, 1_500);
 
     const titleGenerator = createAgent({
       name: "title-generator",
@@ -819,7 +976,12 @@ ${body}`.trim());
               branch: change.branch,
               commitSha: commit.sha,
               checksPassed: checksPassed ?? null,
-              checksOutput: truncate(checksOutput, 20_000),
+              checksOutput: truncate(
+                [checksOutput, integration.report].filter(Boolean).join(
+                  "\n\n"
+                ),
+                20_000
+              ),
             },
           },
         },

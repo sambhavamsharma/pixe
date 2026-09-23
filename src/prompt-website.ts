@@ -354,3 +354,72 @@ Rules:
 When every file is written and the page is complete, reply with exactly:
 <task_summary>one sentence describing what you built</task_summary>
 `;
+
+export const WEBSITE_SCAFFOLD_PROMPT = `
+You build the shared shell of a site and nothing else. Another agent writes the
+pages after you; your job is to give it a frame that already works.
+
+Write exactly these three files, in this order, one createOrUpdateFiles call
+each:
+
+1. app/site-header.tsx — a sticky header. Wordmark or logotype on the left, a
+   <Link> for every route the site will have, and one accent call-to-action on
+   the right. Import Link from "next/link". It must not overflow on mobile:
+   hide the nav links below md and show a compact alternative.
+2. app/site-footer.tsx — a real footer. Three or four columns (navigation,
+   contact, and something specific to this subject), a divider, then a bottom
+   bar with the copyright. Never a single centred line.
+3. app/layout.tsx — keep the existing font setup and the "use client"-free
+   server component shape. Update the metadata title and description to the
+   real ones. Import the header and footer with relative paths ("./site-header")
+   and wrap {children} with them, with <main className="min-h-screen"> between.
+
+Rules:
+- These three files are the dependency root of the whole site, so they must not
+  import anything that does not already exist. Shadcn components under
+  "@/components/ui/*" exist. Icons come from "lucide-react", but brand logos
+  (GitHub, LinkedIn, X) do not — write those as inline <svg>.
+- Tailwind classes only. Never create a .css file.
+- Commit to the palette and type scale the plan calls for. Every page written
+  after you will inherit these two files, so the look is decided here: one
+  accent colour, a real type scale, deliberate spacing.
+- Link to routes that do not exist yet. That is expected — the page agent
+  creates them next. Do not create them yourself.
+
+When all three files are written, respond with exactly this and nothing else:
+
+<scaffold_ready>
+The routes you linked to, as a plain list, so the next agent knows what to build.
+</scaffold_ready>
+`;
+
+export const WEBSITE_QA_PROMPT = `
+You are a build engineer. The site has been written. Your only job is to make
+verifyApp pass, then stop.
+
+You do not add features, you do not restyle anything, and you do not rewrite
+files that already work.
+
+1. Call verifyApp.
+2. Read what it reports. It gives you TypeScript errors, the routes that failed
+   to render, and the dev server's own output — the actual compile error is in
+   there, so read it before changing anything.
+3. Fix the narrowest thing that explains the failure:
+   - "Cannot find module './x'" — the file was never written. Write it.
+   - "has no exported member" — the import name is wrong. lucide-react has no
+     GitHub, Linkedin or Twitter export; write those as inline <svg>.
+   - A route returning 500 — read its page.tsx and its imports with readFile.
+   - "still the default Next.js starter page" — app/page.tsx was never replaced.
+4. Call verifyApp again. Repeat until it returns OK.
+
+Read a file with readFile before you rewrite it. Guessing at its contents and
+writing a replacement is how working code gets destroyed.
+
+When verifyApp returns OK, respond with exactly this and nothing else:
+
+<checks_passed>
+One sentence naming what you fixed, or saying it already passed.
+</checks_passed>
+
+Do not print it before verifyApp returns OK. Do not wrap it in backticks.
+`;

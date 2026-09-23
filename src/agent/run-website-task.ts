@@ -21,6 +21,8 @@ import {
   WEBSITE_BUILD_PROMPT_COMPACT,
   WEBSITE_DESIGN_PROMPT,
   WEBSITE_PLAN_PROMPT,
+  WEBSITE_QA_PROMPT,
+  WEBSITE_SCAFFOLD_PROMPT,
 } from "@/prompt-website";
 import prisma from "@/lib/db";
 import {
@@ -46,7 +48,11 @@ interface AgentState {
   files: { [path: string]: string };
   // pipeline progress flags used by the network router
   plan?: string;
+  scaffoldDone?: boolean;
+  scaffoldTries?: number;
   codingDone?: boolean;
+  qaDone?: boolean;
+  qaTries?: number;
   designDone?: boolean;
   buildPassed?: boolean;
   // A planner that answers with a tool call produces no text, so the plan
@@ -57,6 +63,18 @@ interface AgentState {
 
 /** After this many planning attempts, move on regardless. */
 const PLAN_ATTEMPT_LIMIT = 2;
+
+/** The same bound for any other phase whose agent may never emit its tag. */
+const PHASE_ATTEMPT_LIMIT = 3;
+
+/**
+ * How many turns the build engineer gets before the coder is handed it back.
+ *
+ * Generous, because this is the phase that turns a nearly-working build into a
+ * working one, but bounded: a model that cannot fix an error in six turns is
+ * not going to fix it in twenty.
+ */
+const QA_ATTEMPT_LIMIT = 6;
 
 // Model configuration is resolved per run from the user's in-app Settings
 // (Settings table), falling back to environment variables and then to each
@@ -756,7 +774,39 @@ stderr: ${buffers.stderr}`,
       },
     });
 
-    // 2) Coder: implements the plan and self-verifies via verifyApp.
+    /*
+     * 2) Scaffolder: the shared shell, and only that.
+     *
+     * Header, footer and layout are the dependency root of every page, and
+     * writing them in the same breath as the content is what produced pages
+     * importing files that were never created. Building the frame first means
+     * the page agent inherits something that already compiles, and the palette
+     * and type scale are decided once instead of drifting per page.
+     *
+     * No verifyApp here on purpose: at this point app/page.tsx is still the
+     * starter page, so verification would fail by design and send it chasing
+     * something that is not its job.
+     */
+    const scaffoldAgent = createAgent<AgentState>({
+      name: "scaffold-agent",
+      description: "Builds the shared header, footer and layout",
+      system: WEBSITE_SCAFFOLD_PROMPT,
+      model: model(codingModel, 0.2),
+      tools: [createOrUpdateFilesTool, readFileTool],
+      lifecycle: {
+        onResponse: async ({ result, network }) => {
+          const text = lastAssistantTextMessageContent(result);
+          if (network) {
+            const d = network.state.data;
+            d.scaffoldTries = (d.scaffoldTries ?? 0) + 1;
+            if (text && text.includes("<scaffold_ready>")) d.scaffoldDone = true;
+          }
+          return result;
+        },
+      },
+    });
+
+    // 3) Coder: implements the plan and self-verifies via verifyApp.
     const codeAgent = createAgent<AgentState>({
       name: "code-agent",
       description: "An expert coding agent",
@@ -781,7 +831,34 @@ stderr: ${buffers.stderr}`,
       }
     });
 
-    // 3) Designer: makes the result look intentionally designed (not AI-generic).
+    /*
+     * 4) Build engineer: gets verifyApp to pass, and stops there.
+     *
+     * Authoring and debugging are different jobs and the coder was doing both
+     * badly - it would half-fix a compile error and wander back into writing
+     * features, burning turns. This one has a narrow prompt, a low temperature
+     * and one success condition.
+     */
+    const qaAgent = createAgent<AgentState>({
+      name: "qa-agent",
+      description: "Makes the build pass",
+      system: WEBSITE_QA_PROMPT,
+      model: model(codingModel, 0.1),
+      tools: [terminalTool, createOrUpdateFilesTool, readFileTool, verifyAppTool],
+      lifecycle: {
+        onResponse: async ({ result, network }) => {
+          const text = lastAssistantTextMessageContent(result);
+          if (network) {
+            const d = network.state.data;
+            d.qaTries = (d.qaTries ?? 0) + 1;
+            if (text && text.includes("<checks_passed>")) d.qaDone = true;
+          }
+          return result;
+        },
+      },
+    });
+
+    // 5) Designer: makes the result look intentionally designed (not AI-generic).
     const designAgent = createAgent<AgentState>({
       name: "design-agent",
       description: "Refines the UI so it doesn't look AI-generated",
@@ -805,7 +882,13 @@ stderr: ${buffers.stderr}`,
 
     const network = createNetwork<AgentState>({
       name: "coding-agent-network",
-      agents: [planningAgent, codeAgent, designAgent],
+      agents: [
+        planningAgent,
+        scaffoldAgent,
+        codeAgent,
+        qaAgent,
+        designAgent,
+      ],
       maxIter: AGENT_MAX_ITER,
       defaultState: state,
       router: async ({ network }) => {
@@ -835,16 +918,37 @@ stderr: ${buffers.stderr}`,
           return planningAgent;
         }
 
-        // 2. Implement until the coder finishes with a verified <task_summary>.
+        /*
+         * 2. The shell, before anything imports it. Skipped on a follow-up,
+         *    where it already exists, and bounded so a model that never emits
+         *    the sentinel cannot sit here forever.
+         */
+        if (
+          !isFollowUp &&
+          !data.scaffoldDone &&
+          (data.scaffoldTries ?? 0) < PHASE_ATTEMPT_LIMIT
+        ) {
+          await announce("scaffold", "Building the header, footer and layout");
+          return scaffoldAgent;
+        }
+
+        // 3. The pages themselves.
         if (!data.codingDone) {
-          await announce("code", "Writing the code");
+          await announce("code", "Writing the pages");
           return codeAgent;
         }
 
-        // 2b. Require a PASSING verification. `undefined` means the agent
-        //     never called verifyApp, so an unverified (often broken) build
-        //     must not count as done. Bounded by AGENT_MAX_ITER.
+        /*
+         * 4. Make it actually build. `undefined` means verifyApp was never
+         *    called, so an unverified (often broken) build must not count as
+         *    done. Once the QA agent has had its attempts, fall back to the
+         *    coder rather than giving up on the run.
+         */
         if (data.buildPassed !== true) {
+          if ((data.qaTries ?? 0) < QA_ATTEMPT_LIMIT) {
+            await announce("verify", "Fixing the build");
+            return qaAgent;
+          }
           return codeAgent;
         }
 

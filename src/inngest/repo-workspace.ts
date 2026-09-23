@@ -280,3 +280,153 @@ PIXE_MSG_EOF`
     detail: commit.stdout.trim(),
   };
 }
+
+/**
+ * Whether the branch is actually in a mergeable, coherent state.
+ *
+ * The repo's own tests say the code works; none of them say the branch can be
+ * landed. A run can finish green having left conflict markers in a file, an
+ * interrupted merge in .git, or a change that cleanly passes locally and
+ * conflicts with the base branch the moment anyone tries to merge it. These are
+ * the checks a reviewer would run before pressing the button, and they are
+ * deterministic, so they belong here rather than in a prompt.
+ */
+export interface IntegrationReport {
+  passed: boolean;
+  report: string;
+  /** Set when the base branch could not be fetched, so merging is untested. */
+  mergeUntested: boolean;
+}
+
+/** Text files, with a size bound - a minified bundle is not worth scanning. */
+const SCANNABLE = /\.(ts|tsx|js|jsx|mjs|cjs|json|css|scss|html|md|mdx|ya?ml|toml|py|rb|go|rs|java|kt|php|c|h|cpp|hpp|cs|sql|sh|txt)$/i;
+
+export async function runIntegrationChecks(
+  ws: RepoWorkspace
+): Promise<IntegrationReport> {
+  const problems: string[] = [];
+  const notes: string[] = [];
+  let mergeUntested = false;
+
+  // 1) An operation left half-finished. Everything below would be misleading.
+  for (const [file, what] of [
+    ["MERGE_HEAD", "a merge"],
+    ["REBASE_HEAD", "a rebase"],
+    ["CHERRY_PICK_HEAD", "a cherry-pick"],
+  ] as const) {
+    if (await pathExists(path.join(ws.dir, ".git", file))) {
+      problems.push(
+        `${what} is still in progress in this checkout (.git/${file} exists). ` +
+          `Finish or abort it before the branch can be used.`
+      );
+    }
+  }
+
+  // 2) Unmerged index entries - a conflict that was never resolved.
+  const unmerged = await run(ws, `git ls-files -u`);
+  if (unmerged.stdout.trim()) {
+    const files = [
+      ...new Set(
+        unmerged.stdout
+          .split("\n")
+          .map((line) => line.split("\t")[1])
+          .filter(Boolean)
+      ),
+    ];
+    problems.push(
+      `These paths are still marked as conflicted in the index:\n` +
+        files.map((f) => `  ${f}`).join("\n")
+    );
+  }
+
+  // 3) Conflict markers left in the working tree. `git diff --check` finds
+  //    them in the diff; this also catches a marker in a line nobody touched.
+  await run(ws, `git add -A`);
+  const changed = await getChangedFiles(ws);
+  const marked: string[] = [];
+  for (const file of changed) {
+    if (!SCANNABLE.test(file)) continue;
+    let content: string;
+    try {
+      content = await readRepoFile(ws, file);
+    } catch {
+      continue;
+    }
+    if (/^(<{7}|={7}|>{7})(\s|$)/m.test(content)) marked.push(file);
+  }
+  if (marked.length) {
+    problems.push(
+      `These files still contain merge conflict markers ` +
+        `(<<<<<<<, =======, >>>>>>>):\n` +
+        marked.map((f) => `  ${f}`).join("\n")
+    );
+  }
+
+  // 4) Whitespace damage and markers inside the diff itself.
+  const check = await run(ws, `git diff --cached --check`);
+  if (check.exitCode !== 0 && check.stdout.trim()) {
+    problems.push(`git diff --check reported:\n${truncate(check.stdout, 1500)}`);
+  }
+
+  // 5) Does this branch still merge into the base? A change can pass every
+  //    test locally and still be unlandable, which is what the user sees.
+  const fetched = await run(
+    ws,
+    `git fetch --depth 50 origin ${ws.baseBranch}`,
+    { timeoutMs: 120_000 }
+  );
+  if (fetched.exitCode !== 0) {
+    mergeUntested = true;
+    notes.push(
+      `Could not fetch origin/${ws.baseBranch}, so the merge was not tested ` +
+        `(offline or no remote access).`
+    );
+  } else {
+    // Commit first: merge-tree compares commits, and the work is uncommitted.
+    const head = await run(ws, `git stash create`);
+    const ours = head.stdout.trim() || "HEAD";
+    const merge = await run(
+      ws,
+      `git merge-tree --write-tree --name-only ${ours} FETCH_HEAD`
+    );
+    if (merge.exitCode === 1) {
+      /*
+       * Exit 1 means conflicts. The output is the tree oid, then the
+       * conflicted paths, then a blank line and git's own running commentary
+       * ("Auto-merging x", "CONFLICT (content): ..."). Only the paths are
+       * wanted, so stop at the blank line.
+       */
+      const lines = merge.stdout.split("\n").slice(1);
+      const blank = lines.findIndex((line) => !line.trim());
+      const conflicts = (blank === -1 ? lines : lines.slice(0, blank)).filter(
+        Boolean
+      );
+      problems.push(
+        `This branch does not merge cleanly into ${ws.baseBranch}. ` +
+          `Conflicting paths:\n` +
+          conflicts.map((f) => `  ${f}`).join("\n") +
+          `\nRebase onto origin/${ws.baseBranch} and resolve them.`
+      );
+    } else if (merge.exitCode > 1) {
+      mergeUntested = true;
+      notes.push(`git merge-tree could not run: ${merge.stderr.trim()}`);
+    }
+  }
+
+  const passed = problems.length === 0;
+  const report = passed
+    ? [
+        `INTEGRATION OK — no conflict markers, no unmerged paths, nothing ` +
+          `half-applied` +
+          (mergeUntested ? "" : `, and the branch merges cleanly into ${ws.baseBranch}`) +
+          `.`,
+        ...notes,
+      ].join("\n")
+    : [
+        `INTEGRATION FAILED — fix the following, then check again:`,
+        ...problems.map((p) => `\n${p}`),
+        ...notes,
+      ].join("\n");
+
+  return { passed, report, mergeUntested };
+}
