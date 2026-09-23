@@ -518,10 +518,47 @@ export async function runWebsiteTask(input: {
         );
         const tscOut = (tsc.stdout || buffers.stdout || "").trim();
 
-        const page = await sandbox.commands.run(
-          `curl -s -o /dev/null -w "%{http_code}" http://localhost:${SANDBOX_INTERNAL_PORT} || true`
+        /*
+         * Check every route, not just "/".
+         *
+         * Now that a build is a multi-page site, "/" rendering says nothing
+         * about /about or /menu - and a 500 on one of those is exactly the kind
+         * of half-finished result that used to pass verification and reach the
+         * preview broken.
+         */
+        const found = await sandbox.commands.run(
+          `cd /home/user && find app -name 'page.tsx' -not -path '*/node_modules/*' 2>/dev/null || true`
         );
-        const status = (page.stdout || "").trim();
+        const routes = [
+          ...new Set(
+            (found.stdout || "")
+              .split("\n")
+              .map((line) => line.trim())
+              .filter(Boolean)
+              // A dynamic segment needs a parameter we have no way to guess.
+              .filter((file) => !file.includes("["))
+              .map(
+                (file) =>
+                  "/" +
+                  file
+                    .replace(/^app\/?/, "")
+                    .replace(/\/?page\.tsx$/, "")
+              )
+              .map((route) => (route.length > 1 ? route.replace(/\/$/, "") : "/"))
+              .concat("/")
+          ),
+        ];
+
+        const brokenRoutes: string[] = [];
+        for (const route of routes) {
+          const res = await sandbox.commands.run(
+            `curl -s -o /dev/null -w "%{http_code}" http://localhost:${SANDBOX_INTERNAL_PORT}${route} || true`
+          );
+          const code = (res.stdout || "").trim();
+          if (code !== "200") {
+            brokenRoutes.push(`${route} returned ${code || "no response"}`);
+          }
+        }
 
         // The untouched create-next-app template compiles and returns 200, so
         // tsc+HTTP alone would pass even when the agent built nothing. Require
@@ -540,11 +577,13 @@ export async function runWebsiteTask(input: {
         }
 
         const typesOk = tscOut.length === 0;
-        const pageOk = status === "200";
+        const pageOk = brokenRoutes.length === 0;
         if (typesOk && pageOk && pageReplaced) {
           return {
             passed: true,
-            report: "OK — TypeScript is clean and the page renders (HTTP 200).",
+            report:
+              `OK — TypeScript is clean and all ${routes.length} route(s) ` +
+              `render (HTTP 200): ${routes.join(", ")}.`,
           };
         }
 
@@ -565,9 +604,8 @@ ${tscOut}
         }
         if (!pageOk) {
           report += `
-[Page render] Expected HTTP 200 from the dev server but got ${
-            status || "no response"
-          }.
+[Page render] These routes did not return HTTP 200:
+${brokenRoutes.map((r) => `  ${r}`).join("\n")}
 `;
           // The status on its own says nothing about what to change. The dev
           // server log holds the actual compile error.
