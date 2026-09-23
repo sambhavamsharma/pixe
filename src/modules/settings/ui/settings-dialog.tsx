@@ -48,6 +48,8 @@ interface FormState {
   reasoningModel: string;
   codingModel: string;
   utilityModel: string;
+  /** Blank means "leave whatever is stored alone". */
+  githubToken: string;
 }
 
 const EMPTY: FormState = {
@@ -57,6 +59,7 @@ const EMPTY: FormState = {
   reasoningModel: "",
   codingModel: "",
   utilityModel: "",
+  githubToken: "",
 };
 
 interface SettingsDialogProps {
@@ -91,6 +94,8 @@ export const SettingsDialog = ({ trigger }: SettingsDialogProps = {}) => {
         reasoningModel: settings.reasoningModel,
         codingModel: settings.codingModel,
         utilityModel: settings.utilityModel,
+        // Not sent back either, for the same reason as the keys.
+        githubToken: "",
       });
       setSameModel(
         settings.reasoningModel === settings.codingModel &&
@@ -145,6 +150,9 @@ export const SettingsDialog = ({ trigger }: SettingsDialogProps = {}) => {
     reasoningModel: form.reasoningModel,
     codingModel: form.codingModel,
     utilityModel: form.utilityModel,
+    // Same contract as the keys: the dialog never holds the stored token, so
+    // sending nothing keeps it and sending "" is how you clear it.
+    githubToken: form.githubToken.trim() ? form.githubToken.trim() : undefined,
   });
 
   const onSave = () => update.mutate(currentInput());
@@ -312,6 +320,40 @@ export const SettingsDialog = ({ trigger }: SettingsDialogProps = {}) => {
                 </p>
               </div>
             )}
+
+            {/* GitHub */}
+            <div className="flex flex-col gap-y-3">
+              <div className="flex items-center justify-between">
+                <Label htmlFor="githubToken">GitHub token</Label>
+                {settings?.hasGithubToken && (
+                  <span className="text-xs text-muted-foreground">
+                    {settings.githubTokenFromEnv ? "from environment" : "saved"}
+                  </span>
+                )}
+              </div>
+
+              <Input
+                id="githubToken"
+                type="password"
+                autoComplete="off"
+                spellCheck={false}
+                value={form.githubToken}
+                onChange={(e) => set({ githubToken: e.target.value })}
+                placeholder={
+                  settings?.hasGithubToken
+                    ? "Saved — type to replace"
+                    : "ghp_… or a fine-grained token"
+                }
+              />
+
+              <p className="text-xs text-muted-foreground">
+                Used only to push the branch Pixe creates back to your own
+                repository, once a change is verified. It never pushes to your
+                base branch and never force-pushes. Needs write access to the
+                repositories you point it at. Stored locally and never sent back
+                to the browser.
+              </p>
+            </div>
 
             {/* Models */}
             <div className="flex flex-col gap-y-3">

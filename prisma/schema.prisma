@@ -135,6 +135,11 @@ model Settings {
   codingModel String?
   utilityModel String?
 
+  // Personal access token used only to push the working branch back to the
+  // user's own remote. Never returned to the client - the settings query
+  // reports whether one is set, not what it is.
+  githubToken String?
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 }

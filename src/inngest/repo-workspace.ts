@@ -69,14 +69,21 @@ async function pathExists(p: string): Promise<boolean> {
 export function run(
   ws: RepoWorkspace,
   command: string,
-  opts?: { timeoutMs?: number }
+  opts?: { timeoutMs?: number; env?: Record<string, string> }
 ): Promise<CommandResult> {
   const timeoutMs = opts?.timeoutMs ?? 240_000;
 
   return new Promise((resolve, reject) => {
     const child = spawn(BASH, ["-lc", command], {
       cwd: ws.dir,
-      env: { ...process.env, GIT_TERMINAL_PROMPT: "0", CI: "1" },
+      // Extra vars are for passing a secret to a child without putting it in
+      // argv, where every process on the machine could read it.
+      env: {
+        ...process.env,
+        GIT_TERMINAL_PROMPT: "0",
+        CI: "1",
+        ...opts?.env,
+      },
     });
 
     let stdout = "";
@@ -449,4 +456,139 @@ export async function runIntegrationChecks(
       ].join("\n");
 
   return { passed, report, mergeUntested };
+}
+
+/**
+ * Publishing the working branch to the project's own remote.
+ *
+ * This is the one thing in here that reaches outside the machine, so it is
+ * deliberately narrow: it pushes the branch this project created and nothing
+ * else. It will not touch the base branch, and it never force-pushes - a
+ * rejected push is reported, not forced through.
+ *
+ * The token is passed to git through GIT_ASKPASS rather than embedded in the
+ * remote URL. A URL with credentials in it would appear in argv, where any
+ * process on the machine can read it, and would be written into .git/config if
+ * it were ever set as a remote. Here it lives only in the child's environment,
+ * and the helper script that reads it is deleted immediately afterwards.
+ */
+export interface PushResult {
+  pushed: boolean;
+  /** Where to open a pull request, when the remote looks like GitHub. */
+  compareUrl: string | null;
+  /** Why it did not push, or what happened when it did. */
+  detail: string;
+}
+
+/** github.com/owner/repo from an https or ssh remote, if it is one. */
+function githubSlug(remote: string): { host: string; slug: string } | null {
+  const https = /^https?:\/\/(?:[^@/]*@)?([^/]+)\/(.+?)(?:\.git)?\/?$/.exec(remote);
+  if (https) return { host: https[1], slug: https[2] };
+  const ssh = /^(?:ssh:\/\/)?git@([^:/]+)[:/](.+?)(?:\.git)?\/?$/.exec(remote);
+  if (ssh) return { host: ssh[1], slug: ssh[2] };
+  return null;
+}
+
+export async function pushBranch(
+  ws: RepoWorkspace,
+  token: string | null
+): Promise<PushResult> {
+  /*
+   * Publish whatever is checked out, not whatever we created.
+   *
+   * "Make a branch called chukku" is a perfectly ordinary request, and when
+   * the agent honours it the work is on that branch - pushing ws.branch would
+   * publish an empty one and leave the real work behind.
+   */
+  const headRes = await run(ws, `git rev-parse --abbrev-ref HEAD`);
+  const branch = headRes.stdout.trim() || ws.branch;
+
+  // Never the base branch, whatever else happens.
+  if (!branch || branch === "HEAD" || branch === ws.baseBranch) {
+    return {
+      pushed: false,
+      compareUrl: null,
+      detail:
+        branch === ws.baseBranch
+          ? `Refusing to push: ${branch} is the base branch.`
+          : `Refusing to push: no branch is checked out.`,
+    };
+  }
+
+  const remoteRes = await run(ws, `git remote get-url origin`);
+  const remote = remoteRes.stdout.trim();
+  if (!remote) {
+    return { pushed: false, compareUrl: null, detail: "No origin remote to push to." };
+  }
+
+  const parsed = githubSlug(remote);
+  const isHttp = /^https?:\/\//.test(remote);
+
+  // An ssh remote authenticates with the user's own keys; an https one needs a
+  // token, and saying so plainly beats a git error about terminal prompts.
+  if (isHttp && !token) {
+    return {
+      pushed: false,
+      compareUrl: null,
+      detail:
+        "No GitHub token is configured, so the branch was committed locally " +
+        "but not pushed. Add one in Settings to publish automatically.",
+    };
+  }
+
+  const askpass = path.join(ws.dir, ".git", "pixe-askpass.sh");
+  const env: Record<string, string> = {};
+  let target = remote;
+
+  if (isHttp && token) {
+    await fs.writeFile(askpass, `#!/bin/sh\nprintf '%s' "$PIXE_GIT_TOKEN"\n`, {
+      mode: 0o700,
+    });
+    env.GIT_ASKPASS = toPosix(askpass);
+    env.PIXE_GIT_TOKEN = token;
+    // A username in the URL is not a secret and stops git asking for one.
+    target = remote.replace(/^(https?:\/\/)(?:[^@/]*@)?/, "$1x-access-token@");
+  }
+
+  try {
+    const res = await run(
+      ws,
+      `git push ${JSON.stringify(target)} ` +
+        `HEAD:refs/heads/${branch}`,
+      { timeoutMs: 300_000, env }
+    );
+
+    // Belt and braces: git should never echo it, but a token must not reach a
+    // log, a stored message, or the model.
+    const clean = (text: string) =>
+      token ? text.split(token).join("***") : text;
+
+    const output = clean((res.stderr || res.stdout).trim());
+
+    if (res.exitCode !== 0) {
+      return {
+        pushed: false,
+        compareUrl: null,
+        detail: `Push failed: ${truncate(output, 600)}`,
+      };
+    }
+
+    // Branch names legitimately contain "/" (pixe/abc12345) and GitHub's
+    // compare URLs expect it literally, so escape everything except that.
+    const refPath = (ref: string) =>
+      encodeURIComponent(ref).split("%2F").join("/");
+
+    const compareUrl = parsed
+      ? `https://${parsed.host}/${parsed.slug}/compare/` +
+        `${refPath(ws.baseBranch)}...${refPath(branch)}?expand=1`
+      : null;
+
+    return {
+      pushed: true,
+      compareUrl,
+      detail: `Pushed ${branch} to origin.`,
+    };
+  } finally {
+    await fs.rm(askpass, { force: true });
+  }
 }

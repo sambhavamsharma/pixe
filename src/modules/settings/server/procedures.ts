@@ -12,6 +12,8 @@ const settingsInput = z.object({
   reasoningModel: z.string().max(200).optional(),
   codingModel: z.string().max(200).optional(),
   utilityModel: z.string().max(200).optional(),
+  /** Used only to push the working branch to the user's own remote. */
+  githubToken: z.string().max(500).optional(),
 });
 
 /**
@@ -245,6 +247,13 @@ export const settingsRouter = createTRPCRouter({
       // Never send stored keys back to the client — only how many there are
       // and which are currently resting after a rejection.
       hasApiKey: resolved.apiKeys.length > 0,
+      // Same rule as the model keys: say whether one is set, never what it is.
+      hasGithubToken: Boolean(
+        settings?.githubToken?.trim() || process.env.GITHUB_TOKEN?.trim()
+      ),
+      // So the dialog can explain that the environment is already providing it.
+      githubTokenFromEnv:
+        !settings?.githubToken?.trim() && Boolean(process.env.GITHUB_TOKEN?.trim()),
       keyPool: poolStatus(resolved.apiKeys),
       maxKeys: MAX_KEYS,
       // What the pipeline would actually use right now.
@@ -329,6 +338,12 @@ export const settingsRouter = createTRPCRouter({
         utilityModel: input.utilityModel?.trim() || null,
         // Keep the pool authoritative and clear the legacy single-key field.
         ...(apiKeys === undefined ? {} : { apiKeys, apiKey: null }),
+        // Same contract as the keys: omitted keeps what is stored, an empty
+        // string clears it. The dialog never receives the current value, so it
+        // sends nothing unless the user actually typed a new one.
+        ...(input.githubToken === undefined
+          ? {}
+          : { githubToken: input.githubToken.trim() || null }),
       };
 
       await prisma.settings.upsert({

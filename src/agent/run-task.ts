@@ -17,6 +17,7 @@ import {
   openRepoWorkspace,
   readRepoFile,
   resolveInRepo,
+  pushBranch,
   run,
   runIntegrationChecks,
   truncate,
@@ -211,6 +212,28 @@ export async function runAgentTask(input: {
         : null;
       return resolveProviderConfig(settings, process.env);
     };
+
+    /*
+     * The token used to publish the branch. Read outside any step, like the
+     * provider key, so it is never serialized into a run's history.
+     *
+     * Per-user settings first, then the environment, so a single-user install
+     * can set GITHUB_TOKEN once and never open the dialog.
+     */
+    const githubToken = await (async () => {
+      const project = await prisma.project.findUnique({
+        where: { id: projectId },
+        select: { userId: true },
+      });
+      const settings = project
+        ? await prisma.settings.findUnique({ where: { userId: project.userId } })
+        : null;
+      return (
+        settings?.githubToken?.trim() ||
+        process.env.GITHUB_TOKEN?.trim() ||
+        null
+      );
+    })();
 
     const publicConfig = await step.run("get-model-config", async () => {
       const { apiKey: _secret, ...safe } = await loadConfig();
@@ -457,7 +480,7 @@ export async function runAgentTask(input: {
         return await withStep(step, "runCommand", async () => {
           // Publishing is a user decision, not the agent's.
           if (/\bgit\s+(push|remote\s+add)|gh\s+pr\s+create/.test(command)) {
-            return "ERROR: pushing or opening pull requests is not allowed. Leave the change on the local branch; the user publishes it.";
+            return "ERROR: do not push or open pull requests yourself. The branch is committed and pushed automatically once the change is verified.";
           }
           await logActivity(projectId, "edit", "Running command", brief(command, 80));
           const ws = await getWs();
@@ -928,10 +951,25 @@ export async function runAgentTask(input: {
       summary || "Change"
     );
 
-    // Commit the verified change so the branch is a real unit of work.
-    // Nothing is pushed - publishing stays the user's decision.
+    /*
+     * Commit the verified change, then publish the branch.
+     *
+     * Only on success: a branch that does not build, or that cannot be merged,
+     * is worse than no branch at all, so a failed run stays local where it can
+     * be retried. Nothing is ever pushed to the base branch and nothing is ever
+     * force-pushed - see pushBranch.
+     */
     const commit = await step.run("commit-change", async () => {
-      if (isError) return { committed: false, sha: null as string | null };
+      if (isError) {
+        return {
+          committed: false,
+          sha: null as string | null,
+          pushed: false,
+          compareUrl: null as string | null,
+          pushDetail: "",
+        };
+      }
+
       const ws = await getWs();
       const title = parseAgentOutput(titleOutput as any);
       const body = (summary || "").replace(/<\/?task_summary>/g, "").trim();
@@ -941,7 +979,33 @@ ${body}`.trim());
       if (res.committed) {
         await logActivity(projectId, "done", "Committed", `${res.sha} on ${change.branch}`);
       }
-      return { committed: res.committed, sha: res.sha };
+
+      if (!res.committed) {
+        return {
+          committed: false,
+          sha: res.sha,
+          pushed: false,
+          compareUrl: null,
+          pushDetail: "",
+        };
+      }
+
+      await logActivity(projectId, "done", "Pushing the branch", change.branch);
+      const push = await pushBranch(ws, githubToken);
+      await logActivity(
+        projectId,
+        "done",
+        push.pushed ? "Pushed" : "Not pushed",
+        push.detail
+      );
+
+      return {
+        committed: true,
+        sha: res.sha,
+        pushed: push.pushed,
+        compareUrl: push.compareUrl,
+        pushDetail: push.detail,
+      };
     });
 
     await step.run("finish-activity", async () => {
@@ -966,10 +1030,22 @@ ${body}`.trim());
         });
       }
 
+      /*
+       * The hand-off line. Where the work ended up is the first thing anyone
+       * wants after a successful run, and a compare link turns it into one
+       * click rather than a trip to GitHub to find the branch.
+       */
+      const handoff = commit.pushed
+        ? `\n\nPushed to \`${change.branch}\`` +
+          (commit.compareUrl ? `. [Open a pull request](${commit.compareUrl})` : ".")
+        : commit.committed
+          ? `\n\nCommitted to \`${change.branch}\` locally. ${commit.pushDetail}`
+          : "";
+
       return prisma.message.create({
         data: {
           projectId,
-          content: parseAgentOutput(responseOutput as any),
+          content: parseAgentOutput(responseOutput as any) + handoff,
           role: "ASSISTANT",
           type: "RESULT",
           fragment: {
