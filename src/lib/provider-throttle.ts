@@ -32,6 +32,38 @@ const isProviderRequest = (url: string): boolean =>
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/**
+ * Some providers refuse a request whose max_tokens costs more than the balance
+ * can cover, and say exactly what it could afford. OpenRouter:
+ *
+ *   "You requested up to 8192 tokens, but can only afford 2352."
+ *
+ * That is a request we can simply make smaller, so this pulls the number out.
+ */
+const affordableTokens = (body: string): number | null => {
+  const m = /can only afford (\d+)/i.exec(body);
+  if (!m) return null;
+  const n = Number(m[1]);
+  return Number.isFinite(n) && n > 0 ? n : null;
+};
+
+/** Returns a copy of the init with max_tokens lowered, or null if it cannot. */
+const withSmallerBudget = (
+  init: RequestInit | undefined,
+  maxTokens: number,
+): RequestInit | null => {
+  if (typeof init?.body !== "string") return null;
+  try {
+    const parsed = JSON.parse(init.body) as Record<string, unknown>;
+    if (typeof parsed.max_tokens !== "number") return null;
+    // Leave headroom: the quoted figure is what the balance covers exactly.
+    parsed.max_tokens = Math.max(256, Math.floor(maxTokens * 0.9));
+    return { ...init, body: JSON.stringify(parsed) };
+  } catch {
+    return null;
+  }
+};
+
 /** Serialises provider calls so the spacing below is actually honoured. */
 let queue: Promise<unknown> = Promise.resolve();
 let lastCallAt = 0;
@@ -118,8 +150,11 @@ export function installProviderThrottle(): void {
 
     return paced(async () => {
       let attempt = 0;
+      let shrunk = false;
+      let currentInit = init;
+
       for (;;) {
-        const res = await original(input, init);
+        const res = await original(input, currentInit);
 
         /*
          * Some providers answer with NO body at all - Shakti Studio returns a
@@ -141,6 +176,49 @@ export function installProviderThrottle(): void {
                 `Check the endpoint and model in Settings — the Test connection button explains what is wrong.`,
             );
           }
+        }
+
+        if (res.status !== 429 && !res.ok) {
+          const body = await res.clone().text();
+
+          /*
+           * A budget the balance cannot cover is not a dead end - the provider
+           * has just told us what it can cover. Shrink and retry once, which
+           * turns an outright failure into a working (shorter) request.
+           */
+          const affordable = affordableTokens(body);
+          if (affordable && !shrunk) {
+            const smaller = withSmallerBudget(currentInit, affordable);
+            if (smaller) {
+              shrunk = true;
+              currentInit = smaller;
+              void noteActivity(
+                "retry",
+                "Budget too high for this key — retrying smaller",
+                `max_tokens lowered to about ${Math.floor(affordable * 0.9)}`,
+              );
+              continue;
+            }
+          }
+
+          /*
+           * Otherwise surface the status in the message. The runners look for
+           * "status code: NNN" to decide whether the key itself is the problem,
+           * and a 402 that arrives with a JSON body never reached them - so a
+           * pool of six keys would fail on the first one without ever trying
+           * the rest.
+           */
+          let detail = "";
+          try {
+            const parsed = JSON.parse(body) as { error?: { message?: string } };
+            detail = parsed.error?.message ?? "";
+          } catch {
+            detail = body.slice(0, 200);
+          }
+          throw new Error(
+            `The model provider refused the request (status code: ${res.status}).` +
+              (detail ? ` ${detail}` : ""),
+          );
         }
 
         // Only a rate limit is worth retrying here; a bad key or an empty
@@ -190,6 +268,7 @@ export function installProviderThrottle(): void {
           `Attempt ${attempt} of ${MAX_RETRIES}`,
         );
         await sleep(wait);
+        // currentInit carries any earlier shrink into the retry.
       }
     });
   }) as typeof fetch;
