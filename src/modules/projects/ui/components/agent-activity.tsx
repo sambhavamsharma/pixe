@@ -24,6 +24,7 @@ interface Props {
 const iconFor = (label: string) => {
   // A retry is a wait, not a step forward - it should not read as a tick.
   if (label.startsWith("Rate limited")) return RotateCwIcon;
+  if (label === "Running checks") return Loader2Icon;
   if (label.startsWith("Wrote file")) return FilePlusIcon;
   if (label.startsWith("Searching")) return SearchIcon;
   if (label.startsWith("Listing")) return FolderTreeIcon;
@@ -89,10 +90,16 @@ export const AgentActivity = ({ projectId }: Props) => {
               <span>
                 Turn {progress.turn} of {progress.max}
               </span>
-              {progress.etaMs !== null && (
-                /* Up to, not exactly: the loop stops as soon as the agent is
-                   done, which is usually before its ceiling. */
-                <span>up to {humanise(progress.etaMs)} left</span>
+              {progress.turn >= progress.max ? (
+                /* At the ceiling the projection is zero, and "up to 0s left"
+                   next to a still-spinning header reads as stuck. */
+                <span>finishing up</span>
+              ) : (
+                progress.etaMs !== null && (
+                  /* Up to, not exactly: the loop stops as soon as the agent is
+                     done, which is usually before its ceiling. */
+                  <span>up to {humanise(progress.etaMs)} left</span>
+                )
               )}
             </div>
             <div

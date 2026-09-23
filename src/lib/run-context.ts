@@ -113,6 +113,21 @@ export async function readLiveFiles(
   }
 }
 
+/** Records where this run's sandbox is served, for the live preview. */
+export async function recordSandboxUrl(
+  projectId: string,
+  url: string,
+): Promise<void> {
+  try {
+    await prisma.project.update({
+      where: { id: projectId },
+      data: { liveSandboxUrl: url },
+    });
+  } catch (e) {
+    console.warn("[run-context] write failed:", (e as Error)?.message);
+  }
+}
+
 /** Resets the turn counter without touching the files. */
 export async function clearProgress(projectId: string): Promise<void> {
   try {
@@ -125,12 +140,12 @@ export async function clearProgress(projectId: string): Promise<void> {
   }
 }
 
-/** Clears the previous run's files and progress. */
+/** Clears everything a previous run left behind. */
 export async function clearLiveFiles(projectId: string): Promise<void> {
   try {
     await prisma.project.update({
       where: { id: projectId },
-      data: { liveFiles: null, liveProgress: null },
+      data: { liveFiles: null, liveProgress: null, liveSandboxUrl: null },
     });
   } catch (e) {
     /*

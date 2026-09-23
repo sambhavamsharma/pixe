@@ -3,7 +3,6 @@
 // Live preview of a generated site (website mode). Repository mode shows a
 // diff instead - see change-view.tsx.
 import { useState } from "react";
-import { Fragment } from "@/generated/client";
 import { Button } from "@/components/ui/button";
 import {
   ExternalLinkIcon,
@@ -16,7 +15,11 @@ import { Hint } from "@/components/ui/hint";
 import { cn } from "@/lib/utils";
 
 interface Props {
-  data: Fragment;
+  /**
+   * Where the sandbox is served. Taken from the finished fragment normally, or
+   * from the run in progress so the preview is live while files are written.
+   */
+  sandboxUrl: string | null;
 }
 
 /**
@@ -34,7 +37,7 @@ const DEVICES = [
 
 type DeviceId = (typeof DEVICES)[number]["id"];
 
-export function PreviewView({ data }: Props) {
+export function PreviewView({ sandboxUrl }: Props) {
   const [copied, setCopied] = useState(false);
   const [fragmentKey, setFragmentKey] = useState(0);
   const [device, setDevice] = useState<DeviceId>("desktop");
@@ -44,8 +47,8 @@ export function PreviewView({ data }: Props) {
   };
 
   const handleCopy = () => {
-    if (!data.sandboxUrl) return;
-    navigator.clipboard.writeText(data.sandboxUrl);
+    if (!sandboxUrl) return;
+    navigator.clipboard.writeText(sandboxUrl);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   };
@@ -66,10 +69,10 @@ export function PreviewView({ data }: Props) {
             size="sm"
             variant="outline"
             onClick={handleCopy}
-            disabled={!data.sandboxUrl || copied}
+            disabled={!sandboxUrl || copied}
             className="flex-1 justify-start text-start font-normal"
           >
-            <span className="truncate">{data.sandboxUrl}</span>
+            <span className="truncate">{sandboxUrl}</span>
           </Button>
         </Hint>
 
@@ -97,11 +100,11 @@ export function PreviewView({ data }: Props) {
         <Hint text="Open in a new tab" side="bottom" align="start">
           <Button
             size="sm"
-            disabled={!data.sandboxUrl}
+            disabled={!sandboxUrl}
             variant="outline"
             onClick={() => {
-              if (!data.sandboxUrl) return;
-              window.open(data.sandboxUrl, "_blank");
+              if (!sandboxUrl) return;
+              window.open(sandboxUrl, "_blank");
             }}
           >
             <ExternalLinkIcon />
@@ -131,7 +134,7 @@ export function PreviewView({ data }: Props) {
           style={active.width === null ? undefined : { maxWidth: active.width }}
           sandbox="allow-forms allow-scripts allow-same-origin"
           title={`Project preview (${active.label.toLowerCase()})`}
-          src={data.sandboxUrl ?? ""}
+          src={sandboxUrl ?? ""}
         />
       </div>
     </div>

@@ -47,6 +47,11 @@ model Project {
   // liveFiles at the start of each run.
   liveProgress String?
 
+  // Where the sandbox for the running build is served. A Fragment carries this
+  // once the run finishes, but the Preview tab has nothing to show until then -
+  // even though the site is already up and reloading as files are written.
+  liveSandboxUrl String?
+
   messages Message[]
 }
 

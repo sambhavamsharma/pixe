@@ -80,7 +80,8 @@ export const ProjectScalarFieldEnum = {
   createdAt: 'createdAt',
   updatedAt: 'updatedAt',
   liveFiles: 'liveFiles',
-  liveProgress: 'liveProgress'
+  liveProgress: 'liveProgress',
+  liveSandboxUrl: 'liveSandboxUrl'
 } as const
 
 export type ProjectScalarFieldEnum = (typeof ProjectScalarFieldEnum)[keyof typeof ProjectScalarFieldEnum]

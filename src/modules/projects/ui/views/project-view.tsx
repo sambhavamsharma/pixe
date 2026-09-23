@@ -85,6 +85,13 @@ export const ProjectView = ({ projectId }: Props) => {
     const filesToShow = fragmentFiles ?? liveFiles;
     const showingLive = !fragmentFiles && Object.keys(liveFiles).length > 0;
 
+    /*
+     * The sandbox is already serving the page while the run is going - it
+     * reloads as each file lands - so the preview does not have to wait for the
+     * fragment that only appears when the whole run finishes.
+     */
+    const previewUrl = activeFragment?.sandboxUrl ?? live?.sandboxUrl ?? null;
+
     /**
      * The collapse toggle belongs at the top-left corner of the window, next to
      * what it collapses. It used to sit in the preview pane's header, halfway
@@ -196,12 +203,17 @@ export const ProjectView = ({ projectId }: Props) => {
                         </div>
                     </div>
                     <TabsContent value="diff" className="min-h-0 flex-1">
-                        {!!activeFragment &&
-                            (isWebsite ? (
-                                <PreviewView data={activeFragment} />
+                        {isWebsite ? (
+                            previewUrl ? (
+                                <PreviewView sandboxUrl={previewUrl} />
                             ) : (
-                                <ChangeView data={activeFragment} />
-                            ))}
+                                <p className="p-4 text-sm text-muted-foreground">
+                                    The preview appears once the sandbox is serving.
+                                </p>
+                            )
+                        ) : (
+                            !!activeFragment && <ChangeView data={activeFragment} />
+                        )}
                     </TabsContent>
                     <TabsContent value="code" className="min-h-0 flex-1">
                         {Object.keys(filesToShow).length > 0 ? (

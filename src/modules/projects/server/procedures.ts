@@ -114,7 +114,7 @@ export const projectsRouter = createTRPCRouter({
     .query(async ({ input, ctx }) => {
         const project = await prisma.project.findUnique({
             where: { id: input.projectId, userId: ctx.auth.userId },
-            select: { liveFiles: true, liveProgress: true },
+            select: { liveFiles: true, liveProgress: true, liveSandboxUrl: true },
         });
 
         let files: Record<string, string> = {};
@@ -161,7 +161,7 @@ export const projectsRouter = createTRPCRouter({
             }
         }
 
-        return { files, progress };
+        return { files, progress, sandboxUrl: project?.liveSandboxUrl ?? null };
     }),
     activity: protectedProcedure
         .input(z.object({ projectId: z.string().min(1) }))

@@ -23,7 +23,12 @@ import {
 } from "@/prompt-website";
 import prisma from "@/lib/db";
 import { checkFileContent } from "@/lib/file-content";
-import { readLiveFiles, recordLiveFile, recordProgress } from "@/lib/run-context";
+import {
+  readLiveFiles,
+  recordLiveFile,
+  recordProgress,
+  recordSandboxUrl,
+} from "@/lib/run-context";
 import {
   PROVIDER_INFO,
   resolveProviderConfig,
@@ -202,6 +207,10 @@ export async function runWebsiteTask(input: {
 
     const sandboxId = await step.run("get-sandbox-id", async () => {
       const sandbox = await createSandbox();
+      // Recorded now rather than at the end of the run: the sandbox is already
+      // serving, and it hot-reloads as files land, so the Preview tab can show
+      // the site being built instead of staying blank until everything is done.
+      await recordSandboxUrl(input.projectId, getSandboxUrl(sandbox));
       await logActivity(input.projectId, "setup", "Sandbox ready");
       return sandbox.sandboxId;
     });
@@ -474,6 +483,10 @@ stderr: ${buffers.stderr}`,
       parameters: z.object({}),
       handler: async (_args, { step, network }: Tool.Options<AgentState>) => {
         return await withStep(step, "verifyApp", async () => {
+          // Announced before it runs, not after. A type-check plus a render
+          // check takes a couple of minutes, and logging only the result left
+          // the feed silent throughout - which reads as the run having died.
+          await logActivity(input.projectId, "verify", "Running checks");
           const { passed, report } = await runVerification();
           network.state.data.buildPassed = passed;
           await logActivity(
@@ -582,7 +595,9 @@ stderr: ${buffers.stderr}`,
         const data = network.state.data;
 
         // The router runs once per turn, so it is where a turn is countable.
-        turn += 1;
+        // Clamped: the router can be entered once more than the ceiling as
+        // the loop unwinds, and "Turn 21 of 20" reads like a bug.
+        turn = Math.min(turn + 1, AGENT_MAX_ITER);
         await recordProgress(input.projectId, turn, AGENT_MAX_ITER);
 
         const announce = async (phase: string, label: string) => {
