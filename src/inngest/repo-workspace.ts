@@ -592,3 +592,204 @@ export async function pushBranch(
     await fs.rm(askpass, { force: true });
   }
 }
+
+/**
+ * The repository's own checks, and whether they were already failing.
+ *
+ * A change must not be blamed for a check that was broken before anyone
+ * touched the repository. Real repositories are full of these - a lint config
+ * that a newer ESLint rejects, a test that needs a service nobody is running,
+ * a build that only works on CI - and without a baseline every one of them
+ * makes every change look like a regression.
+ *
+ * So the pristine checkout is measured once, stored next to the checkout, and
+ * a later failure is only counted against the change if that same command was
+ * passing to begin with.
+ */
+export interface CheckOutcome {
+  command: string;
+  passed: boolean;
+  output: string;
+}
+
+const BASELINE_FILE = "pixe-baseline.json";
+
+const baselinePath = (ws: RepoWorkspace) =>
+  path.join(ws.dir, ".git", BASELINE_FILE);
+
+/** What this repository uses to check itself, in the order worth running. */
+export async function detectCheckCommands(
+  ws: RepoWorkspace
+): Promise<string[]> {
+  const commands: string[] = [];
+
+  try {
+    const pkg = JSON.parse(await readRepoFile(ws, "package.json"));
+    const scripts: Record<string, string> = pkg.scripts ?? {};
+    if (scripts.test && !/no test specified/i.test(scripts.test)) {
+      commands.push("npm test --silent");
+    }
+    if (scripts.lint) commands.push("npm run lint --silent");
+    if (scripts.typecheck) commands.push("npm run typecheck --silent");
+    if (!commands.length && scripts.build) {
+      commands.push("npm run build --silent");
+    }
+  } catch {
+    // not a node project
+  }
+
+  if (!commands.length) {
+    const hasPy = await Promise.all(
+      ["pyproject.toml", "pytest.ini", "tox.ini", "setup.cfg"].map((f) =>
+        fs
+          .access(resolveInRepo(ws, f))
+          .then(() => true)
+          .catch(() => false)
+      )
+    );
+    if (hasPy.some(Boolean)) commands.push("pytest -q");
+  }
+
+  return commands;
+}
+
+/** Install dependencies if a node script is about to need them. */
+async function ensureDependencies(
+  ws: RepoWorkspace,
+  commands: string[]
+): Promise<void> {
+  if (!commands.some((c) => c.startsWith("npm"))) return;
+
+  const installed = await fs
+    .access(resolveInRepo(ws, "node_modules"))
+    .then(() => true)
+    .catch(() => false);
+  if (installed) return;
+
+  const lock = await fs
+    .access(resolveInRepo(ws, "package-lock.json"))
+    .then(() => true)
+    .catch(() => false);
+  await run(ws, lock ? "npm ci" : "npm install", { timeoutMs: 600_000 });
+}
+
+export async function runCheckCommands(
+  ws: RepoWorkspace,
+  commands: string[]
+): Promise<CheckOutcome[]> {
+  await ensureDependencies(ws, commands);
+
+  const outcomes: CheckOutcome[] = [];
+  for (const command of commands) {
+    const res = await run(ws, command, { timeoutMs: 600_000 });
+    outcomes.push({
+      command,
+      passed: res.exitCode === 0,
+      output:
+        `exit code: ${res.exitCode}` +
+        (res.stdout.trim() ? `\nstdout:\n${res.stdout.trim()}` : "") +
+        (res.stderr.trim() ? `\nstderr:\n${res.stderr.trim()}` : ""),
+    });
+  }
+  return outcomes;
+}
+
+/** Commands that were already failing before this project touched anything. */
+export async function readBaseline(
+  ws: RepoWorkspace
+): Promise<Record<string, boolean> | null> {
+  try {
+    return JSON.parse(await fs.readFile(baselinePath(ws), "utf8"));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Measure the pristine checkout, once.
+ *
+ * Only ever run on a clean tree - measuring a tree that already carries a
+ * change would bake that change into the baseline and defeat the point. Stored
+ * inside .git so it travels with the checkout and never appears in a diff.
+ */
+export async function ensureBaseline(
+  ws: RepoWorkspace
+): Promise<Record<string, boolean> | null> {
+  const existing = await readBaseline(ws);
+  if (existing) return existing;
+
+  if (!(await isClean(ws))) return null;
+
+  /*
+   * And nothing of ours committed yet, or the "pristine" measurement would
+   * include our own earlier changes and quietly excuse anything they broke.
+   * A workspace that is already past that point simply gets no baseline, and
+   * behaves as it did before - strict, occasionally unfair, never wrong in
+   * the dangerous direction.
+   */
+  const ahead = await run(ws, `git rev-list --count ${JSON.stringify(ws.baseBranch)}..HEAD`);
+  if (ahead.exitCode !== 0 || ahead.stdout.trim() !== "0") return null;
+
+  const commands = await detectCheckCommands(ws);
+  if (!commands.length) {
+    await fs.writeFile(baselinePath(ws), "{}", "utf8");
+    return {};
+  }
+
+  const outcomes = await runCheckCommands(ws, commands);
+  const baseline: Record<string, boolean> = {};
+  for (const o of outcomes) baseline[o.command] = o.passed;
+
+  await fs.writeFile(baselinePath(ws), JSON.stringify(baseline), "utf8");
+  return baseline;
+}
+
+/**
+ * Turn raw check results into a verdict, given what was already broken.
+ *
+ * Separated from running them so the rule itself can be tested: a failure
+ * only counts against the change when that same command was passing on the
+ * pristine checkout.
+ */
+export function summariseChecks(
+  outcomes: CheckOutcome[],
+  baseline: Record<string, boolean>
+): { passed: boolean; preExisting: number; report: string } {
+  const sections: string[] = [];
+  let passed = true;
+  let preExisting = 0;
+
+  for (const outcome of outcomes) {
+    if (outcome.passed) {
+      sections.push(`$ ${outcome.command}\npassed`);
+      continue;
+    }
+
+    if (baseline[outcome.command] === false) {
+      preExisting++;
+      sections.push(
+        `$ ${outcome.command}\n` +
+          "[already failing before this change — not caused by it, and not " +
+          "something you need to fix]\n" +
+          truncate(outcome.output, 1_200)
+      );
+      continue;
+    }
+
+    passed = false;
+    sections.push(`$ ${outcome.command}\n${outcome.output}`);
+  }
+
+  const heading = passed
+    ? preExisting
+      ? `CHECKS PASSED — ${preExisting} check(s) were already failing before ` +
+        `this change and were ignored`
+      : "CHECKS PASSED"
+    : "CHECKS FAILED";
+
+  return {
+    passed,
+    preExisting,
+    report: heading + "\n\n" + truncate(sections.join("\n\n"), 8_000),
+  };
+}

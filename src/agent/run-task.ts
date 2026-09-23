@@ -15,8 +15,12 @@ import {
   getDiff,
   commitAll,
   openRepoWorkspace,
+  detectCheckCommands,
+  ensureBaseline,
+  readBaseline,
   readRepoFile,
-  resolveInRepo,
+  runCheckCommands,
+  summariseChecks,
   pushBranch,
   run,
   runIntegrationChecks,
@@ -39,7 +43,6 @@ import { clearCancel, isCancelled, recordProgress } from "@/lib/run-context";
 import {
   resolveProviderConfig,
 } from "@/lib/providers";
-import fs from "node:fs/promises";
 
 interface AgentState {
   findings?: string;
@@ -525,78 +528,33 @@ export async function runAgentTask(input: {
       ws: RepoWorkspace,
       command?: string
     ): Promise<{ passed: boolean; report: string }> => {
-    const commands: string[] = [];
-    if (command) {
-      commands.push(command);
-    } else {
-      try {
-        const pkg = JSON.parse(await readRepoFile(ws, "package.json"));
-        const scripts: Record<string, string> = pkg.scripts ?? {};
-        if (scripts.test && !/no test specified/i.test(scripts.test)) {
-          commands.push("npm test --silent");
-        }
-        if (scripts.lint) commands.push("npm run lint --silent");
-        if (scripts.typecheck) commands.push("npm run typecheck --silent");
-        if (!commands.length && scripts.build) {
-          commands.push("npm run build --silent");
-        }
-      } catch {
-        // not a node project
-      }
+      const commands = command ? [command] : await detectCheckCommands(ws);
 
       if (!commands.length) {
-        const hasPy = await Promise.all(
-          ["pyproject.toml", "pytest.ini", "tox.ini", "setup.cfg"].map(
-            (f) =>
-              fs
-                .access(resolveInRepo(ws, f))
-                .then(() => true)
-                .catch(() => false)
-          )
-        );
-        if (hasPy.some(Boolean)) commands.push("pytest -q");
+        return {
+          passed: true,
+          report:
+            "No test/lint/build commands were found in this repository, so " +
+            "there is nothing to run. Make sure your change is correct by " +
+            "reading the code carefully.",
+        };
       }
-    }
 
-    if (!commands.length) {
-      return {
-        passed: true,
-        report:
-          "No test/lint/build commands were found in this repository, so there is nothing to run. Make sure your change is correct by reading the code carefully.",
-      };
-    }
+      const outcomes = await runCheckCommands(ws, commands);
 
-    // Node projects need dependencies before their scripts will run.
-    if (commands.some((c) => c.startsWith("npm"))) {
-      const installed = await fs
-        .access(resolveInRepo(ws, "node_modules"))
-        .then(() => true)
-        .catch(() => false);
-      if (!installed) {
-        const lock = await fs
-          .access(resolveInRepo(ws, "package-lock.json"))
-          .then(() => true)
-          .catch(() => false);
-        await run(ws, lock ? "npm ci" : "npm install", {
-          timeoutMs: 600_000,
-        });
-      }
-    }
-
-    const sections: string[] = [];
-    let passed = true;
-    for (const cmd of commands) {
-      const res = await run(ws, cmd, { timeoutMs: 600_000 });
-      if (res.exitCode !== 0) passed = false;
-      sections.push(`$ ${cmd}\n${formatResult(res)}`);
-    }
-
-    return {
-      passed,
-      report:
-        (passed ? "CHECKS PASSED\n\n" : "CHECKS FAILED\n\n") +
-        truncate(sections.join("\n\n"), 8_000),
-    };
+      /*
+       * A check that was already failing is not this change's fault.
+       *
+       * The repository being worked on had a lint config a newer ESLint
+       * refuses to load - broken before anyone touched it - and every change
+       * was rejected with "the repository's checks are failing after the
+       * change". Blaming an agent for a repository's own state burns its
+       * remaining turns fixing something it did not break, then fails the run
+       * for it anyway.
+       */
+      const baseline = (await readBaseline(ws)) ?? {};
+      const { passed, report } = summariseChecks(outcomes, baseline);
+      return { passed, report };
     };
 
     const runChecksTool = createTool({
@@ -684,6 +642,39 @@ export async function runAgentTask(input: {
         return outcome?.report ?? "verifyIntegration produced no output.";
       },
     });
+
+    /*
+     * Measure the repository's own checks before any agent runs.
+     *
+     * Only happens once per checkout, on a clean tree, and the result is
+     * stored inside .git. It costs one extra run of the test suite on a fresh
+     * clone and saves every change after that from being blamed for a failure
+     * that was already there.
+     */
+    const baselineChecks = async () => {
+      const ws = await getWs();
+      if (await readBaseline(ws)) return;
+
+      await logActivity(
+        projectId,
+        "explore",
+        "Checking the repository's starting state"
+      );
+      const result = await ensureBaseline(ws);
+      if (!result) return;
+
+      const broken = Object.entries(result)
+        .filter(([, ok]) => !ok)
+        .map(([cmd]) => cmd);
+      if (broken.length) {
+        await logActivity(
+          projectId,
+          "explore",
+          "Some checks already fail",
+          broken.join(", ")
+        );
+      }
+    };
 
     // --- Agents -------------------------------------------------------------
 
@@ -868,6 +859,7 @@ export async function runAgentTask(input: {
       // unavailable in here, so agent-kit executes inference and tools directly
       // instead of registering colliding step IDs — which under Inngest v4 was
       // replaying memoized inference and silently dropping every tool call.
+      await baselineChecks();
       result = await network.run(event.data.value, { state });
     } catch (e) {
       const raw = (e as Error)?.message ?? String(e);
