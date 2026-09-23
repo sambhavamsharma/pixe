@@ -63,6 +63,19 @@ export const MAX_TOKENS_CAP = Number(process.env.AGENT_MAX_TOKENS ?? 8192);
 const usesCompletionTokens = (baseUrl: string): boolean =>
   /api\.openai\.com/i.test(baseUrl);
 
+/**
+ * Models that accept only their default temperature.
+ *
+ * OpenAI's reasoning families refuse any other value outright - "Unsupported
+ * value: 'temperature' does not support 0.7 with this model. Only the default
+ * (1) value is supported" - so the parameter has to be left off rather than set
+ * to something agreeable. Sampling is not ours to choose for these.
+ */
+const FIXED_TEMPERATURE = /(^|\/)(o[1-9]|gpt-5)/i;
+
+const allowsTemperature = (baseUrl: string, modelId: string): boolean =>
+  !(usesCompletionTokens(baseUrl) && FIXED_TEMPERATURE.test(modelId));
+
 const budgetFor = (modelId: string, maxTokens: number): number => {
   const wanted = THINKING_MODELS.test(modelId)
     ? Math.max(maxTokens, THINKING_MIN_TOKENS)
@@ -109,7 +122,7 @@ export const makeModelFactory = (
       // particular does NOT accept OpenAI's newer max_completion_tokens, which
       // is all the SDK types expose — hence the cast.
       defaultParameters: {
-        temperature,
+        ...(allowsTemperature(config.baseUrl, modelId) ? { temperature } : {}),
         ...(usesCompletionTokens(config.baseUrl)
           ? { max_completion_tokens: max_tokens }
           : { max_tokens }),

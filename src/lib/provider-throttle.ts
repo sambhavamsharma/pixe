@@ -47,6 +47,45 @@ const affordableTokens = (body: string): number | null => {
   return Number.isFinite(n) && n > 0 ? n : null;
 };
 
+/**
+ * The parameter a provider is complaining about, if it named one.
+ *
+ * Covers both shapes OpenAI uses:
+ *   "Unsupported parameter: 'max_tokens' is not supported with this model."
+ *   "Unsupported value: 'temperature' does not support 0.7 with this model."
+ */
+const refusedParameter = (body: string): string | null =>
+  /unsupported (?:parameter|value): '([a-z_]+)'/i.exec(body)?.[1] ?? null;
+
+/**
+ * Drops or renames a parameter a provider has just rejected, so the same call
+ * can be made again without it.
+ *
+ * A safety net rather than the main path - model.ts already leaves these off
+ * for the endpoints known to refuse them. This catches the ones we have not
+ * met yet, at the cost of one extra round trip the first time.
+ */
+const withoutParameter = (
+  init: RequestInit | undefined,
+  name: string,
+): RequestInit | null => {
+  if (typeof init?.body !== "string") return null;
+  try {
+    const parsed = JSON.parse(init.body) as Record<string, unknown>;
+    if (!(name in parsed)) return null;
+
+    if (name === "max_tokens") {
+      // Not unsupported so much as renamed, on newer OpenAI models.
+      parsed.max_completion_tokens = parsed.max_tokens;
+    }
+    delete parsed[name];
+
+    return { ...init, body: JSON.stringify(parsed) };
+  } catch {
+    return null;
+  }
+};
+
 /** Returns a copy of the init with max_tokens lowered, or null if it cannot. */
 const withSmallerBudget = (
   init: RequestInit | undefined,
@@ -151,6 +190,7 @@ export function installProviderThrottle(): void {
     return paced(async () => {
       let attempt = 0;
       let shrunk = false;
+      const dropped = new Set<string>();
       let currentInit = init;
 
       for (;;) {
@@ -186,6 +226,21 @@ export function installProviderThrottle(): void {
            * has just told us what it can cover. Shrink and retry once, which
            * turns an outright failure into a working (shorter) request.
            */
+          // A parameter this model will not take. Retry without it.
+          const refused = refusedParameter(body);
+          if (refused && !dropped.has(refused)) {
+            const cleaned = withoutParameter(currentInit, refused);
+            if (cleaned) {
+              dropped.add(refused);
+              currentInit = cleaned;
+              void noteActivity(
+                "retry",
+                `Model refused "${refused}" — retrying without it`,
+              );
+              continue;
+            }
+          }
+
           const affordable = affordableTokens(body);
           if (affordable && !shrunk) {
             const smaller = withSmallerBudget(currentInit, affordable);
