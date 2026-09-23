@@ -66,6 +66,7 @@ interface AgentState {
   // entire iteration budget, so each phase gives up and moves on.
   exploreTries: number;
   planTries: number;
+  editTries?: number;
 }
 
 /** After this many attempts, accept an agent's raw output for its phase. */
@@ -77,6 +78,16 @@ interface AgentState {
  * in this many is not going to.
  */
 const INTEGRATION_ATTEMPT_LIMIT = 8;
+
+/**
+ * Turns the editor gets to produce a <task_summary>.
+ *
+ * Generous, since a real change is read-edit-check-fix several times over, but
+ * far short of the whole budget - an agent that has not finished in this many
+ * is stuck, and forty turns of being stuck costs money and tells nobody
+ * anything.
+ */
+const EDIT_ATTEMPT_LIMIT = 14;
 
 const PHASE_ATTEMPT_LIMIT = 2;
 
@@ -738,8 +749,12 @@ export async function runAgentTask(input: {
       lifecycle: {
         onResponse: async ({ result, network }) => {
           const text = lastAssistantTextMessageContent(result);
-          if (text && network && text.includes("<task_summary>")) {
-            network.state.data.summary = text;
+          if (network) {
+            network.state.data.editTries =
+              (network.state.data.editTries ?? 0) + 1;
+            if (text && text.includes("<task_summary>")) {
+              network.state.data.summary = text;
+            }
           }
           return result;
         },
@@ -824,9 +839,15 @@ export async function runAgentTask(input: {
           return planAgent;
         }
 
-        // A summary only counts once the repo's own checks are green and
-        // something was actually changed.
-        if (!d.summary) {
+        /*
+         * A summary only counts once the repo's own checks are green and
+         * something was actually changed. Bounded, because an agent that
+         * never prints the tag would otherwise hold the loop until the
+         * ceiling: asked only to "make a new branch named fruity" - which
+         * needs no file edit at all - one spent all forty turns looking for
+         * something to change and finished with nothing to show.
+         */
+        if (!d.summary && (d.editTries ?? 0) < EDIT_ATTEMPT_LIMIT) {
           await announce("edit", "Making the changes");
           return editAgent;
         }
@@ -973,10 +994,12 @@ export async function runAgentTask(input: {
       !integration.passed;
 
     const errorMessage = !summary
-      ? `The agent reached the "${lastPhase}" stage but stopped after ${AGENT_MAX_ITER} turns without finishing` +
-        (change.fileCount === 0
-          ? " and changed no files."
-          : ` (it changed ${change.fileCount} file(s)).`) +
+      ? `The agent reached the "${lastPhase}" stage and stopped without saying it had finished` +
+        (change.fileCount === 0 && repoOps === 0
+          ? ", and changed nothing."
+          : change.fileCount === 0
+            ? ` (it ran ${repoOps} git operation(s) but changed no files).`
+            : ` (it changed ${change.fileCount} file(s)).`) +
         " The step-by-step trace above shows how far it got." +
         " Editing an existing repository is demanding; small models often read the" +
         " code but fail to produce a valid edit. Try a larger model in Settings."

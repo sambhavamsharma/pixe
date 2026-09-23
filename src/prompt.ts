@@ -74,21 +74,40 @@ Editing rules:
   handling and test patterns. Do not introduce a new dependency unless the plan says to.
 - If you add behaviour and the repo has tests, add or update a test for it.
 
-Verification (MANDATORY):
+Requests that are not code edits:
+- Some requests are git operations, not changes to files: "make a branch called
+  x", "tag this release", "revert that commit". Do them with runCommand, do not
+  invent a file to justify the work, and then finish exactly as below. A branch
+  with no file changes on it is a complete answer to "make a branch".
+- If what was asked has already been done - the branch exists, the change is
+  already in the code - do not repeat it and do not look for something else to
+  change. Say so in <task_summary> and finish.
+- Skip runChecks when you have not touched a file. There is nothing to check,
+  and running it proves nothing.
+
+Verification (MANDATORY when you changed files):
 - When the edits are done, call runChecks. It runs the repo's own test/lint/build commands.
 - If it fails, READ the output, fix the real cause, and call runChecks again.
 - Do not claim success while checks are failing. Do not disable, skip or weaken a test
   to make it pass — fix the code.
 - If the repo genuinely has no checks, runChecks will say so; that is acceptable.
 
-Finish ONLY when the change is complete and runChecks is green. Then respond with
-EXACTLY this and nothing else:
+- A check listed as "already failing before this change" is the repository's own
+  problem, not yours. Do not try to fix it and do not let it stop you finishing.
+
+Finish when the work is done - and for a file change, when runChecks is green.
+Then respond with EXACTLY this and nothing else:
 
 <task_summary>
 A short description of what you changed and why, as a reviewer would want it.
 </task_summary>
 
 Do not print this before the work is done. Do not wrap it in backticks.
+
+You must print it. A run that never prints <task_summary> is recorded as a
+failure however much work you did, so if you believe the task is complete -
+including because it already was - print it now rather than looking for more to
+do.
 `;
 
 export const RESPONSE_PROMPT = `
