@@ -247,17 +247,30 @@ const CSS = `
   box-shadow: 0 calc(2 * var(--u)) calc(8 * var(--u)) rgba(0, 0, 0, .08);
 }
 
-/* Settings sits next to the avatar, where a full-size CTA reads as too loud. */
-.ghost-btn.sm {
-  height: calc(30 * var(--u));
-  padding: 0 calc(12 * var(--u));
-  border-radius: calc(9 * var(--u));
-  font-size: calc(12 * var(--u));
-  font-weight: var(--w-label);
+/*
+ * Settings sits next to the avatar, so it is a round icon at the avatar's
+ * size. A pill reading "Settings" was wider than everything else in the nav
+ * and pulled the eye to the least important control there.
+ */
+.icon-btn {
+  display: grid; place-items: center;
+  width: calc(34 * var(--u)); height: calc(34 * var(--u));
+  border: 0; border-radius: 50%; padding: 0;
+  cursor: pointer;
+  color: var(--ink);
+  background: #ffffff;
+  box-shadow: 0 calc(2 * var(--u)) calc(8 * var(--u)) rgba(0, 0, 0, .08);
+  transition: box-shadow .15s ease, transform .15s ease;
 }
+.icon-btn svg {
+  width: calc(17 * var(--u)); height: calc(17 * var(--u));
+  display: block;
+}
+.icon-btn:hover { box-shadow: 0 calc(4 * var(--u)) calc(16 * var(--u)) rgba(0, 0, 0, .14) }
+.icon-btn:active { transform: translateY(1px) }
+.icon-btn:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px }
 
 .cta span, .ghost-btn span { transform: translateY(calc(var(--cta-dy) * var(--u))) }
-.ghost-btn.sm span { transform: none }
 
 .cta:hover { filter: brightness(1.16) }
 .ghost-btn:hover { box-shadow: 0 calc(4 * var(--u)) calc(16 * var(--u)) rgba(0, 0, 0, .12) }
@@ -865,7 +878,8 @@ const CSS = `
     font-size: clamp(12px, 1.4vw, 15.7px);
   }
   .cta { min-width: 0 }
-  .ghost-btn.sm { height: clamp(28px, 3.4vh, 32px); padding: 0 10px; font-size: clamp(11px, 1.2vw, 12.5px) }
+  .icon-btn { width: clamp(28px, 3.4vh, 32px); height: clamp(28px, 3.4vh, 32px) }
+  .icon-btn svg { width: 15px; height: 15px }
 
   .h1 { font-size: clamp(27px, 4.3vw, 44px); line-height: 1.12 }
 

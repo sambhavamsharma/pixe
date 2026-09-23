@@ -97,6 +97,10 @@ Additional Guidelines:
 - Follow React best practices: semantic HTML, ARIA where needed, clean useState/useEffect usage
 - Use only static/local data (no external APIs)
 - Responsive and accessible by default
+- An image the user attached is already saved into the site and served from
+  /uploads/<name>. Use that path verbatim in a plain <img src="/uploads/...">.
+  It is a real file in public/ — never rewrite it to an http:// address, and
+  never substitute a stock photo for one the user gave you.
 - Photography: use https://picsum.photos/seed/<word>/<w>/<h> with a plain <img>
   (e.g. https://picsum.photos/seed/burger/1200/800). The seed makes it stable,
   so the same URL always returns the same picture. NEVER hand-write an
@@ -344,7 +348,8 @@ Rules:
   sections with py-20 breathing room, hover states on links and buttons. Do not
   centre everything, do not use purple gradients, do not leave it on white.
 - Photos: https://picsum.photos/seed/<word>/1200/800 in a plain <img>. Never
-  invent an unsplash.com URL — made-up IDs 404.
+  invent an unsplash.com URL — made-up IDs 404. An image the user attached is
+  already saved at /uploads/<name>; use that path exactly.
 
 When every file is written and the page is complete, reply with exactly:
 <task_summary>one sentence describing what you built</task_summary>

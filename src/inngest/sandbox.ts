@@ -33,6 +33,8 @@ export interface PixeSandbox {
   getHost(port: number): string;
   files: {
     write(filePath: string, content: string): Promise<unknown>;
+    /** For images and anything else a string write would corrupt. */
+    writeBinary(filePath: string, content: Uint8Array): Promise<unknown>;
     read(filePath: string): Promise<string>;
   };
   commands: {
@@ -359,6 +361,11 @@ class LocalSandbox implements PixeSandbox {
       const abs = resolveLocalPath(filePath);
       await fs.mkdir(path.dirname(abs), { recursive: true });
       await fs.writeFile(abs, content, "utf8");
+    },
+    writeBinary: async (filePath: string, content: Uint8Array) => {
+      const abs = resolveLocalPath(filePath);
+      await fs.mkdir(path.dirname(abs), { recursive: true });
+      await fs.writeFile(abs, content);
     },
     read: async (filePath: string) => {
       const abs = resolveLocalPath(filePath);

@@ -27,6 +27,7 @@ import {
   checkFileContent,
   localImportSpecifiers,
 } from "@/lib/file-content";
+import { attachmentNote, stageAttachments } from "@/lib/attachment-assets";
 import {
   readLiveFiles,
   recordLiveFile,
@@ -157,6 +158,12 @@ const missingLocalImports = async (
 
   return missing;
 };
+
+/** The string body of a message, when it has one (a tool call does not). */
+const textBody = (message: Message): string | null =>
+  "content" in message && typeof message.content === "string"
+    ? message.content
+    : null;
 
 const parseAgentOutput = (value: Message) => {
   const output = (value as any)[0];
@@ -316,6 +323,52 @@ export async function runWebsiteTask(input: {
     });
     const carriedPaths = Object.keys(carriedFiles);
 
+    /*
+     * A follow-up, not a fresh build.
+     *
+     * Asking to swap one image was replanning the site and then running the
+     * design pass over all of it - minutes of work, and a rewrite of files
+     * nobody asked about. If a build already finished here, the job is to
+     * change the thing that was asked for and nothing else.
+     */
+    const hasFinishedBuild = await step.run("check-previous-build", async () => {
+      const count = await prisma.fragment.count({
+        where: { message: { projectId: input.projectId } },
+      });
+      return count > 0;
+    });
+    const isFollowUp = hasFinishedBuild && carriedPaths.length > 0;
+
+    /*
+     * Attached images, copied into the site and referred to by the path they
+     * land at. Previous messages are rewritten too, so an image attached
+     * earlier in the conversation still resolves.
+     */
+    const { value: promptValue, previousMessages: rewrittenMessages, note } =
+      await step.run("stage-attachments", async () => {
+        const sandbox = await getSandbox(sandboxId);
+        const texts = [
+          input.value,
+          ...previousMessages.map((m) => textBody(m) ?? ""),
+        ];
+        const { texts: out, staged } = await stageAttachments(sandbox, texts);
+        if (staged.length) {
+          await logActivity(
+            input.projectId,
+            "setup",
+            "Saved attachments",
+            staged.length === 1 ? "1 image" : `${staged.length} images`,
+          );
+        }
+        return {
+          value: out[0],
+          previousMessages: previousMessages.map((m, i) =>
+            textBody(m) === null ? m : { ...m, content: out[i + 1] },
+          ),
+          note: attachmentNote(staged),
+        };
+      });
+
     if (carriedPaths.length) {
       await logActivity(
         input.projectId,
@@ -334,20 +387,38 @@ export async function runWebsiteTask(input: {
       {
         messages: carriedPaths.length
           ? [
-              ...previousMessages,
+              ...rewrittenMessages,
               {
                 type: "text",
                 role: "assistant",
                 content: [
-                  "A previous run was interrupted. These files have been "
-                    + "restored to the sandbox and do not need rewriting unless "
-                    + "they are wrong:",
+                  isFollowUp
+                    ? "This site is already built and working. The user is "
+                      + "asking for a CHANGE, not a rebuild. Read the file that "
+                      + "needs it with readFile, rewrite only that file, and "
+                      + "leave everything else exactly as it is. Do not replan "
+                      + "the site, do not restyle pages you were not asked "
+                      + "about. These files exist:"
+                    : "A previous run was interrupted. These files have been "
+                      + "restored to the sandbox and do not need rewriting "
+                      + "unless they are wrong:",
                   ...carriedPaths.map((f) => `- ${f}`),
-                  "Read one with readFile before changing it, and carry on from there.",
-                ].join("\n"),
+                  isFollowUp
+                    ? "Make the smallest change that does what was asked, then "
+                      + "call verifyApp."
+                    : "Read one with readFile before changing it, and carry on from there.",
+                  note,
+                ]
+                  .filter(Boolean)
+                  .join("\n"),
               } as Message,
             ]
-          : previousMessages,
+          : note
+            ? [
+                ...rewrittenMessages,
+                { type: "text", role: "assistant", content: note } as Message,
+              ]
+            : rewrittenMessages,
       }
     );
 
@@ -753,7 +824,13 @@ stderr: ${buffers.stderr}`,
         };
 
         // 1. Plan first - but never let planning consume the whole budget.
-        if (ENABLE_PLAN_PASS && !data.plan && (data.planTries ?? 0) < PLAN_ATTEMPT_LIMIT) {
+        // A change to a finished site needs no plan; it already has one.
+        if (
+          ENABLE_PLAN_PASS &&
+          !isFollowUp &&
+          !data.plan &&
+          (data.planTries ?? 0) < PLAN_ATTEMPT_LIMIT
+        ) {
           await announce("plan", "Planning the app");
           return planningAgent;
         }
@@ -772,7 +849,8 @@ stderr: ${buffers.stderr}`,
         }
 
         // 3. Design pass — de-AI the look, then self-verify.
-        if (ENABLE_DESIGN_PASS && !data.designDone) {
+        // Nor a redesign: the user asked for one thing to change.
+        if (ENABLE_DESIGN_PASS && !isFollowUp && !data.designDone) {
           await announce("design", "Refining the design");
           return designAgent;
         }
@@ -787,7 +865,7 @@ stderr: ${buffers.stderr}`,
     // that dies silently and a UI that spins forever.
     let result;
     try {
-      result = await network.run(input.value, { state });
+      result = await network.run(promptValue, { state });
     } catch (e) {
       const raw = (e as Error)?.message ?? String(e);
       const status = /status code:\s*(\d+)/.exec(raw)?.[1];
