@@ -54,6 +54,28 @@ async function paced<T>(work: () => Promise<T>): Promise<T> {
   return run as Promise<T>;
 }
 
+/**
+ * Tells a rate limit that will clear from one that will not.
+ *
+ * Providers use 429 for both "too fast, slow down" and "you have used your
+ * allowance for the day". Backing off fixes the first and is pure waste on the
+ * second: four attempts with exponential backoff is half a minute spent to
+ * arrive at the same refusal, repeated on every remaining turn until the
+ * budget is gone.
+ */
+const isExhaustedQuota = (body: string): boolean => {
+  const t = body.toLowerCase();
+  return (
+    t.includes("per-day") ||
+    t.includes("per day") ||
+    t.includes("daily") ||
+    t.includes("quota") ||
+    t.includes("insufficient") ||
+    t.includes("add 10 credits") ||
+    t.includes("upgrade")
+  );
+};
+
 /** Honour Retry-After when the provider sends one, else exponential backoff. */
 function backoffMs(res: Response, attempt: number): number {
   const header = res.headers.get("retry-after");
@@ -123,7 +145,37 @@ export function installProviderThrottle(): void {
 
         // Only a rate limit is worth retrying here; a bad key or an empty
         // balance will not fix itself, and the key pool handles those.
-        if (res.status !== 429 || attempt >= MAX_RETRIES) return res;
+        if (res.status !== 429) return res;
+
+        const body = await res.clone().text();
+
+        // A spent allowance does not come back in sixteen seconds. Fail now,
+        // with something the user can act on, instead of backing off into the
+        // same answer four times.
+        if (isExhaustedQuota(body)) {
+          void noteActivity(
+            "retry",
+            "Rate limited — allowance used up",
+            "Not retrying; this will not clear on its own",
+          );
+          throw new Error(
+            `The model provider's allowance is used up (status code: 429). ` +
+              `Wait for it to reset, add credit, or choose a different model in Settings.`,
+          );
+        }
+
+        /*
+         * Retries exhausted. Throwing ends the run here; returning the 429
+         * instead let the agent start another turn and rate-limit again, which
+         * is how a build reached turn 19 of 20 having written nothing.
+         */
+        if (attempt >= MAX_RETRIES) {
+          throw new Error(
+            `The model provider is rate limiting this request (status code: 429), ` +
+              `and it did not clear after ${MAX_RETRIES} retries. Try again shortly, ` +
+              `raise PROVIDER_MIN_INTERVAL_MS to pace calls further apart, or use a model with a higher limit.`,
+          );
+        }
 
         const wait = backoffMs(res, attempt);
         attempt += 1;

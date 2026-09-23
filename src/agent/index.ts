@@ -7,7 +7,7 @@ import {
 } from "@/lib/key-pool";
 import { resolveProviderConfig } from "@/lib/providers";
 import { installProviderThrottle } from "@/lib/provider-throttle";
-import { clearLiveFiles, withRunContext } from "@/lib/run-context";
+import { clearProgress, withRunContext } from "@/lib/run-context";
 import { runAgentTask } from "./run-task";
 import { runChatTask } from "./run-chat-task";
 import { runWebsiteTask } from "./run-website-task";
@@ -43,9 +43,15 @@ export async function runProjectTask(input: {
   // Pace provider calls and retry rate limits before any model runs.
   installProviderThrottle();
 
-  // Last run's files are not this run's; the Files tab would otherwise open on
-  // stale contents while the new build is still starting.
-  await clearLiveFiles(input.projectId);
+  /*
+   * Deliberately NOT clearing the previous run's files.
+   *
+   * A run that dies on a rate limit has usually written real work first, and
+   * the sandbox still holds it. Wiping the record would both empty the Files
+   * tab the moment you retry and leave the agent rebuilding from nothing.
+   * Progress is reset, since turn counts do not carry over.
+   */
+  await clearProgress(input.projectId);
 
   const project = await prisma.project.findUnique({
     where: { id: input.projectId },

@@ -94,6 +94,37 @@ export async function recordLiveFile(
   }
 }
 
+/**
+ * Files a previous run left behind, so a resumed run can pick them up rather
+ * than starting from an empty sandbox record.
+ */
+export async function readLiveFiles(
+  projectId: string,
+): Promise<Record<string, string>> {
+  try {
+    const project = await prisma.project.findUnique({
+      where: { id: projectId },
+      select: { liveFiles: true },
+    });
+    if (!project?.liveFiles) return {};
+    return JSON.parse(project.liveFiles) as Record<string, string>;
+  } catch {
+    return {};
+  }
+}
+
+/** Resets the turn counter without touching the files. */
+export async function clearProgress(projectId: string): Promise<void> {
+  try {
+    await prisma.project.update({
+      where: { id: projectId },
+      data: { liveProgress: null },
+    });
+  } catch (e) {
+    console.warn("[run-context] write failed:", (e as Error)?.message);
+  }
+}
+
 /** Clears the previous run's files and progress. */
 export async function clearLiveFiles(projectId: string): Promise<void> {
   try {

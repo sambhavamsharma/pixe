@@ -23,7 +23,7 @@ import {
 } from "@/prompt-website";
 import prisma from "@/lib/db";
 import { checkFileContent } from "@/lib/file-content";
-import { recordLiveFile, recordProgress } from "@/lib/run-context";
+import { readLiveFiles, recordLiveFile, recordProgress } from "@/lib/run-context";
 import {
   PROVIDER_INFO,
   resolveProviderConfig,
@@ -216,14 +216,50 @@ export async function runWebsiteTask(input: {
       return formattedMessages.reverse();
     });
 
+    /*
+     * Work the last run left behind.
+     *
+     * The sandbox is persistent, so those files are still on disk - only the
+     * agent's memory of them is gone. Seeding them back means a run resumed
+     * after a rate limit continues from where it stopped instead of rewriting
+     * everything it had already finished.
+     */
+    const carriedFiles = await step.run("carry-previous-files", () =>
+      readLiveFiles(input.projectId),
+    );
+    const carriedPaths = Object.keys(carriedFiles);
+
+    if (carriedPaths.length) {
+      await logActivity(
+        input.projectId,
+        "setup",
+        "Resuming",
+        `${carriedPaths.length} file${carriedPaths.length === 1 ? "" : "s"} already written`,
+      );
+    }
+
     const state = createState<AgentState>(
       {
         summary: "",
-        files: {},
+        files: carriedFiles,
         planTries: 0,
       },
       {
-        messages: previousMessages,
+        messages: carriedPaths.length
+          ? [
+              ...previousMessages,
+              {
+                type: "text",
+                role: "assistant",
+                content: [
+                  "A previous run was interrupted. These files already exist in "
+                    + "the sandbox and do not need rewriting unless they are wrong:",
+                  ...carriedPaths.map((f) => `- ${f}`),
+                  "Read one with readFile before changing it, and carry on from there.",
+                ].join("\n"),
+              } as Message,
+            ]
+          : previousMessages,
       }
     );
 
