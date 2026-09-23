@@ -49,7 +49,19 @@ const SUPPORTS_EFFORT = new Set(["ollama", "openrouter"]);
  * whole run rather than producing a shorter answer. Lower this to match a small
  * balance; it is only a cap, so agents that ask for less are unaffected.
  */
-const MAX_TOKENS_CAP = Number(process.env.AGENT_MAX_TOKENS ?? 8192);
+export const MAX_TOKENS_CAP = Number(process.env.AGENT_MAX_TOKENS ?? 8192);
+
+/**
+ * Which parameter carries the response budget.
+ *
+ * OpenAI's newer models reject max_tokens outright - "Unsupported parameter:
+ * 'max_tokens' is not supported with this model. Use 'max_completion_tokens'
+ * instead" - while OpenRouter, Ollama and Foundry only accept max_tokens. It is
+ * decided by the endpoint rather than the provider id, so a Custom provider
+ * pointed at api.openai.com gets it right too.
+ */
+const usesCompletionTokens = (baseUrl: string): boolean =>
+  /api\.openai\.com/i.test(baseUrl);
 
 const budgetFor = (modelId: string, maxTokens: number): number => {
   const wanted = THINKING_MODELS.test(modelId)
@@ -98,7 +110,9 @@ export const makeModelFactory = (
       // is all the SDK types expose — hence the cast.
       defaultParameters: {
         temperature,
-        max_tokens,
+        ...(usesCompletionTokens(config.baseUrl)
+          ? { max_completion_tokens: max_tokens }
+          : { max_tokens }),
         ...(noThink ? { reasoning_effort: "none" } : {}),
       } as unknown as OpenAiParams,
     });

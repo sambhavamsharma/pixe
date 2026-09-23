@@ -6,7 +6,7 @@ import {
   type Message,
   createState,
 } from "@inngest/agent-kit";
-import { makeModelFactory } from "@/lib/model";
+import { makeModelFactory, MAX_TOKENS_CAP } from "@/lib/model";
 import { getSandbox, lastAssistantTextMessageContent } from "@/inngest/utils";
 import {
   createSandbox,
@@ -176,9 +176,23 @@ export async function runWebsiteTask(input: {
     const model = makeModelFactory({ ...publicConfig, apiKey });
     const { reasoningModel, codingModel, utilityModel } = publicConfig;
 
-    // Small local models need the compact prompt; see below.
+    /*
+     * Which build prompt to use.
+     *
+     * The long one is 3294 tokens and is resent on every single turn, so over a
+     * twenty-turn build it costs more than everything the agent actually writes.
+     * The compact one says the same things in 358.
+     *
+     * This used to be chosen by whether the provider was local, which was only
+     * ever a proxy for "the model is small". The real question is how much room
+     * there is: a tight completion budget means a cost- or credit-constrained
+     * setup, and there the long prompt is the dominant expense. Local providers
+     * still take the compact one regardless, since their context is small.
+     */
     const isLocalProvider =
       PROVIDER_INFO[publicConfig.provider as ProviderId]?.local ?? false;
+    const tightBudget = MAX_TOKENS_CAP <= 4096;
+    const useCompactPrompt = isLocalProvider || tightBudget;
 
     await step.run("start-activity", async () => {
       await prisma.activityEvent.deleteMany({ where: { projectId: input.projectId } });
@@ -516,9 +530,7 @@ stderr: ${buffers.stderr}`,
     const codeAgent = createAgent<AgentState>({
       name: "code-agent",
       description: "An expert coding agent",
-      // Local providers run small models in a small window; the full prompt
-      // alone would fill it. See WEBSITE_BUILD_PROMPT_COMPACT.
-      system: isLocalProvider
+      system: useCompactPrompt
         ? WEBSITE_BUILD_PROMPT_COMPACT
         : WEBSITE_BUILD_PROMPT,
       model: model(codingModel, 0.1),

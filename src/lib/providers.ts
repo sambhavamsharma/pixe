@@ -10,7 +10,7 @@ import { parseKeys, pickKey } from "./key-pool";
  * API, so they only differ by base URL, auth, and model ids.
  */
 
-export const PROVIDERS = ["ollama", "openrouter", "foundry", "anthropic", "custom"] as const;
+export const PROVIDERS = ["ollama", "openrouter", "openai", "foundry", "anthropic", "custom"] as const;
 
 export type ProviderId = (typeof PROVIDERS)[number];
 
@@ -71,6 +71,21 @@ export const PROVIDER_INFO: Record<ProviderId, ProviderInfo> = {
       reasoning: "google/gemini-2.5-flash-lite",
       coding: "google/gemini-2.5-flash-lite",
       utility: "google/gemini-2.5-flash-lite",
+    },
+  },
+  openai: {
+    id: "openai",
+    label: "OpenAI",
+    description: "Models from OpenAI directly. Usage is billed to your OpenAI account.",
+    local: false,
+    needsApiKey: true,
+    defaultBaseUrl: "https://api.openai.com/v1",
+    hint: "Get a key at platform.openai.com/api-keys. Newer models take max_completion_tokens rather than max_tokens; Pixe sends the right one for this endpoint automatically.",
+    recommended: ["gpt-4.1-mini", "gpt-4.1", "gpt-4o-mini", "o4-mini"],
+    defaults: {
+      reasoning: "gpt-4.1-mini",
+      coding: "gpt-4.1-mini",
+      utility: "gpt-4.1-mini",
     },
   },
   foundry: {
@@ -179,6 +194,7 @@ export function resolveProviderConfig(
   const apiKeyEnv: Partial<Record<ProviderId, string | undefined>> = {
     anthropic: env.ANTHROPIC_API_KEY,
     openrouter: env.OPENROUTER_API_KEY,
+    openai: env.OPENAI_API_KEY,
   };
 
   // Prefer the configured pool; fall back to the single key, then env.

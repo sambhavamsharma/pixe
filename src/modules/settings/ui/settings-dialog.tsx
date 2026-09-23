@@ -183,7 +183,22 @@ export const SettingsDialog = ({ trigger }: SettingsDialogProps = {}) => {
               <Label htmlFor="provider">Provider</Label>
               <Select
                 value={form.provider}
-                onValueChange={(value) => set({ provider: value as ProviderId })}
+                onValueChange={(value) => {
+                  const next = value as ProviderId;
+                  /*
+                   * Fill in that provider's endpoint rather than leaving the
+                   * previous one in place. Carrying it over meant picking
+                   * Ollama and keeping a cloud URL, which then failed against
+                   * a model id belonging to the other provider.
+                   *
+                   * It stays editable - self-hosted and proxied setups need
+                   * their own address - the default is just a sane start.
+                   */
+                  set({
+                    provider: next,
+                    baseUrl: PROVIDER_INFO[next].defaultBaseUrl,
+                  });
+                }}
               >
                 <SelectTrigger id="provider" className="w-full">
                   <SelectValue />
