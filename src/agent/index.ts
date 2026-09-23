@@ -7,7 +7,12 @@ import {
 } from "@/lib/key-pool";
 import { resolveProviderConfig } from "@/lib/providers";
 import { installProviderThrottle } from "@/lib/provider-throttle";
-import { clearProgress, withRunContext } from "@/lib/run-context";
+import {
+  clearCancel,
+  clearProgress,
+  isCancelled,
+  withRunContext,
+} from "@/lib/run-context";
 import { runAgentTask } from "./run-task";
 import { runChatTask } from "./run-chat-task";
 import { runWebsiteTask } from "./run-website-task";
@@ -52,6 +57,8 @@ export async function runProjectTask(input: {
    * Progress is reset, since turn counts do not carry over.
    */
   await clearProgress(input.projectId);
+  // A stop request from a previous run must not cancel this one.
+  clearCancel(input.projectId);
 
   const project = await prisma.project.findUnique({
     where: { id: input.projectId },
@@ -74,6 +81,9 @@ export async function runProjectTask(input: {
   let lastResult: unknown;
 
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    // Stopped between key retries, which is where a rate-limited run spends
+    // most of its time and where the button is most likely to be pressed.
+    if (isCancelled(input.projectId)) break;
     // Re-resolve each time so the pool hands us a key that is not resting.
     const { apiKey } = resolveProviderConfig(settings, process.env);
 

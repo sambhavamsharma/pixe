@@ -1,5 +1,6 @@
 import { runProjectTask } from "@/agent";
 import { prisma } from "@/lib/db"
+import { requestCancel } from "@/lib/run-context";
 import { createTRPCRouter, protectedProcedure } from "@/trpc/init"
 import { TRPCError } from "@trpc/server";
 import { generateSlug } from "random-word-slugs"
@@ -179,6 +180,36 @@ export const projectsRouter = createTRPCRouter({
                 orderBy: { createdAt: "asc" },
                 take: 100,
             });
+        }),
+    /**
+     * Ask the run in progress to stop.
+     *
+     * Cooperative rather than forced: the flag is read between turns, so the
+     * loop ends after the current one instead of being killed mid tool call,
+     * which would leave a half-written file or a half-staged index behind.
+     * Whatever has been written stays; nothing is committed or published.
+     */
+    cancel: protectedProcedure
+        .input(z.object({ projectId: z.string().min(1) }))
+        .mutation(async ({ input, ctx }) => {
+            const project = await prisma.project.findFirst({
+                where: { id: input.projectId, userId: ctx.auth.userId },
+                select: { id: true },
+            });
+            if (!project) {
+                throw new TRPCError({ code: "NOT_FOUND", message: "Project not found" });
+            }
+
+            requestCancel(input.projectId);
+            await prisma.activityEvent.create({
+                data: {
+                    projectId: input.projectId,
+                    phase: "done",
+                    label: "Stopping",
+                    detail: "finishing the current step",
+                },
+            });
+            return { ok: true };
         }),
     create: protectedProcedure
         .input(

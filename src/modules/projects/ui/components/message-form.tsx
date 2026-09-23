@@ -8,6 +8,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import TextareaAutosize from "react-textarea-autosize";
 import {
     ArrowUpIcon,
+    SquareIcon,
     FileTextIcon,
     LinkIcon,
     Loader2Icon,
@@ -31,6 +32,8 @@ interface Props {
     projectId: string;
     /** Drives the placeholder, so chat does not ask what you want to build. */
     mode?: string;
+    /** A run is in flight, so the send button becomes a stop button. */
+    isRunning?: boolean;
 }
 
 const formSchema = z.object({
@@ -40,7 +43,7 @@ const formSchema = z.object({
 
 });
 
-export const MessageForm = ({ projectId, mode }: Props) => {
+export const MessageForm = ({ projectId, mode, isRunning }: Props) => {
     const trpc = useTRPC();
     const queryClient = useQueryClient();
 
@@ -81,6 +84,30 @@ export const MessageForm = ({ projectId, mode }: Props) => {
             toast.error(error.message);
         },
     }));
+
+    /*
+     * Stopping is a request, not a kill: the run reads it between turns and
+     * ends after the current one, so the button stays disabled from the click
+     * until the run actually stops rather than pretending it was instant.
+     */
+    const cancelRun = useMutation(
+        trpc.projects.cancel.mutationOptions({
+            onSuccess: () => {
+                setStopping(true);
+                queryClient.invalidateQueries(
+                    trpc.projects.activity.queryOptions({ projectId }),
+                );
+            },
+            onError: (error) => toast.error(error.message),
+        }),
+    );
+
+    const [stopping, setStopping] = useState(false);
+
+    // A new run clears the stopped state, so the button works again next time.
+    useEffect(() => {
+        if (!isRunning) setStopping(false);
+    }, [isRunning]);
 
     const onSubmit = async (values: z.infer<typeof formSchema>) => {
         await createMessage.mutateAsync({
@@ -356,19 +383,37 @@ export const MessageForm = ({ projectId, mode }: Props) => {
                             &nbsp;for a new line
                         </div>
                     </div>
-                    <Button
-                        disabled={isButtonDisabled}
-                        className={cn(
-                            "size-8 rounded-full",
-                            isButtonDisabled && "bg-muted-foreground border"
-                        )}
-                    >
-                        {isPending ? (
-                            <Loader2Icon className="size-4 animate-spin" />
-                        ) : (
-                            <ArrowUpIcon />
-                        )}
-                    </Button>
+                    {isRunning ? (
+                        <Button
+                            type="button"
+                            variant="destructive"
+                            aria-label="Stop the run"
+                            title={stopping ? "Stopping…" : "Stop"}
+                            disabled={stopping || cancelRun.isPending}
+                            onClick={() => cancelRun.mutate({ projectId })}
+                            className="size-8 rounded-full"
+                        >
+                            {stopping || cancelRun.isPending ? (
+                                <Loader2Icon className="size-4 animate-spin" />
+                            ) : (
+                                <SquareIcon className="size-3 fill-current" />
+                            )}
+                        </Button>
+                    ) : (
+                        <Button
+                            disabled={isButtonDisabled}
+                            className={cn(
+                                "size-8 rounded-full",
+                                isButtonDisabled && "bg-muted-foreground border"
+                            )}
+                        >
+                            {isPending ? (
+                                <Loader2Icon className="size-4 animate-spin" />
+                            ) : (
+                                <ArrowUpIcon />
+                            )}
+                        </Button>
+                    )}
                 </div>
             </form>
 

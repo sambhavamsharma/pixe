@@ -35,7 +35,7 @@ import {
 import prisma from "@/lib/db";
 import { checkFileContent } from "@/lib/file-content";
 import { toolParams } from "@/lib/tool-schema";
-import { recordProgress } from "@/lib/run-context";
+import { clearCancel, isCancelled, recordProgress } from "@/lib/run-context";
 import {
   resolveProviderConfig,
 } from "@/lib/providers";
@@ -52,6 +52,11 @@ interface AgentState {
   integrationOutput?: string;
   integrationTries?: number;
   edits: number;
+  /**
+   * Git operations the agent performed that changed the repository without
+   * changing a file - creating a branch, staging, tagging.
+   */
+  repoOps: number;
   // Per-phase attempt counters. A phase whose agent never emits its sentinel
   // tag would otherwise be re-selected by the router forever and consume the
   // entire iteration budget, so each phase gives up and moves on.
@@ -317,7 +322,7 @@ export async function runAgentTask(input: {
     });
 
     const state = createState<AgentState>(
-      { summary: "", edits: 0, exploreTries: 0, planTries: 0 },
+      { summary: "", edits: 0, repoOps: 0, exploreTries: 0, planTries: 0 },
       { messages: previousMessages }
     );
 
@@ -476,7 +481,7 @@ export async function runAgentTask(input: {
       description:
         "Run a shell command in the repository root. Returns exit code, stdout and stderr. Use for installs, scripts and inspection. Never use it to push, force-push, or otherwise publish.",
       parameters: toolParams({ command: z.string() }),
-      handler: async ({ command }, { step }) => {
+      handler: async ({ command }, { step, network }: Tool.Options<AgentState>) => {
         return await withStep(step, "runCommand", async () => {
           // Publishing is a user decision, not the agent's.
           if (/\bgit\s+(push|remote\s+add)|gh\s+pr\s+create/.test(command)) {
@@ -484,7 +489,27 @@ export async function runAgentTask(input: {
           }
           await logActivity(projectId, "edit", "Running command", brief(command, 80));
           const ws = await getWs();
-          return formatResult(await run(ws, command));
+          const res = await run(ws, command);
+
+          /*
+           * Not every request is a code change. "Make a branch called chukku",
+           * "tag this release", "revert that commit" all leave the working
+           * tree byte-identical, and the run used to end with "the agent
+           * reported success but changed no files" - which is true, and
+           * useless. Count the ones that changed the repository so a git-only
+           * request can finish honestly.
+           */
+          if (
+            res.exitCode === 0 &&
+            /\bgit\s+(checkout\s+-b|switch\s+-c|branch|tag|revert|cherry-pick|merge|rebase|reset|stash)\b/.test(
+              command
+            )
+          ) {
+            network.state.data.repoOps =
+              (network.state.data.repoOps ?? 0) + 1;
+          }
+
+          return formatResult(res);
         });
       },
     });
@@ -779,6 +804,10 @@ export async function runAgentTask(input: {
       maxIter: AGENT_MAX_ITER,
       defaultState: state,
       router: async ({ network }) => {
+        // Checked before anything else, so a stop ends the run at this turn
+        // rather than after one more model call.
+        if (isCancelled(projectId)) return;
+
         // The router runs once per turn, so it is where a turn is countable.
         turn += 1;
         await recordProgress(input.projectId, turn, AGENT_MAX_ITER);
@@ -810,7 +839,8 @@ export async function runAgentTask(input: {
           return editAgent;
         }
         if (d.checksPassed === false) return editAgent;
-        if ((d.edits ?? 0) === 0) return editAgent;
+        // Something must have happened - a file edit, or a git operation.
+        if ((d.edits ?? 0) === 0 && (d.repoOps ?? 0) === 0) return editAgent;
 
         /*
          * Finally: is this branch actually mergeable? Bounded, so a model
@@ -859,6 +889,32 @@ export async function runAgentTask(input: {
         });
       });
       return { ok: false, reason: "provider-error", status };
+    }
+
+    /*
+     * Stopped by the user.
+     *
+     * Whatever was written stays where it is - the files are on disk and in
+     * the Files tab - but nothing is finished off: no fragment, no commit,
+     * nothing published. Saying so plainly beats an error the user would
+     * reasonably read as a failure.
+     */
+    if (isCancelled(projectId)) {
+      clearCancel(projectId);
+      await logActivity(projectId, "done", "Stopped");
+      await step.run("save-cancelled", async () =>
+        prisma.message.create({
+          data: {
+            projectId,
+            content:
+              "Stopped. Anything the agent had already changed is still in " +
+              "the workspace, uncommitted — send another message to carry on.",
+            role: "ASSISTANT",
+            type: "ERROR",
+          },
+        })
+      );
+      return { ok: false, reason: "cancelled" };
     }
 
     // --- Collect the change -------------------------------------------------
@@ -910,9 +966,11 @@ export async function runAgentTask(input: {
       }
     });
 
+    const repoOps = result.state.data.repoOps ?? 0;
+
     const isError =
       !summary ||
-      change.fileCount === 0 ||
+      (change.fileCount === 0 && repoOps === 0) ||
       checksPassed === false ||
       !integration.passed;
 
@@ -924,8 +982,9 @@ export async function runAgentTask(input: {
         " The step-by-step trace above shows how far it got." +
         " Editing an existing repository is demanding; small models often read the" +
         " code but fail to produce a valid edit. Try a larger model in Settings."
-      : change.fileCount === 0
-        ? "The agent reported success but changed no files in the repository."
+      : change.fileCount === 0 && repoOps === 0
+        ? "The agent reported success but changed nothing in the repository — " +
+          "no files were edited and no git operation was performed."
         : !integration.passed
           ? "The change is made, but the branch cannot be merged as it " +
             "stands:\n\n" +

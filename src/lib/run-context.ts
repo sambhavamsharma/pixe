@@ -213,3 +213,33 @@ export async function recordProgress(
     console.warn("[run-context] write failed:", (e as Error)?.message);
   }
 }
+
+/**
+ * Stop requests for runs in progress.
+ *
+ * A run is an in-process async loop, not a job anyone can signal, so
+ * cancellation is cooperative: the router checks this between turns and ends
+ * the network cleanly instead of being killed mid-tool-call, which would leave
+ * a half-written file or a half-staged index behind.
+ *
+ * Held in memory rather than the database because the flag only means anything
+ * to the process actually running the loop - and if that process restarts, the
+ * run is gone anyway. Stashed on globalThis so a dev-server hot reload does not
+ * lose a pending request.
+ */
+const cancelStore = globalThis as unknown as { __pixeCancelled?: Set<string> };
+cancelStore.__pixeCancelled ??= new Set<string>();
+
+/** Ask the run for this project to stop at its next turn boundary. */
+export function requestCancel(projectId: string): void {
+  cancelStore.__pixeCancelled!.add(projectId);
+}
+
+export function isCancelled(projectId: string): boolean {
+  return cancelStore.__pixeCancelled!.has(projectId);
+}
+
+/** Clear the flag, so a new run is not cancelled by a stale request. */
+export function clearCancel(projectId: string): void {
+  cancelStore.__pixeCancelled!.delete(projectId);
+}

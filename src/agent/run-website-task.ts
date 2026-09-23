@@ -32,6 +32,8 @@ import {
 import { attachmentNote, stageAttachments } from "@/lib/attachment-assets";
 import { toolParams } from "@/lib/tool-schema";
 import {
+  clearCancel,
+  isCancelled,
   readLiveFiles,
   recordLiveFile,
   recordProgress,
@@ -893,6 +895,10 @@ stderr: ${buffers.stderr}`,
       maxIter: AGENT_MAX_ITER,
       defaultState: state,
       router: async ({ network }) => {
+        // Checked before anything else, so a stop ends the run at this turn
+        // rather than after one more model call.
+        if (isCancelled(input.projectId)) return;
+
         const data = network.state.data;
 
         // The router runs once per turn, so it is where a turn is countable.
@@ -995,6 +1001,32 @@ stderr: ${buffers.stderr}`,
         });
       });
       return { ok: false, reason: "provider-error", status };
+    }
+
+    /*
+     * Stopped by the user.
+     *
+     * Whatever was written stays where it is - the files are on disk and in
+     * the Files tab - but nothing is finished off: no fragment, no commit,
+     * nothing published. Saying so plainly beats an error the user would
+     * reasonably read as a failure.
+     */
+    if (isCancelled(input.projectId)) {
+      clearCancel(input.projectId);
+      await logActivity(input.projectId, "done", "Stopped");
+      await step.run("save-cancelled", async () =>
+        prisma.message.create({
+          data: {
+            projectId: input.projectId,
+            content:
+              "Stopped. The files written so far are still in the sandbox and " +
+              "in the preview — send another message to carry on from here.",
+            role: "ASSISTANT",
+            type: "ERROR",
+          },
+        })
+      );
+      return { ok: false, reason: "cancelled" };
     }
 
     const fragmentTitleGenerator = createAgent({

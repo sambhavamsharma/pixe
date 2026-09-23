@@ -100,7 +100,17 @@ export const MessagesContainer = ({
       <div className="relative px-4 pb-4 pt-1">
         <div className="absolute -top-8 left-0 right-0 h-8 bg-linear-to-b from-transparent to-background pointer-events-none" />
         <div className={cn("mx-auto w-full", wide ? "max-w-6xl" : "max-w-4xl")}>
-          <MessageForm projectId={projectId} mode={mode} />
+          {/*
+            * The form needs to know a run is in flight so it can offer to stop
+            * it. The container already works this out to decide whether to
+            * show the loading row, so it is passed down rather than derived
+            * twice.
+            */}
+          <MessageForm
+            projectId={projectId}
+            mode={mode}
+            isRunning={isLastMessageUser}
+          />
         </div>
       </div>
     </div>
