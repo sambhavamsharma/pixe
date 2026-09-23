@@ -243,3 +243,26 @@ export function isCancelled(projectId: string): boolean {
 export function clearCancel(projectId: string): void {
   cancelStore.__pixeCancelled!.delete(projectId);
 }
+
+/**
+ * Which projects have a run in this process.
+ *
+ * A run lives in memory, so when the server restarts every run dies with it -
+ * but liveProgress stays in the database, and the UI goes on showing a spinner
+ * and a turn counter for work that stopped existing. Anything marked as
+ * running that this process does not know about is by definition stale.
+ */
+const activeStore = globalThis as unknown as { __pixeActive?: Set<string> };
+activeStore.__pixeActive ??= new Set<string>();
+
+export function markRunActive(projectId: string): void {
+  activeStore.__pixeActive!.add(projectId);
+}
+
+export function markRunFinished(projectId: string): void {
+  activeStore.__pixeActive!.delete(projectId);
+}
+
+export function isRunActive(projectId: string): boolean {
+  return activeStore.__pixeActive!.has(projectId);
+}

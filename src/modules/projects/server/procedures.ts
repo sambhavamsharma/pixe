@@ -1,6 +1,6 @@
 import { runProjectTask } from "@/agent";
 import { prisma } from "@/lib/db"
-import { requestCancel } from "@/lib/run-context";
+import { isRunActive, requestCancel } from "@/lib/run-context";
 import { createTRPCRouter, protectedProcedure } from "@/trpc/init"
 import { TRPCError } from "@trpc/server";
 import { generateSlug } from "random-word-slugs"
@@ -134,6 +134,24 @@ export const projectsRouter = createTRPCRouter({
             etaMs: number | null;
             elapsedMs: number;
         } | null = null;
+
+        /*
+         * A run only exists inside this process, so anything still marked as
+         * running that this process does not know about died with a restart.
+         * Left alone it spins forever, reporting a turn count from a run that
+         * stopped existing.
+         */
+        if (project?.liveProgress && !isRunActive(input.projectId)) {
+            await prisma.project.update({
+                where: { id: input.projectId },
+                data: { liveProgress: null },
+            });
+            return {
+                files,
+                progress: null,
+                sandboxUrl: project?.liveSandboxUrl ?? null,
+            };
+        }
 
         if (project?.liveProgress) {
             try {

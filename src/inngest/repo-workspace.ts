@@ -225,6 +225,15 @@ export async function openRepoWorkspace(input: {
   return ws;
 }
 
+/** Commits this branch has that the base does not. */
+export async function commitsAhead(ws: RepoWorkspace): Promise<number> {
+  const base = await baseRef(ws);
+  if (base === "HEAD") return 0;
+  const res = await run(ws, `git rev-list --count ${base}..HEAD`);
+  const n = Number(res.stdout.trim());
+  return Number.isFinite(n) ? n : 0;
+}
+
 /** True when the checkout has no uncommitted changes. */
 export async function isClean(ws: RepoWorkspace): Promise<boolean> {
   const res = await run(ws, `git status --porcelain`);
@@ -232,19 +241,45 @@ export async function isClean(ws: RepoWorkspace): Promise<boolean> {
 }
 
 /**
- * Stage everything and return the unified diff, so newly created files are
- * included (a plain `git diff` would omit them).
+ * The ref this branch started from, preferring the remote's copy.
+ *
+ * origin/<base> is the honest answer to "what did this branch change" once a
+ * run has been resumed; the local base branch can have drifted.
+ */
+async function baseRef(ws: RepoWorkspace): Promise<string> {
+  const remote = `origin/${ws.baseBranch}`;
+  const has = await run(ws, `git rev-parse --verify --quiet ${remote}`);
+  if (has.exitCode === 0 && has.stdout.trim()) return remote;
+
+  const local = await run(
+    ws,
+    `git rev-parse --verify --quiet ${JSON.stringify(ws.baseBranch)}`
+  );
+  return local.exitCode === 0 && local.stdout.trim() ? ws.baseBranch : "HEAD";
+}
+
+/**
+ * Everything this branch changed, relative to where it started.
+ *
+ * Deliberately NOT `git diff --cached`, which only ever showed work that was
+ * still sitting in the index. An agent asked to "make a branch and add a file"
+ * will quite reasonably commit that file itself, and the diff then came back
+ * empty - the run reported "No changes were produced" for a branch that had
+ * changed plenty. Diffing against the base covers both: what has been
+ * committed on this branch, and what is still uncommitted.
  */
 export async function getDiff(ws: RepoWorkspace): Promise<string> {
   await run(ws, `git add -A`);
-  const res = await run(ws, `git diff --cached`);
+  const base = await baseRef(ws);
+  const res = await run(ws, `git diff ${base} --`);
   return res.stdout;
 }
 
-/** Repo-relative paths of everything changed so far. */
+/** Repo-relative paths of everything this branch changed, committed or not. */
 export async function getChangedFiles(ws: RepoWorkspace): Promise<string[]> {
   await run(ws, `git add -A`);
-  const res = await run(ws, `git diff --cached --name-only`);
+  const base = await baseRef(ws);
+  const res = await run(ws, `git diff ${base} --name-only --`);
   return res.stdout
     .split("\n")
     .map((l) => l.trim())

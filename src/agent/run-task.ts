@@ -14,6 +14,7 @@ import {
   getChangedFileContents,
   getDiff,
   commitAll,
+  commitsAhead,
   openRepoWorkspace,
   detectCheckCommands,
   ensureBaseline,
@@ -914,11 +915,16 @@ export async function runAgentTask(input: {
       const ws = await getWs();
       const diff = await getDiff(ws);
       const files = await getChangedFileContents(ws);
+
+      // The branch the work is actually on. The agent may have created its
+      // own, and reporting ours would point the user at the wrong place.
+      const head = await run(ws, `git rev-parse --abbrev-ref HEAD`);
+
       return {
         diff: truncate(diff, 60_000),
         files,
         fileCount: Object.keys(files).length,
-        branch: ws.branch,
+        branch: head.stdout.trim() || ws.branch,
       };
     });
 
@@ -1031,7 +1037,17 @@ ${body}`.trim());
         await logActivity(projectId, "done", "Committed", `${res.sha} on ${change.branch}`);
       }
 
-      if (!res.committed) {
+      /*
+       * Nothing left to commit does not mean nothing to push.
+       *
+       * Asked to "make a branch and add a file", the agent did exactly that
+       * and committed it itself - so our commit found a clean tree, and the
+       * push was skipped for a branch that had a commit sitting on it. What
+       * matters is whether the branch is ahead of its base, not who made the
+       * commit.
+       */
+      const ahead = await commitsAhead(ws);
+      if (!res.committed && ahead === 0) {
         return {
           committed: false,
           sha: res.sha,
@@ -1051,7 +1067,7 @@ ${body}`.trim());
       );
 
       return {
-        committed: true,
+        committed: res.committed || ahead > 0,
         sha: res.sha,
         pushed: push.pushed,
         compareUrl: push.compareUrl,

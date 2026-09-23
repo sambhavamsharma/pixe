@@ -11,6 +11,8 @@ import {
   clearCancel,
   clearProgress,
   isCancelled,
+  markRunActive,
+  markRunFinished,
   withRunContext,
 } from "@/lib/run-context";
 import { runAgentTask } from "./run-task";
@@ -59,6 +61,7 @@ export async function runProjectTask(input: {
   await clearProgress(input.projectId);
   // A stop request from a previous run must not cancel this one.
   clearCancel(input.projectId);
+  markRunActive(input.projectId);
 
   const project = await prisma.project.findUnique({
     where: { id: input.projectId },
@@ -80,6 +83,7 @@ export async function runProjectTask(input: {
   const maxAttempts = Math.max(1, apiKeys.length);
   let lastResult: unknown;
 
+  try {
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
     // Stopped between key retries, which is where a rate-limited run spends
     // most of its time and where the button is most likely to be pressed.
@@ -117,6 +121,11 @@ export async function runProjectTask(input: {
   }
 
   return lastResult;
+  } finally {
+    // However this ended - finished, failed, stopped, threw - it is no longer
+    // running, and the UI must stop showing a spinner for it.
+    markRunFinished(input.projectId);
+  }
 }
 
 export { runAgentTask, runChatTask, runWebsiteTask };
