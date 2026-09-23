@@ -12,6 +12,86 @@
 
 const CODE_EXTENSIONS = [".ts", ".tsx", ".js", ".jsx"];
 
+/** Top-level folders of the sandbox workspace, for spotting local imports. */
+const WORKSPACE_DIRS = ["app", "components", "lib", "hooks", "types"];
+
+/** import/export ... from "<specifier>", plus bare side-effect imports. */
+const IMPORT_FROM = /(?:^|[\n;])[ \t]*(?:import|export)\b[^;\n]*?from[ \t]*["']([^"']+)["']/g;
+const IMPORT_BARE = /(?:^|[\n;])[ \t]*import[ \t]*["']([^"']+)["']/g;
+
+/**
+ * Module specifiers that point at a file in this project rather than a package.
+ *
+ * Models reliably write a page that imports "./components/Header" - or, just
+ * as often, the alias-less "app/components/Header" - and then never create it.
+ * Recognising both shapes lets the caller check whether the file is actually
+ * there before the agent spends a verification cycle finding out.
+ *
+ * Returned as { specifier, candidates }: the specifier to quote back, and the
+ * workspace-relative paths that would satisfy it.
+ */
+export function localImportSpecifiers(
+  fromPath: string,
+  content: string,
+): { specifier: string; candidates: string[] }[] {
+  const dir = fromPath.includes("/")
+    ? fromPath.slice(0, fromPath.lastIndexOf("/"))
+    : "";
+
+  const seen = new Set<string>();
+  const out: { specifier: string; candidates: string[] }[] = [];
+
+  for (const re of [IMPORT_FROM, IMPORT_BARE]) {
+    re.lastIndex = 0;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(content))) {
+      const spec = m[1];
+      if (seen.has(spec)) continue;
+
+      let base: string | null = null;
+      if (spec.startsWith("@/")) {
+        // tsconfig maps "@/*" onto the workspace root.
+        base = spec.slice(2);
+      } else if (spec.startsWith("./") || spec.startsWith("../")) {
+        base = normalise(dir ? `${dir}/${spec}` : spec);
+      } else if (WORKSPACE_DIRS.includes(spec.split("/")[0])) {
+        base = normalise(spec);
+      }
+      if (!base) continue;
+
+      seen.add(spec);
+      out.push({ specifier: spec, candidates: candidatesFor(base) });
+    }
+  }
+
+  return out;
+}
+
+/** Resolve "." and ".." segments without pulling in node:path. */
+function normalise(p: string): string {
+  const parts: string[] = [];
+  for (const seg of p.split("/")) {
+    if (!seg || seg === ".") continue;
+    if (seg === "..") parts.pop();
+    else parts.push(seg);
+  }
+  return parts.join("/");
+}
+
+/** The paths a bare specifier could resolve to, in the order a bundler tries. */
+function candidatesFor(base: string): string[] {
+  // Anything that already names an extension - "./Header.tsx", but equally
+  // "./globals.css" - is taken literally. Appending .ts to a stylesheet made
+  // an import that resolves perfectly well look missing.
+  const last = base.slice(base.lastIndexOf("/") + 1);
+  if (last.includes(".")) return [base];
+
+  return [
+    ...CODE_EXTENSIONS.map((ext) => base + ext),
+    ...CODE_EXTENSIONS.map((ext) => `${base}/index${ext}`),
+  ];
+}
+
 const isCodeFile = (path: string): boolean =>
   CODE_EXTENSIONS.some((ext) => path.toLowerCase().endsWith(ext));
 

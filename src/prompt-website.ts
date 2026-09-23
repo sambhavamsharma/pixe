@@ -85,7 +85,12 @@ Additional Guidelines:
 - Use TypeScript and production-quality code (no TODOs or placeholders)
 - You MUST use Tailwind CSS for all styling — never use plain CSS, SCSS, or external stylesheets
 - Tailwind and Shadcn/UI components should be used for styling
-- Use Lucide React icons (e.g., import { SunIcon } from "lucide-react")
+- Use Lucide React icons (e.g., import { SunIcon } from "lucide-react"). Brand
+  logos (GitHub, LinkedIn, X) are not part of lucide — write those as inline <svg>.
+- Never import a file that does not exist yet. If app/page.tsx imports
+  "./components/Header", create app/components/Header.tsx before or immediately
+  after writing the page — a page importing files you never wrote is a failed
+  build, and is the most common way these runs end badly.
 - Use Shadcn components from "@/components/ui/*"
 - Always import each Shadcn component directly from its correct path (e.g. @/components/ui/button) — never group-import from @/components/ui
 - Use relative imports (e.g., "./weather-card") for your own components in app/
@@ -263,6 +268,11 @@ Rules:
 - Shadcn components are preinstalled: import { Button } from "@/components/ui/button".
   Import each one from its own path. The cn helper comes from "@/lib/utils".
 - Icons come from "lucide-react". Both are already installed — do not install them.
+  Brand logos (GitHub, LinkedIn, X) are NOT in lucide — write those as inline <svg>.
+- Never import a file you have not written. If app/page.tsx imports
+  "./components/Header", write app/components/Header.tsx FIRST. Splitting the
+  page into files you then run out of turns to create is the most common way
+  these builds fail — when in doubt, keep everything in app/page.tsx.
 - Write real content, not placeholders or TODOs. Build the full page: header,
   the sections asked for, and a footer.
 

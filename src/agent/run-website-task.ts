@@ -23,7 +23,10 @@ import {
   WEBSITE_PLAN_PROMPT,
 } from "@/prompt-website";
 import prisma from "@/lib/db";
-import { checkFileContent } from "@/lib/file-content";
+import {
+  checkFileContent,
+  localImportSpecifiers,
+} from "@/lib/file-content";
 import {
   readLiveFiles,
   recordLiveFile,
@@ -118,6 +121,42 @@ const withStep = async <T>(
   id: string,
   fn: () => Promise<T>
 ): Promise<T> => (step ? step.run(id, fn) : fn());
+
+/**
+ * Local files a just-written module imports but which do not exist yet.
+ *
+ * The agent's habitual failure is to write app/page.tsx as five imported
+ * sections and then run out of turns before writing any of them - the build
+ * then fails on five TS2307s and a 500. Verification does catch it, but only
+ * after a type-check and a render, which on a slow model is most of a turn
+ * budget. Checking at the write costs nothing and tells it immediately.
+ */
+const missingLocalImports = async (
+  sandbox: { files: { read(p: string): Promise<string> } },
+  filePath: string,
+  content: string,
+): Promise<string[]> => {
+  const missing: string[] = [];
+
+  for (const { specifier, candidates } of localImportSpecifiers(
+    filePath,
+    content,
+  )) {
+    let found = false;
+    for (const candidate of candidates) {
+      try {
+        await sandbox.files.read(candidate);
+        found = true;
+        break;
+      } catch {
+        // Not this one; try the next extension.
+      }
+    }
+    if (!found) missing.push(specifier);
+  }
+
+  return missing;
+};
 
 const parseAgentOutput = (value: Message) => {
   const output = (value as any)[0];
@@ -370,7 +409,9 @@ export async function runWebsiteTask(input: {
         const checked = checkFileContent(filePath, content);
         if (checked.error) return checked.error;
 
-        const result = await withStep<{ path: string; content: string } | string>(
+        const result = await withStep<
+          { path: string; content: string; missing: string[] } | string
+        >(
           step,
           "createOrUpdateFiles",
           async () => {
@@ -381,7 +422,12 @@ export async function runWebsiteTask(input: {
             // Surfaces it in the Files tab straight away, rather than at the
             // end of the run when the fragment is finally created.
             await recordLiveFile(input.projectId, filePath, checked.content);
-            return { path: filePath, content: checked.content };
+            const missing = await missingLocalImports(
+              sandbox,
+              filePath,
+              checked.content,
+            );
+            return { path: filePath, content: checked.content, missing };
           } catch (e) {
             return "Error: " + e;
           }
@@ -389,11 +435,34 @@ export async function runWebsiteTask(input: {
         );
 
         if (result && typeof result === "object") {
-          const written = result as { path: string; content: string };
+          const written = result as {
+            path: string;
+            content: string;
+            missing: string[];
+          };
           network.state.data.files = {
             ...(network.state.data.files || {}),
             [written.path]: written.content,
           };
+
+          if (written.missing.length) {
+            await logActivity(
+              input.projectId,
+              "code",
+              "Missing imports",
+              `${written.path} needs ${written.missing.join(", ")}`,
+            );
+            return (
+              `OK: wrote ${written.path}, but it imports ` +
+              written.missing.map((m) => `"${m}"`).join(", ") +
+              ` — and ${written.missing.length === 1 ? "that file does" : "those files do"}` +
+              ` not exist. Create ${written.missing.length === 1 ? "it" : "each of them"}` +
+              ` now with createOrUpdateFiles, or rewrite ${written.path} with the` +
+              ` markup inline. The page cannot render until then, so do this` +
+              ` before calling verifyApp.`
+            );
+          }
+
           return `OK: wrote ${written.path}`;
         }
         return typeof result === "string" ? result : "Error: write failed";
