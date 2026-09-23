@@ -1,4 +1,5 @@
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import fsSync from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 
@@ -61,7 +62,7 @@ export const SANDBOX_INTERNAL_PORT = IS_LOCAL_SANDBOX ? LOCAL_PORT : 3000;
 
 // Survive Next.js dev HMR by stashing the server handle on globalThis.
 const g = globalThis as unknown as {
-  __pixeSandboxServer?: { started: boolean; ready: boolean };
+  __pixeSandboxServer?: { started: boolean; ready: boolean; pid?: number };
 };
 g.__pixeSandboxServer ??= { started: false, ready: false };
 
@@ -163,66 +164,191 @@ async function resetAppDir(): Promise<void> {
   const workspaceApp = path.join(LOCAL_WORKSPACE, "app");
   await fs.mkdir(workspaceApp, { recursive: true });
 
-  // Clear the directory's CONTENTS rather than the directory itself. Removing
-  // and recreating the folder invalidates the running dev server's file
-  // watcher, after which it serves 404 until restarted.
+  /*
+   * Overwrite the template's own files in place, and delete only what the last
+   * run generated on top of them.
+   *
+   * Clearing the directory's contents wholesale - even keeping the directory
+   * itself - meant app/layout.tsx vanished for a moment while a dev server was
+   * watching it. That leaves the App Router with no root: Next falls back to
+   * the pages-router error page and then answers 500 for every request, on
+   * every later build, long after the file is back. This way there is never an
+   * instant where the root layout or page is missing.
+   */
+  const fromTemplate = new Set(await fs.readdir(templateApp));
+
+  await fs.cp(templateApp, workspaceApp, { recursive: true, force: true });
+
   for (const entry of await fs.readdir(workspaceApp)) {
+    if (fromTemplate.has(entry)) continue;
     await fs.rm(path.join(workspaceApp, entry), {
       recursive: true,
       force: true,
     });
   }
+}
 
-  await fs.cp(templateApp, workspaceApp, { recursive: true });
+// The dev server used to be spawned with stdio "ignore", so when it broke
+// there was nothing to look at - only a 500 with no explanation. Its output
+// goes here now, and the tail is handed to the agent when a page fails to
+// render, since the compile error is exactly what it needs to fix it.
+const LOCAL_LOG = path.join(LOCAL_ROOT, "dev-server.log");
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * The status the dev server answers with, or null when nothing is listening.
+ *
+ * "Listening" and "healthy" are two different questions and this only answers
+ * the first. A compile error in generated code renders as a 500 from a server
+ * that is working perfectly, so waiting for a 200 is the wrong test while a
+ * build is in progress - it used to cost two minutes of polling per run.
+ */
+async function probeServer(): Promise<number | null> {
+  try {
+    const res = await fetch(`http://localhost:${LOCAL_PORT}`, {
+      cache: "no-store",
+    });
+    return res.status;
+  } catch {
+    return null;
+  }
+}
+
+/** Waits until something is listening; returns the status it answered with. */
+async function waitForServer(timeoutMs = 120_000): Promise<number | null> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const status = await probeServer();
+    if (status !== null) return status;
+    if (Date.now() >= deadline) return null;
+    await sleep(500);
+  }
+}
+
+/** PIDs listening on a port, so a server we did not spawn can still be cleared. */
+function listenersOnPort(port: number): number[] {
+  const pids = new Set<number>();
+  try {
+    if (process.platform === "win32") {
+      const out = spawnSync("netstat", ["-ano"], { encoding: "utf8" }).stdout ?? "";
+      for (const line of out.split("\n")) {
+        if (!line.includes("LISTENING")) continue;
+        if (!new RegExp(`[:.]${port}\\s`).test(line)) continue;
+        const pid = Number(line.trim().split(/\s+/).pop());
+        if (Number.isInteger(pid) && pid > 0) pids.add(pid);
+      }
+    } else {
+      const out =
+        spawnSync("lsof", ["-ti", `tcp:${port}`], { encoding: "utf8" }).stdout ?? "";
+      for (const line of out.split("\n")) {
+        const pid = Number(line.trim());
+        if (Number.isInteger(pid) && pid > 0) pids.add(pid);
+      }
+    }
+  } catch {
+    // Nothing to enumerate with; fall back to the pid we remember.
+  }
+  return [...pids];
+}
+
+/** Stops the dev server, including the shell and npx wrappers around it. */
+async function killServer(): Promise<void> {
+  const targets = new Set<number>(listenersOnPort(LOCAL_PORT));
+  const known = g.__pixeSandboxServer!.pid;
+  if (known) targets.add(known);
+
+  for (const pid of targets) {
+    try {
+      if (process.platform === "win32") {
+        // The server sits under bash -> npx -> node, so the whole tree goes.
+        spawnSync("taskkill", ["/PID", String(pid), "/T", "/F"]);
+      } else {
+        process.kill(pid, "SIGKILL");
+      }
+    } catch {
+      // Already gone.
+    }
+  }
+
+  g.__pixeSandboxServer!.started = false;
+  g.__pixeSandboxServer!.ready = false;
+  g.__pixeSandboxServer!.pid = undefined;
+
+  const deadline = Date.now() + 10_000;
+  while (Date.now() < deadline && (await probeServer()) !== null) {
+    await sleep(250);
+  }
+}
+
+function startServer(): void {
+  // Appended to, not truncated, so a crash right after start is still readable.
+  let stdio: "ignore" | ["ignore", number, number] = "ignore";
+  try {
+    fsSync.mkdirSync(LOCAL_ROOT, { recursive: true });
+    const fd = fsSync.openSync(LOCAL_LOG, "a");
+    stdio = ["ignore", fd, fd];
+  } catch {
+    // Without a log we still want a server.
+  }
+
+  const child = spawn(
+    BASH,
+    ["-c", `cd "${LOCAL_WORKSPACE_POSIX}" && npx next dev -p ${LOCAL_PORT}`],
+    { cwd: LOCAL_WORKSPACE, env: process.env, detached: true, stdio }
+  );
+  g.__pixeSandboxServer!.started = true;
+  g.__pixeSandboxServer!.pid = child.pid;
+  child.unref();
+}
+
+/** The last few lines the dev server printed, for a failure report. */
+export async function readServerLog(maxChars = 2000): Promise<string> {
+  try {
+    const text = await fs.readFile(LOCAL_LOG, "utf8");
+    return text.slice(-maxChars).trim();
+  } catch {
+    return "";
+  }
 }
 
 /**
- * Waits for the dev server to answer - any answer.
+ * Brings up a dev server that is actually serving the app.
  *
- * This used to require a 200, which is the wrong test for this particular
- * server: it hosts whatever the agent has written so far, so a compile error
- * renders as a 500 while the server itself is perfectly healthy. Sitting in
- * that state, every build spent the full two minutes polling for a 200 that was
- * never coming, against a server that was replying in 36ms.
+ * `pristine` says the workspace was just reset, so app/page.tsx is the
+ * template's own page - one we know compiles. That makes the check
+ * unambiguous at this one moment: anything other than 200 is the server being
+ * wedged, not the generated code, and it gets restarted.
  *
- * A response of any status means it is listening. Only a refused connection
- * means it is not up yet.
+ * Without that, a server stuck answering 500 counted as ready forever, and
+ * every build after it failed verification with "Expected HTTP 200 but got
+ * 500" no matter what the agent wrote.
  */
-async function waitForServer(timeoutMs = 120_000): Promise<boolean> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    try {
-      await fetch(`http://localhost:${LOCAL_PORT}`);
-      return true;
-    } catch {
-      // connection refused - genuinely not up yet
-    }
-    await new Promise((r) => setTimeout(r, 500));
-  }
-  return false;
-}
+async function ensureServer(pristine = false): Promise<void> {
+  let status = await probeServer();
 
-async function ensureServer(): Promise<void> {
-  // Already serving? Any response means yes - see waitForServer.
-  try {
-    await fetch(`http://localhost:${LOCAL_PORT}`);
-    g.__pixeSandboxServer!.ready = true;
-    return;
-  } catch {
-    // fall through to start
+  if (status === null) {
+    startServer();
+    status = await waitForServer();
   }
 
-  if (!g.__pixeSandboxServer!.started) {
-    g.__pixeSandboxServer!.started = true;
-    const child = spawn(
-      BASH,
-      ["-c", `cd "${LOCAL_WORKSPACE_POSIX}" && npx next dev -p ${LOCAL_PORT}`],
-      { cwd: LOCAL_WORKSPACE, env: process.env, detached: true, stdio: "ignore" }
+  if (pristine && status !== 200) {
+    console.warn(
+      `[sandbox] dev server answered ${status ?? "nothing"} for the untouched ` +
+        `template page - restarting it`
     );
-    child.unref();
+    await killServer();
+    startServer();
+    status = await waitForServer();
+    if (status !== 200) {
+      console.warn(
+        `[sandbox] dev server still answering ${status ?? "nothing"} after a ` +
+          `restart; see ${LOCAL_LOG}`
+      );
+    }
   }
 
-  await waitForServer();
+  g.__pixeSandboxServer!.ready = status !== null;
 }
 
 class LocalSandbox implements PixeSandbox {
@@ -265,7 +391,9 @@ export async function createSandbox(): Promise<PixeSandbox> {
   if (IS_LOCAL_SANDBOX) {
     await ensureWorkspace();
     await resetAppDir();
-    await ensureServer();
+    // The workspace is the pristine template right now, so the server can be
+    // health-checked against a page that is known to compile.
+    await ensureServer(true);
     return new LocalSandbox();
   }
 

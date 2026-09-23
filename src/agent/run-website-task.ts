@@ -10,6 +10,7 @@ import { makeModelFactory, MAX_TOKENS_CAP } from "@/lib/model";
 import { getSandbox, lastAssistantTextMessageContent } from "@/inngest/utils";
 import {
   createSandbox,
+  readServerLog,
   getSandboxUrl,
   SANDBOX_INTERNAL_PORT,
 } from "@/inngest/sandbox";
@@ -240,16 +241,40 @@ export async function runWebsiteTask(input: {
     });
 
     /*
-     * Work the last run left behind.
+     * Work the last run left behind, put back where the agent expects it.
      *
-     * The sandbox is persistent, so those files are still on disk - only the
-     * agent's memory of them is gone. Seeding them back means a run resumed
-     * after a rate limit continues from where it stopped instead of rewriting
-     * everything it had already finished.
+     * This used to seed the agent's memory only, on the assumption that the
+     * sandbox still held the files. It does not: creating a sandbox resets
+     * app/ to the template, so by this point the previous run's work is gone
+     * from disk. The agent was then told page.tsx "already exists", skipped
+     * writing it, and finished - and the build failed with "app/page.tsx is
+     * still the default starter page", naming a file the Files tab was showing
+     * at that very moment.
+     *
+     * Writing them back first makes the claim true, which is the point of
+     * resuming at all: a run interrupted by a rate limit carries on from where
+     * it stopped instead of rebuilding from nothing.
      */
-    const carriedFiles = await step.run("carry-previous-files", () =>
-      readLiveFiles(input.projectId),
-    );
+    const carriedFiles = await step.run("carry-previous-files", async () => {
+      const saved = await readLiveFiles(input.projectId);
+      if (!Object.keys(saved).length) return saved;
+
+      const sandbox = await getSandbox(sandboxId);
+      const restored: Record<string, string> = {};
+      for (const [file, content] of Object.entries(saved)) {
+        try {
+          await sandbox.files.write(file, content);
+          restored[file] = content;
+        } catch (e) {
+          // Only claim the ones that really made it back.
+          console.warn(
+            `[website] could not restore ${file}:`,
+            (e as Error)?.message,
+          );
+        }
+      }
+      return restored;
+    });
     const carriedPaths = Object.keys(carriedFiles);
 
     if (carriedPaths.length) {
@@ -275,8 +300,9 @@ export async function runWebsiteTask(input: {
                 type: "text",
                 role: "assistant",
                 content: [
-                  "A previous run was interrupted. These files already exist in "
-                    + "the sandbox and do not need rewriting unless they are wrong:",
+                  "A previous run was interrupted. These files have been "
+                    + "restored to the sandbox and do not need rewriting unless "
+                    + "they are wrong:",
                   ...carriedPaths.map((f) => `- ${f}`),
                   "Read one with readFile before changing it, and carry on from there.",
                 ].join("\n"),
@@ -432,11 +458,16 @@ export async function runWebsiteTask(input: {
         // tsc+HTTP alone would pass even when the agent built nothing. Require
         // that app/page.tsx is no longer the starter page.
         let pageReplaced = true;
+        let pageMissing = false;
         try {
           const pageSrc = await sandbox.files.read("/home/user/app/page.tsx");
           pageReplaced = !pageSrc.includes("Get started by editing");
         } catch {
+          // Not the same failure at all: the file is not there to read. Saying
+          // "still the starter page" here sent the agent off rewriting a file
+          // it had already written.
           pageReplaced = false;
+          pageMissing = true;
         }
 
         const typesOk = tscOut.length === 0;
@@ -454,7 +485,11 @@ export async function runWebsiteTask(input: {
 [TypeScript errors]
 ${tscOut}
 `;
-        if (!pageReplaced) {
+        if (pageMissing) {
+          report +=
+            "\n[Missing] app/page.tsx could not be read. Write it with" +
+            " createOrUpdateFiles.\n";
+        } else if (!pageReplaced) {
           report +=
             "\n[Not built] app/page.tsx is still the default Next.js starter page." +
             " You must replace it with the requested UI using createOrUpdateFiles.\n";
@@ -465,6 +500,10 @@ ${tscOut}
             status || "no response"
           }.
 `;
+          // The status on its own says nothing about what to change. The dev
+          // server log holds the actual compile error.
+          const log = await readServerLog(1200);
+          if (log) report += `\n[Dev server output]\n${log}\n`;
         }
         return { passed: false, report };
       } catch (e) {
