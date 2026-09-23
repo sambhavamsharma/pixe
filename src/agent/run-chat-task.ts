@@ -1,4 +1,4 @@
-import { createAgent, type Message } from "@inngest/agent-kit";
+import { createAgent, createState, type Message } from "@inngest/agent-kit";
 import { makeModel } from "@/lib/model";
 
 import prisma from "@/lib/db";
@@ -26,6 +26,14 @@ const parseOutput = (output: Message[]): string => {
 };
 
 /**
+ * How much conversation travels with each message, in characters.
+ *
+ * Roughly 12k tokens, which leaves room for the reply inside a small context
+ * window and is far more than an ordinary chat ever reaches.
+ */
+const HISTORY_CHAR_BUDGET = 48_000;
+
+/**
  * CHAT mode: an ordinary conversation.
  *
  * No sandbox, no tools, no multi-agent network — just the model with the
@@ -47,21 +55,44 @@ export async function runChatTask(input: {
     : null;
   const config = resolveProviderConfig(settings, process.env);
 
-  // Recent turns, oldest first. The newest user message is already stored, and
-  // agent-kit takes it as the prompt, so it is not repeated in the history.
+  /*
+   * The conversation so far, newest first so the budget drops the oldest.
+   *
+   * Errors are excluded. "Your model provider is out of credits" is a message
+   * about Pixe, not part of the conversation, and feeding it back as something
+   * the assistant said only invites the model to talk about it.
+   */
   const recent = await prisma.message.findMany({
-    where: { projectId },
+    where: { projectId, type: { not: "ERROR" } },
     orderBy: { createdAt: "desc" },
-    take: 21,
+    take: 41,
   });
-  const history: Message[] = recent
-    .reverse()
-    .slice(0, -1)
-    .map((m) => ({
-      type: "text",
-      role: m.role === "ASSISTANT" ? "assistant" : "user",
-      content: m.content,
-    }));
+
+  // The newest user message is already stored, and agent-kit takes it as the
+  // prompt, so it must not appear in the history as well.
+  const priorNewestFirst = recent.slice(1);
+
+  /*
+   * Bounded by characters rather than a turn count.
+   *
+   * Twenty turns of one-liners is nothing; twenty turns containing a pasted
+   * file is past any context window. Counting characters keeps a long chat
+   * working instead of failing once someone pastes something large, and
+   * dropping the oldest is what a person would do.
+   */
+  const kept: typeof priorNewestFirst = [];
+  let budget = HISTORY_CHAR_BUDGET;
+  for (const m of priorNewestFirst) {
+    budget -= m.content.length;
+    if (budget < 0) break;
+    kept.push(m);
+  }
+
+  const history: Message[] = kept.reverse().map((m) => ({
+    type: "text",
+    role: m.role === "ASSISTANT" ? "assistant" : "user",
+    content: m.content,
+  }));
 
   const agent = createAgent({
     name: "chat-agent",
@@ -71,9 +102,19 @@ export async function runChatTask(input: {
   });
 
   try {
+    /*
+     * History travels in the State, which is the only thing agent.run reads it
+     * from - it calls state.formatHistory() and prepends the result.
+     *
+     * It used to be passed as `messages`, which is not a field of
+     * Agent.RunOptions ({ model, network, state, maxIter, streaming,
+     * streamingContext, step }). agent-kit silently ignored it, so every
+     * message was answered with no memory of the conversation at all: "I'm
+     * Indian and live in Pune" replied "Got it! How can I help you today?"
+     * two turns into a conversation about scholarships.
+     */
     const { output } = await agent.run(input.value, {
-      // @ts-expect-error agent-kit accepts prior messages at runtime
-      messages: history,
+      state: createState({}, { messages: history }),
     });
 
     const reply =
