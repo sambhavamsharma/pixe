@@ -2,17 +2,29 @@
 
 import { z } from "zod";
 import { toast } from "sonner";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import TextareaAutosize from "react-textarea-autosize";
-import { ArrowUpIcon, Loader2Icon } from "lucide-react";
+import {
+    ArrowUpIcon,
+    FileTextIcon,
+    LinkIcon,
+    Loader2Icon,
+    PaperclipIcon,
+    XIcon,
+} from "lucide-react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 
 import { cn } from "@/lib/utils";
 import { useTRPC } from "@/trpc/client";
-import { Button } from "@/components/ui/button"; 
+import { Button } from "@/components/ui/button";
 import { Form, FormField } from "@/components/ui/form"
+import {
+    useAttachments,
+    withAttachments,
+    type Attachment,
+} from "@/modules/attachments/use-attachments";
 
 
 interface Props {
@@ -25,7 +37,7 @@ const formSchema = z.object({
     value: z.string()
         .min(1, { message: "Value is required" })
         .max(10000, { message: "Value is too long" }),
-    
+
 });
 
 export const MessageForm = ({ projectId, mode }: Props) => {
@@ -39,9 +51,28 @@ export const MessageForm = ({ projectId, mode }: Props) => {
         }
     })
 
+    const {
+        attachments,
+        busy,
+        fetching,
+        addFiles,
+        addPage,
+        remove,
+        clear,
+    } = useAttachments();
+
+    const [menuOpen, setMenuOpen] = useState(false);
+    const [showConnectors, setShowConnectors] = useState(false);
+    const [linkDraft, setLinkDraft] = useState("");
+    const [dragging, setDragging] = useState(false);
+    const [lightbox, setLightbox] = useState<Attachment | null>(null);
+    const fileInput = useRef<HTMLInputElement>(null);
+    const menuRef = useRef<HTMLDivElement>(null);
+
     const createMessage = useMutation(trpc.messages.create.mutationOptions({
         onSuccess: () => {
             form.reset();
+            clear();
             queryClient.invalidateQueries(
                 trpc.messages.getMany.queryOptions({ projectId }),
             )
@@ -53,10 +84,54 @@ export const MessageForm = ({ projectId, mode }: Props) => {
 
     const onSubmit = async (values: z.infer<typeof formSchema>) => {
         await createMessage.mutateAsync({
-            value: values.value,
+            // Attachments ride along inside the prompt, so an image the agent
+            // should copy or a file it should edit arrives with the ask.
+            value: withAttachments(
+                values.value,
+                attachments,
+                window.location.origin,
+            ),
             projectId,
         });
     };
+
+    /** Everything the picker, a paste and a drop have in common. */
+    const pickFiles = async (files: FileList | File[] | null | undefined) => {
+        setMenuOpen(false);
+        await addFiles(files);
+        // Without this, choosing the same file twice in a row fires no change.
+        if (fileInput.current) fileInput.current.value = "";
+    };
+
+    const attachPage = async () => {
+        if (!(await addPage(linkDraft))) return;
+        setLinkDraft("");
+        setMenuOpen(false);
+        setShowConnectors(false);
+    };
+
+    const removeAttachment = (id: string) => {
+        remove(id);
+        setLightbox((open) => (open?.id === id ? null : open));
+    };
+
+    // Escape closes whatever is open; a click outside closes the menu.
+    useEffect(() => {
+        const onKey = (e: KeyboardEvent) => {
+            if (e.key !== "Escape") return;
+            if (lightbox) setLightbox(null);
+            else setMenuOpen(false);
+        };
+        const onClick = (e: MouseEvent) => {
+            if (!menuRef.current?.contains(e.target as Node)) setMenuOpen(false);
+        };
+        window.addEventListener("keydown", onKey);
+        window.addEventListener("mousedown", onClick);
+        return () => {
+            window.removeEventListener("keydown", onKey);
+            window.removeEventListener("mousedown", onClick);
+        };
+    }, [lightbox]);
 
     const [isFocused, setIsFocused] = useState(false);
     const isPending = createMessage.isPending;
@@ -64,14 +139,32 @@ export const MessageForm = ({ projectId, mode }: Props) => {
 
     return (
         <Form {...form}>
-            <form 
+            <form
                 onSubmit={form.handleSubmit(onSubmit)}
+                onDragOver={(e) => {
+                    // Only react to a file drag, not to text being dragged around.
+                    if (!e.dataTransfer.types.includes("Files")) return;
+                    e.preventDefault();
+                    setDragging(true);
+                }}
+                onDragLeave={(e) => {
+                    // Fires for children too, so ignore anything still inside.
+                    if (e.currentTarget.contains(e.relatedTarget as Node)) return;
+                    setDragging(false);
+                }}
+                onDrop={(e) => {
+                    if (!e.dataTransfer.types.includes("Files")) return;
+                    e.preventDefault();
+                    setDragging(false);
+                    pickFiles(e.dataTransfer.files);
+                }}
                 className={cn(
                     "relative border p-4 pt-1 rounded-3xl bg-sidebar dark:bg-sidebar transition-all",
                     isFocused && "shadow-xs",
+                    dragging && "border-primary/60 bg-primary/5",
                 )}
             >
-                <FormField 
+                <FormField
                     control={form.control}
                     name="value"
                     render={({ field }) => (
@@ -90,6 +183,14 @@ export const MessageForm = ({ projectId, mode }: Props) => {
                                       ? "What would you like to build?"
                                       : "Reply to Pixe..."
                             }
+                            onPaste={(e) => {
+                                // A pasted file is an attachment; pasted text
+                                // is just text.
+                                const files = Array.from(e.clipboardData.files);
+                                if (!files.length) return;
+                                e.preventDefault();
+                                pickFiles(files);
+                            }}
                             onKeyDown={(e) => {
                                 // Enter sends, Shift+Enter starts a new line.
                                 // isComposing guards IME input, where Enter is
@@ -106,18 +207,156 @@ export const MessageForm = ({ projectId, mode }: Props) => {
                         />
                     )}
                 />
+
+                {attachments.length > 0 && (
+                    <ul className="flex flex-wrap gap-2 pt-2">
+                        {attachments.map((a) =>
+                            a.kind === "image" ? (
+                                // An image shows itself. A filename chip told
+                                // you nothing about what you had attached.
+                                <li key={a.id} className="relative group">
+                                    <button
+                                        type="button"
+                                        aria-label={`Expand ${a.label}`}
+                                        onClick={() => setLightbox(a)}
+                                        className="block size-14 overflow-hidden rounded-lg border bg-background"
+                                    >
+                                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                                        <img
+                                            src={a.url}
+                                            alt={a.label}
+                                            className="size-full object-cover"
+                                        />
+                                    </button>
+                                    <button
+                                        type="button"
+                                        aria-label={`Remove ${a.label}`}
+                                        onClick={() => removeAttachment(a.id)}
+                                        className="absolute -right-1.5 -top-1.5 grid size-5 place-items-center rounded-full border bg-background text-muted-foreground opacity-0 transition-opacity hover:text-foreground group-hover:opacity-100 focus-visible:opacity-100"
+                                    >
+                                        <XIcon className="size-3" />
+                                    </button>
+                                </li>
+                            ) : (
+                                <li
+                                    key={a.id}
+                                    title={a.url || a.label}
+                                    className="flex h-8 max-w-[220px] items-center gap-1.5 rounded-lg border bg-background px-2 text-xs text-muted-foreground"
+                                >
+                                    {a.kind === "file" ? (
+                                        <FileTextIcon className="size-3.5 shrink-0" />
+                                    ) : (
+                                        <LinkIcon className="size-3.5 shrink-0" />
+                                    )}
+                                    <span className="truncate">{a.label}</span>
+                                    <button
+                                        type="button"
+                                        aria-label={`Remove ${a.label}`}
+                                        onClick={() => removeAttachment(a.id)}
+                                        className="shrink-0 hover:text-foreground"
+                                    >
+                                        <XIcon className="size-3.5" />
+                                    </button>
+                                </li>
+                            ),
+                        )}
+                    </ul>
+                )}
+
                 <div className="flex gap-x-2 items-end justify-between pt-2">
-                    <div className="text-[10px] text-muted-foreground font-mono">
-                        <kbd className="ml-auto pointer-events-none inline-flex h-5 select-none items-center gap-1 rounded border bg-muted px-1.5 font-mono text-[10px] font-medium text-muted-foreground">
-                            Enter
-                        </kbd>
-                        &nbsp;to send, &nbsp;
-                        <kbd className="pointer-events-none inline-flex h-5 select-none items-center gap-1 rounded border bg-muted px-1.5 font-mono text-[10px] font-medium text-muted-foreground">
-                            Shift+Enter
-                        </kbd>
-                        &nbsp;for a new line
+                    <div className="flex items-center gap-x-2">
+                        <div className="relative" ref={menuRef}>
+                            <button
+                                type="button"
+                                aria-label="Add files, photos or a link"
+                                aria-expanded={menuOpen}
+                                disabled={isPending || busy}
+                                onClick={() => setMenuOpen((o) => !o)}
+                                className="grid size-7 place-items-center rounded-lg border text-muted-foreground transition-colors hover:text-foreground disabled:opacity-50"
+                            >
+                                {busy ? (
+                                    <Loader2Icon className="size-3.5 animate-spin" />
+                                ) : (
+                                    <PaperclipIcon className="size-3.5" />
+                                )}
+                            </button>
+
+                            {menuOpen && (
+                                <div className="absolute bottom-9 left-0 z-20 w-64 rounded-xl border bg-popover p-1 shadow-md">
+                                    <button
+                                        type="button"
+                                        onClick={() => fileInput.current?.click()}
+                                        className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-sm hover:bg-accent"
+                                    >
+                                        <PaperclipIcon className="size-4 text-muted-foreground" />
+                                        <span>Add files or photos</span>
+                                    </button>
+
+                                    <button
+                                        type="button"
+                                        aria-expanded={showConnectors}
+                                        onClick={() => setShowConnectors((o) => !o)}
+                                        className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-sm hover:bg-accent"
+                                    >
+                                        <LinkIcon className="size-4 text-muted-foreground" />
+                                        <span>Connectors</span>
+                                    </button>
+
+                                    {showConnectors && (
+                                        <div className="px-2 pb-1.5 pt-1">
+                                            <p className="pb-1.5 text-[11px] text-muted-foreground">
+                                                Web page — fetched and read for you
+                                            </p>
+                                            <div className="flex gap-1.5">
+                                                <input
+                                                    value={linkDraft}
+                                                    disabled={fetching}
+                                                    onChange={(e) => setLinkDraft(e.target.value)}
+                                                    placeholder="https://example.com"
+                                                    spellCheck={false}
+                                                    autoComplete="off"
+                                                    className="min-w-0 flex-1 rounded-md border bg-background px-2 py-1 text-xs outline-none"
+                                                    onKeyDown={(e) => {
+                                                        if (e.key !== "Enter") return;
+                                                        e.preventDefault();
+                                                        attachPage();
+                                                    }}
+                                                />
+                                                <button
+                                                    type="button"
+                                                    disabled={fetching}
+                                                    onClick={attachPage}
+                                                    className="rounded-md border px-2 text-xs hover:bg-accent disabled:opacity-50"
+                                                >
+                                                    {fetching ? "…" : "Add"}
+                                                </button>
+                                            </div>
+                                        </div>
+                                    )}
+                                </div>
+                            )}
+
+                            <input
+                                ref={fileInput}
+                                type="file"
+                                multiple
+                                hidden
+                                onChange={(e) => pickFiles(e.target.files)}
+                            />
+                        </div>
+
+                        <div className="text-[10px] text-muted-foreground font-mono">
+                            <kbd className="ml-auto pointer-events-none inline-flex h-5 select-none items-center gap-1 rounded border bg-muted px-1.5 font-mono text-[10px] font-medium text-muted-foreground">
+                                Enter
+                            </kbd>
+                            &nbsp;to send, &nbsp;
+                            <kbd className="pointer-events-none inline-flex h-5 select-none items-center gap-1 rounded border bg-muted px-1.5 font-mono text-[10px] font-medium text-muted-foreground">
+                                Shift+Enter
+                            </kbd>
+                            &nbsp;for a new line
+                        </div>
                     </div>
-                    <Button 
+                    <Button
                         disabled={isButtonDisabled}
                         className={cn(
                             "size-8 rounded-full",
@@ -132,6 +371,23 @@ export const MessageForm = ({ projectId, mode }: Props) => {
                     </Button>
                 </div>
             </form>
+
+            {lightbox && (
+                <div
+                    role="dialog"
+                    aria-modal="true"
+                    aria-label={lightbox.label}
+                    onClick={() => setLightbox(null)}
+                    className="fixed inset-0 z-50 grid place-items-center bg-black/80 p-8"
+                >
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                        src={lightbox.url}
+                        alt={lightbox.label}
+                        className="max-h-full max-w-full rounded-lg object-contain"
+                    />
+                </div>
+            )}
         </Form>
     )
 }

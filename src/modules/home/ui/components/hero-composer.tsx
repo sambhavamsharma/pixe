@@ -9,6 +9,11 @@ import TextareaAutosize from "react-textarea-autosize";
 
 import { useTRPC } from "@/trpc/client";
 import { SettingsDialog } from "@/modules/settings/ui/settings-dialog";
+import {
+  useAttachments,
+  withAttachments,
+  type Attachment,
+} from "@/modules/attachments/use-attachments";
 import { PROMPTS, useTypewriter } from "./use-typewriter";
 
 type Mode = "chat" | "website" | "repo";
@@ -18,22 +23,6 @@ const MODES: ReadonlyArray<{ value: Mode; label: string }> = [
   { value: "website", label: "Build a website" },
   { value: "repo", label: "Edit a repo" },
 ];
-
-interface Attachment {
-  id: string;
-  kind: "image" | "page";
-  /** Shown on the chip. */
-  label: string;
-  /** What the agent is given. */
-  url: string;
-  /** For a fetched page: its readable text, so the model gets the content. */
-  text?: string;
-}
-
-const isHttpish = (value: string) => {
-  const v = value.trim();
-  return v.startsWith("http://") || v.startsWith("https://");
-};
 
 /**
  * The inline field is narrow and its placeholder omits the scheme, so accept
@@ -49,36 +38,6 @@ const normalizeRepoUrl = (value: string) => {
 const isRepoUrl = (value: string) => {
   const v = normalizeRepoUrl(value);
   return v.startsWith("git@") ? v.includes(":") : /^https?:\/\/[^/]+\/.+/.test(v);
-};
-
-/**
- * Appends attachments to the prompt.
- *
- * They ride along as text rather than as a separate field so every mode gets
- * them without a schema change: the chat model can read a link, and the repo and
- * website agents can fetch one with their own tools.
- */
-const withAttachments = (value: string, items: Attachment[], origin: string) => {
-  if (!items.length) return value;
-
-  const images = items.filter((a) => a.kind === "image");
-  const pages = items.filter((a) => a.kind === "page");
-
-  let out = value.trim();
-
-  if (images.length) {
-    out += `\n\nAttachments:\n${images
-      .map((a) => `- image: ${origin}${a.url} (${a.label})`)
-      .join("\n")}`;
-  }
-
-  // A fetched page travels as its text, not its address: a local model cannot
-  // open a URL, so sending one would attach nothing at all.
-  for (const page of pages) {
-    out += `\n\n--- Page: ${page.label} (${page.url}) ---\n${page.text ?? ""}`;
-  }
-
-  return out;
 };
 
 /**
@@ -98,15 +57,21 @@ export const HeroComposer = () => {
   const [value, setValue] = useState("");
   const [repoUrl, setRepoUrl] = useState("");
 
-  const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [menuOpen, setMenuOpen] = useState(false);
   const [linkDraft, setLinkDraft] = useState("");
   const [showConnectors, setShowConnectors] = useState(false);
-  const [fetching, setFetching] = useState(false);
-  const [uploading, setUploading] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [lightbox, setLightbox] = useState<Attachment | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
+
+  const {
+    attachments,
+    busy: uploading,
+    fetching,
+    addFiles,
+    addPage: fetchPage,
+    remove,
+  } = useAttachments();
 
   // Only signed-in users have settings, so this quietly stays absent otherwise.
   const { data: settings } = useQuery({
@@ -132,8 +97,23 @@ export const HeroComposer = () => {
   const canSubmit = value.trim().length > 0 && repoOk && !isPending;
 
   const removeAttachment = (id: string) => {
-    setAttachments((list) => list.filter((a) => a.id !== id));
+    remove(id);
     setLightbox((open) => (open?.id === id ? null : open));
+  };
+
+  /** Everything the picker, a paste and a drop have in common. */
+  const pickFiles = async (files: FileList | File[] | null | undefined) => {
+    setMenuOpen(false);
+    await addFiles(files);
+    // Without this, choosing the same file twice in a row fires no change.
+    if (fileInput.current) fileInput.current.value = "";
+  };
+
+  const addPage = async () => {
+    if (!(await fetchPage(linkDraft))) return;
+    setLinkDraft("");
+    setMenuOpen(false);
+    setShowConnectors(false);
   };
 
   // Ctrl+U matches the shortcut printed in the menu.
@@ -157,89 +137,6 @@ export const HeroComposer = () => {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [lightbox]);
-
-  /**
-   * One path for every way an image can arrive - the picker, a paste, or a
-   * drop - so they cannot drift apart. Non-images are ignored rather than
-   * rejected loudly, since a paste usually carries text alongside the file.
-   */
-  const uploadImages = async (files: FileList | File[] | null | undefined) => {
-    const images = Array.from(files ?? []).filter((f) =>
-      f.type.startsWith("image/"),
-    );
-    if (!images.length) return;
-
-    setMenuOpen(false);
-    setUploading(true);
-    try {
-      for (const file of images) {
-        const body = new FormData();
-        body.append("file", file);
-        const res = await fetch("/api/uploads", { method: "POST", body });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data?.error ?? "Upload failed.");
-        setAttachments((list) => [
-          ...list,
-          {
-            id: data.name,
-            kind: "image",
-            // A pasted screenshot arrives as "image.png"; the type is more use.
-            label: data.originalName || `Pasted ${file.type.split("/")[1]}`,
-            url: data.url,
-          },
-        ]);
-      }
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Upload failed.");
-    } finally {
-      setUploading(false);
-      if (fileInput.current) fileInput.current.value = "";
-    }
-  };
-
-  /**
-   * Fetches the page server-side and attaches its text.
-   *
-   * Attaching the bare URL was pointless: the agent runs on a local model with
-   * no way to open it, so the link arrived as a string nobody could follow.
-   */
-  const addPage = async () => {
-    const url = linkDraft.trim();
-    if (!isHttpish(url)) {
-      toast.error("Enter a link starting with http:// or https://");
-      return;
-    }
-
-    setFetching(true);
-    try {
-      const res = await fetch("/api/connectors/fetch", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data?.error ?? "Could not fetch that page.");
-
-      setAttachments((list) => [
-        ...list,
-        {
-          id: `page-${Date.now()}`,
-          kind: "page",
-          label: data.title || data.host,
-          url: data.url,
-          text: data.text,
-        },
-      ]);
-      setLinkDraft("");
-      setMenuOpen(false);
-      setShowConnectors(false);
-      if (data.truncated) toast.info("Page attached (trimmed to fit).");
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Could not fetch that page.");
-    } finally {
-      setFetching(false);
-    }
-  };
 
   const submit = () => {
     if (!canSubmit) {
@@ -284,7 +181,7 @@ export const HeroComposer = () => {
         if (!e.dataTransfer.types.includes("Files")) return;
         e.preventDefault();
         setDragging(false);
-        uploadImages(e.dataTransfer.files);
+        pickFiles(e.dataTransfer.files);
       }}
     >
       <div className="composer-body">
@@ -297,11 +194,11 @@ export const HeroComposer = () => {
           maxRows={6}
           placeholder={placeholder}
           onPaste={(e) => {
-            // Screenshots paste as files; let text paste through untouched.
+            // A pasted file is an attachment; pasted text is just text.
             const files = Array.from(e.clipboardData.files);
-            if (!files.some((f) => f.type.startsWith("image/"))) return;
+            if (!files.length) return;
             e.preventDefault();
-            uploadImages(files);
+            pickFiles(files);
           }}
           onKeyDown={(e) => {
             // Enter sends, Shift+Enter starts a new line. isComposing guards
@@ -343,11 +240,18 @@ export const HeroComposer = () => {
                   </button>
                 </li>
               ) : (
-                <li key={a.id} className="attached-item" title={a.url}>
+                <li key={a.id} className="attached-item" title={a.url || a.label}>
+                  {a.kind === "file" ? (
+                    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M9 1.5H4.5A1.5 1.5 0 0 0 3 3v10a1.5 1.5 0 0 0 1.5 1.5h7A1.5 1.5 0 0 0 13 13V5.5L9 1.5Z" />
+                      <path d="M9 1.5V5.5H13" />
+                    </svg>
+                  ) : (
                   <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
                     <path d="M6.9 9.1a2.9 2.9 0 0 0 4.1 0l2.2-2.2A2.9 2.9 0 0 0 9.1 2.8L7.9 4a.8.8 0 0 0 1.1 1.1l1.2-1.2a1.3 1.3 0 0 1 1.9 1.9L9.9 8a1.3 1.3 0 0 1-1.9 0A.8.8 0 0 0 6.9 9.1Z" />
                     <path d="M9.1 6.9a2.9 2.9 0 0 0-4.1 0L2.8 9.1a2.9 2.9 0 0 0 4.1 4.1L8.1 12A.8.8 0 0 0 7 10.9l-1.2 1.2a1.3 1.3 0 0 1-1.9-1.9L6.1 8a1.3 1.3 0 0 1 1.9 0A.8.8 0 0 0 9.1 6.9Z" />
                   </svg>
+                  )}
                   <span className="attached-name">{a.label}</span>
                   <button
                     type="button"
@@ -509,9 +413,8 @@ export const HeroComposer = () => {
               ref={fileInput}
               type="file"
               multiple
-              accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"
               hidden
-              onChange={(e) => uploadImages(e.target.files)}
+              onChange={(e) => pickFiles(e.target.files)}
             />
           </div>
 
