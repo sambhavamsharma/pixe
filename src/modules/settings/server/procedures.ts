@@ -2,7 +2,7 @@ import { z } from "zod";
 
 import { prisma } from "@/lib/db";
 import { PROVIDERS, resolveProviderConfig } from "@/lib/providers";
-import { parseKeys, poolStatus } from "@/lib/key-pool";
+import { MAX_KEYS, parseKeys, poolStatus } from "@/lib/key-pool";
 import { createTRPCRouter, protectedProcedure } from "@/trpc/init";
 
 const settingsInput = z.object({
@@ -246,6 +246,7 @@ export const settingsRouter = createTRPCRouter({
       // and which are currently resting after a rejection.
       hasApiKey: resolved.apiKeys.length > 0,
       keyPool: poolStatus(resolved.apiKeys),
+      maxKeys: MAX_KEYS,
       // What the pipeline would actually use right now.
       resolved: {
         reasoningModel: resolved.reasoningModel,
@@ -311,8 +312,12 @@ export const settingsRouter = createTRPCRouter({
 
       // The field accepts several keys (one per line, or comma separated).
       // An omitted value keeps what is stored; an empty string clears it.
+      // Capped here rather than only in the dialog, so the limit holds however
+      // the mutation is called.
       const keys =
-        input.apiKey === undefined ? undefined : parseKeys(input.apiKey);
+        input.apiKey === undefined
+          ? undefined
+          : parseKeys(input.apiKey).slice(0, MAX_KEYS);
       const apiKeys =
         keys === undefined ? undefined : keys.join("\n") || null;
 

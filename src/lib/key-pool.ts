@@ -97,6 +97,14 @@ export function poolStatus(keys: string[]): PoolStatus {
   return { total: keys.length, available, resting };
 }
 
+/**
+ * Most keys one account is allowed to rotate through.
+ *
+ * A limit at all because each rested key is retried in turn, so a long list
+ * turns one refused request into a long stall before the run gives up.
+ */
+export const MAX_KEYS = 7;
+
 /** HTTP statuses that mean "this key is the problem, try another". */
 export function isKeyFailure(status?: string): boolean {
   return status === "429" || status === "402" || status === "401" || status === "403";

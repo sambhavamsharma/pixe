@@ -7,6 +7,7 @@ import {
   CheckIcon,
   Loader2Icon,
   PlugZapIcon,
+  PlusIcon,
   SettingsIcon,
   TriangleAlertIcon,
   WrenchIcon,
@@ -42,7 +43,8 @@ import { PROVIDER_INFO, PROVIDERS, type ProviderId } from "@/lib/providers";
 interface FormState {
   provider: ProviderId;
   baseUrl: string;
-  apiKey: string;
+  /** One row per key. Empty rows are ignored on save. */
+  apiKeys: string[];
   reasoningModel: string;
   codingModel: string;
   utilityModel: string;
@@ -51,7 +53,7 @@ interface FormState {
 const EMPTY: FormState = {
   provider: "ollama",
   baseUrl: "",
-  apiKey: "",
+  apiKeys: [""],
   reasoningModel: "",
   codingModel: "",
   utilityModel: "",
@@ -83,7 +85,9 @@ export const SettingsDialog = ({ trigger }: SettingsDialogProps = {}) => {
       setForm({
         provider: settings.provider as ProviderId,
         baseUrl: settings.baseUrl,
-        apiKey: "",
+        // Saved keys are never sent back to the browser, so the rows start
+        // empty and the saved ones are listed above them instead.
+        apiKeys: [""],
         reasoningModel: settings.reasoningModel,
         codingModel: settings.codingModel,
         utilityModel: settings.utilityModel,
@@ -113,6 +117,20 @@ export const SettingsDialog = ({ trigger }: SettingsDialogProps = {}) => {
    */
   const test = useMutation(trpc.settings.test.mutationOptions({}));
 
+  const enteredKeys = form.apiKeys.map((k) => k.trim()).filter(Boolean);
+  const maxKeys = settings?.maxKeys ?? 7;
+
+  const setKeyAt = (index: number, value: string) =>
+    set({ apiKeys: form.apiKeys.map((k, i) => (i === index ? value : k)) });
+
+  const addKeyRow = () =>
+    set({ apiKeys: [...form.apiKeys, ""].slice(0, maxKeys) });
+
+  const removeKeyRow = (index: number) => {
+    const next = form.apiKeys.filter((_, i) => i !== index);
+    set({ apiKeys: next.length ? next : [""] });
+  };
+
   const set = (patch: Partial<FormState>) => {
     // Any edit invalidates the previous result.
     test.reset();
@@ -122,7 +140,8 @@ export const SettingsDialog = ({ trigger }: SettingsDialogProps = {}) => {
   const currentInput = () => ({
     provider: form.provider,
     baseUrl: form.baseUrl,
-    apiKey: form.apiKey.length > 0 ? form.apiKey : undefined,
+    // Undefined keeps whatever is stored; a non-empty list replaces it.
+    apiKey: enteredKeys.length > 0 ? enteredKeys.join("\n") : undefined,
     reasoningModel: form.reasoningModel,
     codingModel: form.codingModel,
     utilityModel: form.utilityModel,
@@ -202,24 +221,79 @@ export const SettingsDialog = ({ trigger }: SettingsDialogProps = {}) => {
                     </span>
                   )}
                 </Label>
-                <textarea
-                  id="apiKey"
-                  rows={3}
-                  autoComplete="off"
-                  spellCheck={false}
-                  value={form.apiKey}
-                  onChange={(e) => set({ apiKey: e.target.value })}
-                  className="w-full rounded-md border bg-transparent px-3 py-2 text-sm font-mono outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
-                  placeholder={
-                    settings?.hasApiKey
-                      ? "Leave blank to keep the saved keys"
-                      : "One key per line"
-                  }
-                />
+                {/* What is already stored. The values themselves never come
+                    back to the browser, so only their labels and state can be
+                    shown - enough to tell which one is currently rested. */}
+                {settings?.hasApiKey && settings.keyPool.resting.length > 0 && (
+                  <ul className="flex flex-col gap-1">
+                    {settings.keyPool.resting.map((r) => (
+                      <li
+                        key={r.label}
+                        className="flex items-center gap-2 text-xs text-muted-foreground"
+                      >
+                        <span className="font-mono">{r.label}</span>
+                        <span className="text-amber-500">
+                          resting {r.secondsLeft}s
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+
+                <div className="flex flex-col gap-2">
+                  {form.apiKeys.map((key, i) => (
+                    <div key={i} className="flex items-center gap-2">
+                      <Input
+                        id={i === 0 ? "apiKey" : undefined}
+                        type="password"
+                        autoComplete="off"
+                        spellCheck={false}
+                        value={key}
+                        onChange={(e) => setKeyAt(i, e.target.value)}
+                        className="font-mono"
+                        placeholder={
+                          i === 0 && settings?.hasApiKey
+                            ? "Leave blank to keep the saved keys"
+                            : `Key ${i + 1}`
+                        }
+                      />
+                      {form.apiKeys.length > 1 && (
+                        <Button
+                          type="button"
+                          size="icon"
+                          variant="ghost"
+                          aria-label={`Remove key ${i + 1}`}
+                          onClick={() => removeKeyRow(i)}
+                        >
+                          <XIcon className="size-4" />
+                        </Button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+
+                <div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={addKeyRow}
+                    disabled={form.apiKeys.length >= maxKeys}
+                  >
+                    <PlusIcon className="size-4" />
+                    Add another key
+                  </Button>
+                  {form.apiKeys.length >= maxKeys && (
+                    <span className="ml-2 text-xs text-muted-foreground">
+                      {maxKeys} is the maximum.
+                    </span>
+                  )}
+                </div>
+
                 <p className="text-xs text-muted-foreground">
-                  Add several keys, one per line. If one is rate-limited or runs
-                  out of credit, Pixe rests it and retries on the next. Stored
-                  locally and never sent back to the browser.
+                  Keys are tried in order. If one is rate-limited or runs out of
+                  credit, Pixe rests it and retries the request on the next.
+                  Stored locally and never sent back to the browser.
                 </p>
               </div>
             )}
