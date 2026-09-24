@@ -13,13 +13,23 @@ import { toast } from "sonner";
 
 export interface Attachment {
   id: string;
-  kind: "image" | "page" | "file";
+  /**
+   * How the agent gets at it.
+   *
+   * "file" and "page" ride inside the prompt; "image" travels as a URL; a
+   * "document" is none of those - it is indexed on the server and passages of
+   * it are retrieved per question, so it never enters the prompt whole. That
+   * is what makes a 200-page PDF answerable at all.
+   */
+  kind: "image" | "page" | "file" | "document";
   /** Shown on the chip. */
   label: string;
   /** Where an image is served from; the source address of a fetched page. */
   url: string;
   /** The content itself, for a page or a file. */
   text?: string;
+  /** For a document: how many passages it was split into. */
+  passages?: number;
 }
 
 /**
@@ -46,6 +56,22 @@ const extensionOf = (name: string): string => {
 };
 
 const isImage = (file: File) => file.type.startsWith("image/");
+
+/** Formats that need extracting on the server rather than reading here. */
+const DOCUMENT_EXTENSIONS = ["pdf", "docx"];
+
+const isDocument = (file: File) =>
+  file.type === "application/pdf" ||
+  DOCUMENT_EXTENSIONS.includes(extensionOf(file.name));
+
+/**
+ * Past this, a text file stops being something to paste into a prompt.
+ *
+ * Below it, inlining is better: the model sees the whole file exactly, with no
+ * retrieval step to get between the question and the answer. Above it, the
+ * file would dominate every turn, so it is indexed and queried instead.
+ */
+const INLINE_LIMIT = 20_000;
 
 const isTextFile = (file: File) =>
   file.type.startsWith("text/") ||
@@ -77,6 +103,8 @@ export const withAttachments = (
   const images = items.filter((a) => a.kind === "image");
   const pages = items.filter((a) => a.kind === "page");
   const files = items.filter((a) => a.kind === "file");
+  // Documents are deliberately absent: they live on the server and only the
+  // passages matching a question are put in front of the model.
 
   let out = value.trim();
 
@@ -121,7 +149,16 @@ export interface UseAttachments {
   clear: () => void;
 }
 
-export function useAttachments(): UseAttachments {
+export function useAttachments(options?: {
+  /**
+   * Enables document uploads. Documents belong to a project - they are stored
+   * and searched per question - so without one there is nowhere to put them
+   * and large files fall back to being inlined.
+   */
+  projectId?: string;
+}): UseAttachments {
+  const projectId = options?.projectId;
+
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [busy, setBusy] = useState(false);
   const [fetching, setFetching] = useState(false);
@@ -140,16 +177,31 @@ export function useAttachments(): UseAttachments {
     if (!all.length) return;
 
     const images = all.filter(isImage);
-    const texts = all.filter((f) => !isImage(f) && isTextFile(f));
-    const rejected = all.filter((f) => !isImage(f) && !isTextFile(f));
+    const rest = all.filter((f) => !isImage(f));
+
+    /*
+     * Where each file goes. A PDF or DOCX always needs extracting on the
+     * server; a text file only goes that way when it is too big to paste.
+     */
+    const documents = projectId
+      ? rest.filter((f) => isDocument(f) || f.size > INLINE_LIMIT)
+      : [];
+    const texts = rest.filter(
+      (f) => !documents.includes(f) && isTextFile(f),
+    );
+    const rejected = rest.filter(
+      (f) => !documents.includes(f) && !texts.includes(f),
+    );
 
     if (rejected.length) {
       toast.error(
         `Cannot read ${rejected.map((f) => f.name).join(", ")}. ` +
-          `Attach images or text and code files.`,
+          (projectId
+            ? `Attach images, documents, or text and code files.`
+            : `Attach images or text and code files.`),
       );
     }
-    if (!images.length && !texts.length) return;
+    if (!images.length && !texts.length && !documents.length) return;
 
     setBusy(true);
     try {
@@ -169,6 +221,28 @@ export function useAttachments(): UseAttachments {
             url: data.url,
           },
         ]);
+      }
+
+      for (const file of documents) {
+        const body = new FormData();
+        body.append("file", file);
+        body.append("projectId", projectId!);
+        const res = await fetch("/api/documents", { method: "POST", body });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data?.error ?? `Could not read ${file.name}.`);
+        setAttachments((list) => [
+          ...list,
+          {
+            id: data.id,
+            kind: "document",
+            label: data.name,
+            url: "",
+            passages: data.passages,
+          },
+        ]);
+        toast.success(
+          `${data.name} is ready — ask about it and Pixe will look it up.`,
+        );
       }
 
       for (const file of texts) {

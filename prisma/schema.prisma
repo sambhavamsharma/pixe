@@ -53,6 +53,7 @@ model Project {
   liveSandboxUrl String?
 
   messages Message[]
+  documents Document[]
 }
 
 // NOTE: SQLite has no native enums, so these are plain strings.
@@ -142,4 +143,29 @@ model Settings {
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+}
+/**
+ * A document someone uploaded to chat with.
+ *
+ * The extracted text is kept whole for display and re-chunking, and the chunks
+ * are stored beside it as JSON so a question can be answered without parsing
+ * the original again. Retrieval is lexical and runs in-process, so a document
+ * costs nothing to keep and needs no embedding service.
+ */
+model Document {
+  id String @id @default(uuid())
+
+  projectId String
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  name String
+  /** Where the text came from: pdf, docx, text. */
+  kind String
+  /** Characters of extracted text, for showing the size without loading it. */
+  chars Int
+  text String
+  /** JSON array of { i, text } - the retrievable passages. */
+  chunks String
+
+  createdAt DateTime @default(now())
 }

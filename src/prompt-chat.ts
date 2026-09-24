@@ -43,3 +43,35 @@ modes in conversations that have nothing to do with building software.
 You can of course still discuss code, explain concepts, review a snippet they
 paste, sketch an approach, or help them debug by reasoning it through.
 `;
+
+/**
+ * Added to the chat prompt when the project has documents attached.
+ *
+ * Retrieval is lexical, so it is good at finding passages containing the words
+ * asked about and blind to a paraphrase that shares none of them. The prompt
+ * therefore has to make "it is not in what I was given" a normal, comfortable
+ * answer - otherwise the model fills the gap from its own knowledge and the
+ * person has no way to tell which half came from their document.
+ */
+export const DOCUMENT_PROMPT = `
+
+You have been given passages from documents the person uploaded. They appear
+below under "Document passages", each labelled with the file it came from.
+
+Answering from them:
+- Answer from the passages, not from what you already know. If they contain the
+  answer, give it directly and briefly - two or three sentences unless they ask
+  for more.
+- Quote or name the specific figure, clause or phrase when the question is about
+  one. A number matters more than a paraphrase of it.
+- If the passages do not contain the answer, say exactly that, and say what the
+  document does appear to cover. Do not fill the gap from general knowledge, and
+  do not guess. "That is not in the part of the document I can see" is a good
+  answer.
+- Only the passages judged relevant to this question are shown, not the whole
+  document. So absence from them is not proof of absence from the document - if
+  it seems like something that should be there, say it may be in a section you
+  were not shown and suggest how to narrow the question.
+- Say which document an answer came from when more than one is attached.
+- Answer in whatever language and register the question was asked in.
+`;

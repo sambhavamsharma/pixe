@@ -13,6 +13,7 @@ import {
     LinkIcon,
     Loader2Icon,
     PaperclipIcon,
+    BookOpenIcon,
     XIcon,
 } from "lucide-react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -62,7 +63,9 @@ export const MessageForm = ({ projectId, mode, isRunning }: Props) => {
         addPage,
         remove,
         clear,
-    } = useAttachments();
+        // Documents belong to this project: they are stored and searched per
+        // question rather than pasted into the prompt.
+    } = useAttachments({ projectId });
 
     const [menuOpen, setMenuOpen] = useState(false);
     const [showConnectors, setShowConnectors] = useState(false);
@@ -270,12 +273,19 @@ export const MessageForm = ({ projectId, mode, isRunning }: Props) => {
                                     title={a.url || a.label}
                                     className="flex h-8 max-w-[220px] items-center gap-1.5 rounded-lg border bg-background px-2 text-xs text-muted-foreground"
                                 >
-                                    {a.kind === "file" ? (
-                                        <FileTextIcon className="size-3.5 shrink-0" />
-                                    ) : (
+                                    {a.kind === "page" ? (
                                         <LinkIcon className="size-3.5 shrink-0" />
+                                    ) : a.kind === "document" ? (
+                                        <BookOpenIcon className="size-3.5 shrink-0 text-primary" />
+                                    ) : (
+                                        <FileTextIcon className="size-3.5 shrink-0" />
                                     )}
                                     <span className="truncate">{a.label}</span>
+                                    {a.kind === "document" && (
+                                        <span className="shrink-0 text-[10px] text-muted-foreground/70">
+                                            searchable
+                                        </span>
+                                    )}
                                     <button
                                         type="button"
                                         aria-label={`Remove ${a.label}`}
@@ -316,7 +326,11 @@ export const MessageForm = ({ projectId, mode, isRunning }: Props) => {
                                         className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-sm hover:bg-accent"
                                     >
                                         <PaperclipIcon className="size-4 text-muted-foreground" />
-                                        <span>Add files or photos</span>
+                                        <span>
+                                            {mode === "chat"
+                                                ? "Add files, photos or a document"
+                                                : "Add files or photos"}
+                                        </span>
                                     </button>
 
                                     <button

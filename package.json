@@ -57,6 +57,7 @@
     "inngest": "^4.20.0",
     "input-otp": "^1.4.2",
     "lucide-react": "^0.553.0",
+    "mammoth": "^1.12.3",
     "next": "15.3.4",
     "next-themes": "^0.4.6",
     "prisma": "^6.19.0",
@@ -76,6 +77,7 @@
     "sonner": "^2.0.7",
     "superjson": "^2.2.5",
     "tailwind-merge": "^3.4.0",
+    "unpdf": "^1.8.1",
     "vaul": "^1.1.2",
     "zod": "^4.1.12"
   },

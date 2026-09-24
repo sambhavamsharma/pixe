@@ -2,7 +2,13 @@ import { createAgent, createState, type Message } from "@inngest/agent-kit";
 import { makeModel } from "@/lib/model";
 
 import prisma from "@/lib/db";
-import { CHAT_PROMPT } from "@/prompt-chat";
+import { CHAT_PROMPT, DOCUMENT_PROMPT } from "@/prompt-chat";
+import {
+  isOverviewQuestion,
+  openingPassages,
+  retrieve,
+  type DocumentChunk,
+} from "@/lib/documents";
 import {
   CONVERSATION_INPUT,
   conversationMessages,
@@ -98,10 +104,60 @@ export async function runChatTask(input: {
     content: m.content,
   }));
 
+  /*
+   * Documents attached to this project, and the passages worth showing.
+   *
+   * Retrieval is lexical and runs here in-process - no embedding service, no
+   * API key, nothing downloaded. Only the passages that match the question are
+   * put in front of the model, so a 200-page PDF costs the same per answer as
+   * a one-page one.
+   */
+  const documents = await prisma.document.findMany({
+    where: { projectId },
+    select: { name: true, chunks: true },
+    orderBy: { createdAt: "asc" },
+  });
+
+  const parsed = documents.map((d) => {
+    let chunks: DocumentChunk[] = [];
+    try {
+      chunks = JSON.parse(d.chunks) as DocumentChunk[];
+    } catch {
+      console.warn(`[chat] unreadable chunks for ${d.name}`);
+    }
+    return { name: d.name, chunks };
+  });
+
+  /*
+   * "What is in this document" has no terms to rank on, so BM25 would return
+   * whatever shared a stray word. Those questions get the opening passages,
+   * which is where a document says what it is.
+   */
+  const passages = parsed.length
+    ? isOverviewQuestion(input.value)
+      ? openingPassages(parsed)
+      : retrieve(parsed, input.value)
+    : [];
+
+  const context = passages.length
+    ? "\n\nDocument passages:\n" +
+      passages
+        .map((p) => `--- ${p.documentName}, passage ${p.i + 1} ---\n${p.text}`)
+        .join("\n\n")
+    : parsed.length
+      ? `\n\nDocument passages:\n(Nothing in ${parsed
+          .map((d) => d.name)
+          .join(", ")} matched this question. Say so rather than answering ` +
+        `from general knowledge.)`
+      : "";
+
   const agent = createAgent({
     name: "chat-agent",
     description: "Conversational assistant",
-    system: CHAT_PROMPT,
+    // The document rules are only added when there is a document, so an
+    // ordinary conversation is not weighed down by instructions about
+    // passages that do not exist.
+    system: parsed.length ? CHAT_PROMPT + DOCUMENT_PROMPT + context : CHAT_PROMPT,
     model: makeModel(config),
   });
 
