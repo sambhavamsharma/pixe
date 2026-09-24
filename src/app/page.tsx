@@ -5,6 +5,7 @@ import type { Metadata, Viewport } from "next";
 import { HeroComposer } from "@/modules/home/ui/components/hero-composer";
 import { HeroShaders } from "@/modules/home/ui/components/hero-shaders";
 import { HeroNavActions } from "@/modules/home/ui/components/hero-nav-actions";
+import { IntroSplash } from "@/modules/home/ui/components/intro-splash";
 
 /**
  * Pixe landing hero.
@@ -985,6 +986,9 @@ export default function Page() {
     <>
       <style dangerouslySetInnerHTML={{ __html: CSS }} />
       <script dangerouslySetInnerHTML={{ __html: BOOT_JS }} />
+
+      {/* Plays once per browser, over everything, then gets out of the way. */}
+      <IntroSplash />
 
       <div className="stage">
         <HeroShaders />
