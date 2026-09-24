@@ -4,6 +4,10 @@ import { makeModel } from "@/lib/model";
 import prisma from "@/lib/db";
 import { CHAT_PROMPT } from "@/prompt-chat";
 import {
+  CONVERSATION_INPUT,
+  conversationMessages,
+} from "@/lib/conversation";
+import {
   resolveProviderConfig,
 } from "@/lib/providers";
 
@@ -103,18 +107,16 @@ export async function runChatTask(input: {
 
   try {
     /*
-     * History travels in the State, which is the only thing agent.run reads it
-     * from - it calls state.formatHistory() and prepends the result.
-     *
-     * It used to be passed as `messages`, which is not a field of
-     * Agent.RunOptions ({ model, network, state, maxIter, streaming,
-     * streamingContext, step }). agent-kit silently ignored it, so every
-     * message was answered with no memory of the conversation at all: "I'm
-     * Indian and live in Pune" replied "Got it! How can I help you today?"
-     * two turns into a conversation about scholarships.
+     * The whole conversation goes in the state, new message last, and the run
+     * input is empty. See conversation.ts: passing the new message to run()
+     * puts it BEFORE the history, and the model then answers the previous
+     * turn.
      */
-    const { output } = await agent.run(input.value, {
-      state: createState({}, { messages: history }),
+    const { output } = await agent.run(CONVERSATION_INPUT, {
+      state: createState(
+        {},
+        { messages: conversationMessages(history, input.value) },
+      ),
     });
 
     const reply =
