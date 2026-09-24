@@ -30,6 +30,15 @@ export interface Attachment {
   text?: string;
   /** For a document: how many passages it was split into. */
   passages?: number;
+  /**
+   * A document chosen before its project existed.
+   *
+   * The landing page has no project to attach it to yet, so the file is held
+   * here and uploaded the moment one is created. Refusing it instead - which
+   * is what used to happen - turned "drop in a CV and ask about it" into
+   * "create a project first, then find the attach button again".
+   */
+  pending?: File;
 }
 
 /**
@@ -147,6 +156,31 @@ export interface UseAttachments {
   addPage: (url: string) => Promise<boolean>;
   remove: (id: string) => void;
   clear: () => void;
+  /**
+   * Uploads anything that was waiting for a project, and returns how many
+   * landed. Called once the project exists.
+   */
+  flushDocuments: (projectId: string) => Promise<number>;
+}
+
+/** Sends one document to be extracted and indexed against a project. */
+async function uploadDocument(
+  file: File,
+  projectId: string,
+): Promise<Attachment> {
+  const body = new FormData();
+  body.append("file", file);
+  body.append("projectId", projectId);
+  const res = await fetch("/api/documents", { method: "POST", body });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data?.error ?? `Could not read ${file.name}.`);
+  return {
+    id: data.id,
+    kind: "document",
+    label: data.name,
+    url: "",
+    passages: data.passages,
+  };
 }
 
 export function useAttachments(options?: {
@@ -183,9 +217,9 @@ export function useAttachments(options?: {
      * Where each file goes. A PDF or DOCX always needs extracting on the
      * server; a text file only goes that way when it is too big to paste.
      */
-    const documents = projectId
-      ? rest.filter((f) => isDocument(f) || f.size > INLINE_LIMIT)
-      : [];
+    const documents = rest.filter(
+      (f) => isDocument(f) || f.size > INLINE_LIMIT,
+    );
     const texts = rest.filter(
       (f) => !documents.includes(f) && isTextFile(f),
     );
@@ -224,24 +258,24 @@ export function useAttachments(options?: {
       }
 
       for (const file of documents) {
-        const body = new FormData();
-        body.append("file", file);
-        body.append("projectId", projectId!);
-        const res = await fetch("/api/documents", { method: "POST", body });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data?.error ?? `Could not read ${file.name}.`);
-        setAttachments((list) => [
-          ...list,
-          {
-            id: data.id,
-            kind: "document",
-            label: data.name,
-            url: "",
-            passages: data.passages,
-          },
-        ]);
+        // No project yet: hold it and upload when there is one.
+        if (!projectId) {
+          setAttachments((list) => [
+            ...list,
+            {
+              id: `pending-${file.name}-${Date.now()}-${list.length}`,
+              kind: "document",
+              label: file.name,
+              url: "",
+              pending: file,
+            },
+          ]);
+          continue;
+        }
+        const uploaded = await uploadDocument(file, projectId);
+        setAttachments((list) => [...list, uploaded]);
         toast.success(
-          `${data.name} is ready — ask about it and Pixe will look it up.`,
+          `${uploaded.label} is ready — ask about it and Pixe will look it up.`,
         );
       }
 
@@ -321,5 +355,27 @@ export function useAttachments(options?: {
     remove: (id: string) =>
       setAttachments((list) => list.filter((a) => a.id !== id)),
     clear: () => setAttachments([]),
+
+    /*
+     * Deliberately not fatal. The project has already been created and the
+     * message is about to be sent, so a failed upload must not lose the whole
+     * request - it is reported and the conversation carries on without that
+     * document.
+     */
+    flushDocuments: async (newProjectId: string) => {
+      const waiting = attachments.filter((a) => a.pending);
+      let landed = 0;
+      for (const item of waiting) {
+        try {
+          await uploadDocument(item.pending!, newProjectId);
+          landed++;
+        } catch (e) {
+          toast.error(
+            e instanceof Error ? e.message : `Could not read ${item.label}.`,
+          );
+        }
+      }
+      return landed;
+    },
   };
 }

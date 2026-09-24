@@ -230,7 +230,12 @@ export const projectsRouter = createTRPCRouter({
             return { ok: true };
         }),
     /**
-     * Pick a stopped run back up.
+     * Run the latest message again - after a stop, or after a deferred start.
+     *
+     * Also used for the first run of a project created with `deferRun`, where
+     * documents had to be uploaded between creating the project and starting
+     * the agent. Same behaviour either way: take the newest user message and
+     * set it going.
      *
      * Nothing is replayed: the work a stopped run did is still there - files
      * on disk in the sandbox, commits in the repository workspace - and both
@@ -296,6 +301,17 @@ export const projectsRouter = createTRPCRouter({
                 // Only required in repo mode; website mode builds from scratch.
                 repoUrl: z.string().max(500).optional(),
                 baseBranch: z.string().max(200).optional(),
+                /**
+                 * Create the project and its first message, but do not start
+                 * the agent yet.
+                 *
+                 * For documents attached before the project existed: they can
+                 * only be uploaded once there is a project to attach them to,
+                 * and a run that starts first would answer the opening
+                 * question without them. The client uploads, then calls
+                 * `resume` to set the same message going.
+                 */
+                deferRun: z.boolean().optional(),
             }).refine(
                 (v) => {
                     if (v.mode !== "repo") return true;
@@ -332,10 +348,12 @@ export const projectsRouter = createTRPCRouter({
 
             // Run the agent in the background; the client follows progress via
             // the activity feed and the messages list, so we do not await it.
-            void runProjectTask({
-                projectId: createdProject.id,
-                value: input.value,
-            }).catch((e) => console.error("agent task failed", e));
+            if (!input.deferRun) {
+                void runProjectTask({
+                    projectId: createdProject.id,
+                    value: input.value,
+                }).catch((e) => console.error("agent task failed", e));
+            }
 
             return createdProject;
         }),

@@ -71,6 +71,7 @@ export const HeroComposer = () => {
     addFiles,
     addPage: fetchPage,
     remove,
+    flushDocuments,
   } = useAttachments();
 
   // Only signed-in users have settings, so this quietly stays absent otherwise.
@@ -81,8 +82,24 @@ export const HeroComposer = () => {
 
   const createProject = useMutation(
     trpc.projects.create.mutationOptions({
-      onSuccess: (data) => {
+      onSuccess: async (data) => {
         queryClient.invalidateQueries(trpc.projects.getMany.queryOptions());
+
+        /*
+         * Documents chosen here had no project to belong to yet, so they are
+         * uploaded now and the run is started afterwards.
+         *
+         * Order matters and is easy to get wrong: creating a project normally
+         * starts the agent immediately, which would answer the opening
+         * question a moment before the document it is about finished
+         * uploading. So the run was deferred, and is set going here once the
+         * document is actually searchable.
+         */
+        if (hasPendingDocuments) {
+          await flushDocuments(data.id);
+          await startRun.mutateAsync({ projectId: data.id });
+        }
+
         router.push(`/projects/${data.id}`);
       },
       onError: (error) => {
@@ -91,6 +108,17 @@ export const HeroComposer = () => {
       },
     }),
   );
+
+  /**
+   * Starts a run that creation deliberately did not.
+   *
+   * `resume` is the same operation - take the newest user message and set it
+   * going - so it is reused rather than adding a second procedure that does
+   * exactly this.
+   */
+  const startRun = useMutation(trpc.projects.resume.mutationOptions({}));
+
+  const hasPendingDocuments = attachments.some((a) => a.pending);
 
   const isPending = createProject.isPending;
   const repoOk = mode !== "repo" || isRepoUrl(repoUrl);
@@ -149,6 +177,8 @@ export const HeroComposer = () => {
       mode,
       repoUrl: normalizeRepoUrl(repoUrl) || undefined,
       value: withAttachments(value, attachments, window.location.origin),
+      // Held documents have to be uploaded before the agent reads the question.
+      deferRun: hasPendingDocuments,
     });
   };
 
@@ -241,7 +271,7 @@ export const HeroComposer = () => {
                 </li>
               ) : (
                 <li key={a.id} className="attached-item" title={a.url || a.label}>
-                  {a.kind === "file" ? (
+                  {a.kind === "document" || a.kind === "file" ? (
                     <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                       <path d="M9 1.5H4.5A1.5 1.5 0 0 0 3 3v10a1.5 1.5 0 0 0 1.5 1.5h7A1.5 1.5 0 0 0 13 13V5.5L9 1.5Z" />
                       <path d="M9 1.5V5.5H13" />
@@ -253,6 +283,11 @@ export const HeroComposer = () => {
                   </svg>
                   )}
                   <span className="attached-name">{a.label}</span>
+                  {a.kind === "document" && (
+                    // Says what will happen to it: not pasted into the prompt,
+                    // looked up a passage at a time once the project exists.
+                    <span className="attached-tag">searchable</span>
+                  )}
                   <button
                     type="button"
                     className="attached-x"

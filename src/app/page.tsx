@@ -510,6 +510,16 @@ const CSS = `
 
 .attached-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 
+/* Marks a document as searched rather than pasted, so the difference is
+   visible at the point of attaching it. */
+.attached-tag {
+  flex: none;
+  font-size: calc(9 * var(--u));
+  letter-spacing: .04em;
+  text-transform: uppercase;
+  opacity: .5;
+}
+
 .attached-x {
   flex: none;
   width: calc(13 * var(--u)); height: calc(13 * var(--u));
