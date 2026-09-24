@@ -10,6 +10,7 @@ import { makeModelFactory, MAX_TOKENS_CAP } from "@/lib/model";
 import { getSandbox, lastAssistantTextMessageContent } from "@/inngest/utils";
 import {
   createSandbox,
+  setSandboxOwner,
   readServerLog,
   getSandboxUrl,
   SANDBOX_INTERNAL_PORT,
@@ -284,6 +285,9 @@ export async function runWebsiteTask(input: {
       // serving, and it hot-reloads as files land, so the Preview tab can show
       // the site being built instead of staying blank until everything is done.
       await recordSandboxUrl(input.projectId, getSandboxUrl(sandbox));
+      // The shared workspace now holds this project, so opening another one
+      // knows its preview has to be restored before it can be shown.
+      await setSandboxOwner(input.projectId);
       await logActivity(input.projectId, "setup", "Sandbox ready");
       return sandbox.sandboxId;
     });

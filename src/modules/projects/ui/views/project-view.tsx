@@ -7,7 +7,7 @@ import {
 } from "@/components/ui/resizable";
 
 import { MessagesContainer } from "../components/messages-container";
-import { Suspense, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import { Fragment } from "@/generated/client";
 import { ProjectHeader } from "../components/project-header";
 import { ChangeView } from "../components/change-view";
@@ -26,7 +26,11 @@ import { FileExplorer } from "@/components/file-explorer"
 import { UserControl } from "@/components/user-components";
 import { SettingsDialog } from "@/modules/settings/ui/settings-dialog";
 import { useMediaQuery } from "@/hooks/use-media-query";
-import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
+import {
+  useMutation,
+  useQuery,
+  useSuspenseQuery,
+} from "@tanstack/react-query";
 import { useTRPC } from "@/trpc/client";
 import { ErrorBoundary } from "react-error-boundary";
 
@@ -91,6 +95,31 @@ export const ProjectView = ({ projectId }: Props) => {
      * fragment that only appears when the whole run finishes.
      */
     const previewUrl = activeFragment?.sandboxUrl ?? live?.sandboxUrl ?? null;
+
+    /*
+     * Put this project's site back in the shared workspace when returning to
+     * it later.
+     *
+     * One workspace serves every website project and each build resets it, so
+     * a project finished earlier shows whatever was built last - usually the
+     * Next.js starter page, which looks exactly like the work having been
+     * lost. The files are in the fragment; this writes them back. The
+     * procedure is a no-op when the workspace already holds this project or a
+     * run is in flight, so it is safe to fire on arrival.
+     */
+    const restored = useRef(false);
+    const restorePreview = useMutation(
+        trpc.projects.restorePreview.mutationOptions({}),
+    );
+
+    useEffect(() => {
+        if (restored.current || isChat || !activeFragment) return;
+        restored.current = true;
+        restorePreview.mutate({ projectId });
+        // Only on arrival at a finished project; a rebuild claims the
+        // workspace itself.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [projectId, isChat, Boolean(activeFragment)]);
 
     /**
      * The collapse toggle belongs at the top-left corner of the window, next to

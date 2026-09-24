@@ -4,6 +4,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 
 import { Sandbox } from "@e2b/code-interpreter";
+import { ensureLayoutStyles } from "@/lib/file-content";
 import { SANDBOX_TIMEOUT } from "./types";
 
 /**
@@ -478,4 +479,78 @@ export function getSandboxUrl(sandbox: PixeSandbox): string {
     return `http://localhost:${LOCAL_PORT}`;
   }
   return `https://${sandbox.getHost(3000)}`;
+}
+
+/**
+ * Which project's site the shared workspace currently holds.
+ *
+ * There is one local workspace and every build resets it, so opening a project
+ * finished a while ago showed whatever the last build left behind - usually
+ * the untouched Next.js starter page. The finished files are still in the
+ * fragment, so the preview can be put back; this marker is what says whether
+ * it needs to be.
+ *
+ * Kept outside app/, which resetAppDir clears.
+ */
+const OWNER_FILE = path.join(LOCAL_ROOT, "workspace-owner");
+
+export async function sandboxOwner(): Promise<string | null> {
+  if (!IS_LOCAL_SANDBOX) return null;
+  try {
+    return (await fs.readFile(OWNER_FILE, "utf8")).trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+export async function setSandboxOwner(projectId: string): Promise<void> {
+  if (!IS_LOCAL_SANDBOX) return;
+  try {
+    await fs.mkdir(LOCAL_ROOT, { recursive: true });
+    await fs.writeFile(OWNER_FILE, projectId, "utf8");
+  } catch (e) {
+    console.warn("[sandbox] could not record the owner:", (e as Error)?.message);
+  }
+}
+
+/**
+ * Puts a finished project's files back into the workspace so its preview works
+ * again, and returns where it is served.
+ *
+ * Resets first: leftovers from whatever was built last would otherwise sit
+ * alongside these files, and a stale route still answers.
+ */
+export async function restoreProjectFiles(
+  projectId: string,
+  files: Record<string, string>,
+): Promise<string | null> {
+  if (!IS_LOCAL_SANDBOX) return null;
+
+  await ensureWorkspace();
+  await resetAppDir();
+
+  const sandbox = new LocalSandbox();
+  for (const [file, contents] of Object.entries(files)) {
+    try {
+      /*
+       * Repaired on the way back in, not just on the way out.
+       *
+       * A fragment is a record of what was written at the time, and anything
+       * built before the layout guard existed carries a root layout with no
+       * stylesheet import - restoring it verbatim would faithfully reproduce
+       * an unstyled site.
+       */
+      const { content } = ensureLayoutStyles(file, contents);
+      await sandbox.files.write(file, content);
+    } catch (e) {
+      console.warn(
+        `[sandbox] could not restore ${file}:`,
+        (e as Error)?.message,
+      );
+    }
+  }
+
+  await setSandboxOwner(projectId);
+  await ensureServer(false);
+  return getSandboxUrl(sandbox);
 }

@@ -1,6 +1,10 @@
 import { runProjectTask } from "@/agent";
 import { prisma } from "@/lib/db"
 import { isRunActive, requestCancel } from "@/lib/run-context";
+import {
+    restoreProjectFiles,
+    sandboxOwner,
+} from "@/inngest/sandbox";
 import { createTRPCRouter, protectedProcedure } from "@/trpc/init"
 import { TRPCError } from "@trpc/server";
 import { generateSlug } from "random-word-slugs"
@@ -229,6 +233,51 @@ export const projectsRouter = createTRPCRouter({
             });
             return { ok: true };
         }),
+    /**
+     * Put an old project's site back in the preview.
+     *
+     * There is one local workspace and every build resets it, so returning to
+     * a project finished earlier showed whatever the last build left behind -
+     * usually the untouched Next.js starter page, which reads as the work
+     * having been lost. It has not been: the finished files are in the
+     * fragment, so they are written back.
+     *
+     * Only when the workspace is holding something else, and never while a run
+     * is going - restoring underneath a build would delete the files it is
+     * still writing.
+     */
+    restorePreview: protectedProcedure
+        .input(z.object({ projectId: z.string().min(1) }))
+        .mutation(async ({ input, ctx }) => {
+            const project = await prisma.project.findFirst({
+                where: { id: input.projectId, userId: ctx.auth.userId },
+                select: { id: true, mode: true },
+            });
+            if (!project) {
+                throw new TRPCError({ code: "NOT_FOUND", message: "Project not found" });
+            }
+            if (project.mode !== "website") {
+                return { restored: false, sandboxUrl: null };
+            }
+            if (isRunActive(input.projectId) || (await sandboxOwner()) === input.projectId) {
+                return { restored: false, sandboxUrl: null };
+            }
+
+            const latest = await prisma.fragment.findFirst({
+                where: { message: { projectId: input.projectId } },
+                orderBy: { createdAt: "desc" },
+                select: { files: true },
+            });
+
+            const files = (latest?.files ?? {}) as Record<string, string>;
+            if (!Object.keys(files).length) {
+                return { restored: false, sandboxUrl: null };
+            }
+
+            const sandboxUrl = await restoreProjectFiles(input.projectId, files);
+            return { restored: Boolean(sandboxUrl), sandboxUrl };
+        }),
+
     /**
      * Run the latest message again - after a stop, or after a deferred start.
      *
