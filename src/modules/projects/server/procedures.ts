@@ -229,6 +229,63 @@ export const projectsRouter = createTRPCRouter({
             });
             return { ok: true };
         }),
+    /**
+     * Pick a stopped run back up.
+     *
+     * Nothing is replayed: the work a stopped run did is still there - files
+     * on disk in the sandbox, commits in the repository workspace - and both
+     * runners already carry that forward. So resuming is the original
+     * instruction sent again, and the pipeline continues from what it finds
+     * rather than starting over.
+     *
+     * Refuses when a run is already going, so a double click cannot start two
+     * runs against one workspace.
+     */
+    resume: protectedProcedure
+        .input(z.object({ projectId: z.string().min(1) }))
+        .mutation(async ({ input, ctx }) => {
+            const project = await prisma.project.findFirst({
+                where: { id: input.projectId, userId: ctx.auth.userId },
+                select: { id: true },
+            });
+            if (!project) {
+                throw new TRPCError({ code: "NOT_FOUND", message: "Project not found" });
+            }
+
+            if (isRunActive(input.projectId)) {
+                throw new TRPCError({
+                    code: "CONFLICT",
+                    message: "This project is already running.",
+                });
+            }
+
+            const lastUser = await prisma.message.findFirst({
+                where: { projectId: input.projectId, role: "USER" },
+                orderBy: { createdAt: "desc" },
+            });
+            if (!lastUser) {
+                throw new TRPCError({
+                    code: "BAD_REQUEST",
+                    message: "There is nothing to resume.",
+                });
+            }
+
+            /*
+             * The stop notice is removed rather than left above the new work.
+             * Kept, it reads as though the run stopped twice, and the Resume
+             * button would sit there offering to do what has just been done.
+             */
+            await prisma.message.deleteMany({
+                where: { projectId: input.projectId, type: "CANCELLED" },
+            });
+
+            void runProjectTask({
+                projectId: input.projectId,
+                value: lastUser.content,
+            }).catch((e) => console.error("resumed task failed", e));
+
+            return { ok: true };
+        }),
     create: protectedProcedure
         .input(
             z.object({

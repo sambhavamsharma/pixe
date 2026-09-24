@@ -983,7 +983,9 @@ export async function runAgentTask(input: {
               "Stopped. Anything the agent had already changed is still in " +
               "the workspace, uncommitted — send another message to carry on.",
             role: "ASSISTANT",
-            type: "ERROR",
+            // Not an error. A stop is a decision, and only a stop can be
+            // resumed - the UI keys the Resume control off this.
+            type: "CANCELLED",
           },
         })
       );

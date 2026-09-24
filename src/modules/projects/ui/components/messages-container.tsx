@@ -2,7 +2,12 @@
 
 import { cn } from "@/lib/utils";
 import { useTRPC } from "@/trpc/client";
-import { useSuspenseQuery } from "@tanstack/react-query";
+import {
+  useMutation,
+  useQueryClient,
+  useSuspenseQuery,
+} from "@tanstack/react-query";
+import { toast } from "sonner";
 import { MessageCard } from "./message-card";
 import { MessageForm } from "./message-form";
 import { useEffect, useRef } from "react";
@@ -60,6 +65,34 @@ export const MessagesContainer = ({
   const lastMessage = messages[messages.length - 1];
   const isLastMessageUser = lastMessage?.role === "USER";
 
+  /*
+   * The stop notice that Resume belongs to.
+   *
+   * Only the newest one: an older stop has already been superseded by
+   * whatever was asked after it, and offering to resume that would restart
+   * work the conversation has moved past.
+   */
+  const lastStoppedId =
+    lastMessage?.type === "CANCELLED" ? lastMessage.id : undefined;
+
+  const queryClient = useQueryClient();
+
+  const resume = useMutation(
+    trpc.projects.resume.mutationOptions({
+      onSuccess: () => {
+        // The stop notice is deleted server-side, so the list has to be
+        // refetched for the spinner to take its place.
+        queryClient.invalidateQueries(
+          trpc.messages.getMany.queryOptions({ projectId }),
+        );
+        queryClient.invalidateQueries(
+          trpc.projects.activity.queryOptions({ projectId }),
+        );
+      },
+      onError: (error) => toast.error(error.message),
+    }),
+  );
+
   return (
     <div className="flex flex-col flex-1 min-h-0">
       <div className="flex-1 min-h-0 overflow-auto">
@@ -82,6 +115,14 @@ export const MessagesContainer = ({
               isActiveFragment={activeFragment?.id === message.fragment?.id}
               onFragmentClick={() => setActiveFragment(message.fragment)}
               type={message.type}
+              // Only the most recent stop is resumable: an older one has
+              // already been superseded by whatever was asked next.
+              onResume={
+                message.id === lastStoppedId
+                  ? () => resume.mutate({ projectId })
+                  : undefined
+              }
+              isResuming={resume.isPending}
             />
           ))}
           {isLastMessageUser &&

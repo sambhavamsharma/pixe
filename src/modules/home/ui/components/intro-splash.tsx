@@ -4,68 +4,36 @@ import { useEffect, useState } from "react";
 import PixelFlowField from "@/components/ui/pixel-flow-field";
 
 /**
- * The wordmark that plays the first time someone opens Pixe.
+ * The wordmark that plays when the landing page loads.
  *
- * Once per browser, not once per page load: it is a welcome, and a welcome you
- * sit through on every navigation is an obstacle. The flag lives in
- * localStorage, so it plays again in a private window or after clearing site
- * data - which is also how you see it again on purpose.
+ * Every load, not once per browser. It was gated on localStorage first, which
+ * meant almost nobody ever saw it - including the person who asked for it,
+ * since a refresh is the natural way to look at something again.
  *
- * Deliberately cheap to skip. Click, press a key, or wait; whichever comes
- * first ends it.
+ * Deliberately cheap to skip: click, press a key, or wait; whichever comes
+ * first ends it. It never blocks a project page, only the landing page.
  */
-
-/** Bumping this replays the intro for everyone, if it is ever redesigned. */
-const SEEN_KEY = "pixe.intro.seen.v1";
 
 /** Long enough for the field to gather into the word, short enough to forgive. */
 const HOLD_MS = 2600;
 const FADE_MS = 520;
 
-/*
- * Decided once per page load, not once per mount.
- *
- * React runs effects twice in development, and the first version marked the
- * intro seen as soon as it started playing - so the remount read the flag it
- * had just written and skipped straight to the page. Holding the answer at
- * module scope means a remount gets the same answer the first mount did.
- */
-let seenThisLoad: boolean | null = null;
-
-const hasSeenIntro = (): boolean => {
-  if (seenThisLoad !== null) return seenThisLoad;
-  try {
-    seenThisLoad = window.localStorage.getItem(SEEN_KEY) === "1";
-  } catch {
-    // Private mode or blocked storage: play it. Better an extra welcome than
-    // a crash on the first thing anyone sees.
-    seenThisLoad = false;
-  }
-  return seenThisLoad;
-};
-
-const markIntroSeen = () => {
-  seenThisLoad = true;
-  try {
-    window.localStorage.setItem(SEEN_KEY, "1");
-  } catch {
-    // It will play again next time. Harmless.
-  }
-};
-
 export const IntroSplash = () => {
   /*
-   * Three states, not two. "unknown" is the server render and the first client
-   * pass: localStorage cannot be read while prerendering, and guessing either
-   * way would either flash the splash at people who have seen it or tear the
-   * hydration. Nothing renders until the answer is known.
+   * Starts as "unknown" rather than "playing", so the server renders nothing.
+   *
+   * This page is prerendered. Emitting the overlay on the server would put a
+   * full-screen black layer into the HTML, where it would be visible before
+   * React attached and could not be dismissed until it did. It is mounted on
+   * the client instead, which is also what keeps the markup identical on both
+   * sides - this page has a history of hydration mismatches.
    */
   const [phase, setPhase] = useState<"unknown" | "playing" | "leaving" | "done">(
     "unknown",
   );
 
   useEffect(() => {
-    setPhase(hasSeenIntro() ? "done" : "playing");
+    setPhase("playing");
   }, []);
 
   useEffect(() => {
@@ -91,8 +59,6 @@ export const IntroSplash = () => {
 
   useEffect(() => {
     if (phase !== "leaving") return;
-    // Marked seen only once it has actually played.
-    markIntroSeen();
     const timer = window.setTimeout(() => setPhase("done"), FADE_MS);
     return () => window.clearTimeout(timer);
   }, [phase]);

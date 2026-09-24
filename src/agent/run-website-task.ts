@@ -1028,7 +1028,9 @@ stderr: ${buffers.stderr}`,
               "Stopped. The files written so far are still in the sandbox and " +
               "in the preview — send another message to carry on from here.",
             role: "ASSISTANT",
-            type: "ERROR",
+            // Not an error. A stop is a decision, and only a stop can be
+            // resumed - the UI keys the Resume control off this.
+            type: "CANCELLED",
           },
         })
       );

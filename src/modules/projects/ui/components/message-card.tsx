@@ -2,9 +2,10 @@ import { Fragment } from "@/generated/client";
 import { cn } from "@/lib/utils";
 
 // SQLite stores these as plain strings (no native enums):
-//   role: "USER" | "ASSISTANT"    type: "RESULT" | "ERROR"
+//   role: "USER" | "ASSISTANT"    type: "RESULT" | "ERROR" | "CANCELLED"
 import { format } from "date-fns";
-import { ChevronRightIcon, Code2Icon } from "lucide-react";
+import { ChevronRightIcon, Code2Icon, Loader2Icon, PlayIcon } from "lucide-react";
+import { Button } from "@/components/ui/button";
 
 interface UserMessageProps {
     content: string;
@@ -70,6 +71,9 @@ interface AssistantMessageProps {
     isActiveFragment: boolean;
     onFragmentClick: (Fragment: Fragment) => void;
     type: string;
+    /** Only a stopped run offers this. */
+    onResume?: () => void;
+    isResuming?: boolean;
 }
 
 const AssistantMessage = ({
@@ -79,11 +83,17 @@ const AssistantMessage = ({
     isActiveFragment,
     onFragmentClick,
     type,
+    onResume,
+    isResuming,
 }: AssistantMessageProps) => {
+    const stopped = type === "CANCELLED";
+
     return (
         <div className={cn(
             "group flex flex-col pb-8",
             type === "ERROR" && "text-red-700 dark:text-red-500",
+            // A stop is not a failure, so it does not get the failure colour.
+            stopped && "text-muted-foreground",
         )}>
             {/*
               * No avatar and no name badge. In a two-party conversation the
@@ -98,6 +108,25 @@ const AssistantMessage = ({
                         isActiveFragment={isActiveFragment}
                         onFragmentClick={onFragmentClick}
                     />
+                )}
+                {stopped && onResume && (
+                    <div>
+                        <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            disabled={isResuming}
+                            onClick={onResume}
+                            className="gap-1.5"
+                        >
+                            {isResuming ? (
+                                <Loader2Icon className="size-3.5 animate-spin" />
+                            ) : (
+                                <PlayIcon className="size-3.5" />
+                            )}
+                            {isResuming ? "Resuming…" : "Resume"}
+                        </Button>
+                    </div>
                 )}
             </div>
             <span className="mt-2 text-xs text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100">
@@ -115,6 +144,8 @@ interface MessageCardProps {
     isActiveFragment: boolean;
     onFragmentClick: (fragment: Fragment) => void;
     type: string;
+    onResume?: () => void;
+    isResuming?: boolean;
 }
 
 export const MessageCard = ({
@@ -125,6 +156,8 @@ export const MessageCard = ({
     isActiveFragment,
     onFragmentClick,
     type,
+    onResume,
+    isResuming,
 }: MessageCardProps) => {
     if (role === "ASSISTANT") {
         return (
@@ -135,6 +168,8 @@ export const MessageCard = ({
                 isActiveFragment={isActiveFragment}
                 onFragmentClick={onFragmentClick}
                 type={type}
+                onResume={onResume}
+                isResuming={isResuming}
             />
         )
     }

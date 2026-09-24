@@ -67,7 +67,7 @@ export async function runChatTask(input: {
    * the assistant said only invites the model to talk about it.
    */
   const recent = await prisma.message.findMany({
-    where: { projectId, type: { not: "ERROR" } },
+    where: { projectId, type: { notIn: ["ERROR", "CANCELLED"] } },
     orderBy: { createdAt: "desc" },
     take: 41,
   });
