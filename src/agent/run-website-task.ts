@@ -30,6 +30,10 @@ import {
   localImportSpecifiers,
 } from "@/lib/file-content";
 import { attachmentNote, stageAttachments } from "@/lib/attachment-assets";
+import {
+  CONVERSATION_INPUT,
+  conversationMessages,
+} from "@/lib/conversation";
 import { toolParams } from "@/lib/tool-schema";
 import {
   clearCancel,
@@ -399,48 +403,50 @@ export async function runWebsiteTask(input: {
       );
     }
 
+    /*
+     * What the agent reads before it starts: the conversation so far, then a
+     * note about anything already in the sandbox, then the request itself.
+     *
+     * The request goes last - see conversation.ts. Passing it to run() puts it
+     * ahead of all of this, and a follow-up is then read as though it came
+     * before the conversation it follows.
+     */
+    const sandboxNote = carriedPaths.length
+      ? [
+          isFollowUp
+            ? "This site is already built and working. The user is asking for "
+              + "a CHANGE, not a rebuild. Read the file that needs it with "
+              + "readFile, rewrite only that file, and leave everything else "
+              + "exactly as it is. Do not replan the site, do not restyle "
+              + "pages you were not asked about. These files exist:"
+            : "A previous run was interrupted. These files have been restored "
+              + "to the sandbox and do not need rewriting unless they are "
+              + "wrong:",
+          ...carriedPaths.map((f) => `- ${f}`),
+          isFollowUp
+            ? "Make the smallest change that does what was asked, then call "
+              + "verifyApp."
+            : "Read one with readFile before changing it, and carry on from there.",
+          note,
+        ]
+          .filter(Boolean)
+          .join("\n")
+      : note;
+
+    const priorMessages: Message[] = sandboxNote
+      ? [
+          ...rewrittenMessages,
+          { type: "text", role: "assistant", content: sandboxNote } as Message,
+        ]
+      : rewrittenMessages;
+
     const state = createState<AgentState>(
       {
         summary: "",
         files: carriedFiles,
         planTries: 0,
       },
-      {
-        messages: carriedPaths.length
-          ? [
-              ...rewrittenMessages,
-              {
-                type: "text",
-                role: "assistant",
-                content: [
-                  isFollowUp
-                    ? "This site is already built and working. The user is "
-                      + "asking for a CHANGE, not a rebuild. Read the file that "
-                      + "needs it with readFile, rewrite only that file, and "
-                      + "leave everything else exactly as it is. Do not replan "
-                      + "the site, do not restyle pages you were not asked "
-                      + "about. These files exist:"
-                    : "A previous run was interrupted. These files have been "
-                      + "restored to the sandbox and do not need rewriting "
-                      + "unless they are wrong:",
-                  ...carriedPaths.map((f) => `- ${f}`),
-                  isFollowUp
-                    ? "Make the smallest change that does what was asked, then "
-                      + "call verifyApp."
-                    : "Read one with readFile before changing it, and carry on from there.",
-                  note,
-                ]
-                  .filter(Boolean)
-                  .join("\n"),
-              } as Message,
-            ]
-          : note
-            ? [
-                ...rewrittenMessages,
-                { type: "text", role: "assistant", content: note } as Message,
-              ]
-            : rewrittenMessages,
-      }
+      { messages: conversationMessages(priorMessages, promptValue) }
     );
 
     // --- Shared tools (all reference the same sandbox) -----------------------
@@ -976,7 +982,7 @@ stderr: ${buffers.stderr}`,
     // that dies silently and a UI that spins forever.
     let result;
     try {
-      result = await network.run(promptValue, { state });
+      result = await network.run(CONVERSATION_INPUT, { state });
     } catch (e) {
       const raw = (e as Error)?.message ?? String(e);
       const status = /status code:\s*(\d+)/.exec(raw)?.[1];

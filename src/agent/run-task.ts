@@ -39,6 +39,10 @@ import {
 } from "@/prompt";
 import prisma from "@/lib/db";
 import { checkFileContent } from "@/lib/file-content";
+import {
+  CONVERSATION_INPUT,
+  conversationMessages,
+} from "@/lib/conversation";
 import { toolParams } from "@/lib/tool-schema";
 import { clearCancel, isCancelled, recordProgress } from "@/lib/run-context";
 import {
@@ -336,9 +340,14 @@ export async function runAgentTask(input: {
       return formatted.reverse();
     });
 
+    /*
+     * The request goes last, after the previous turns - see conversation.ts.
+     * Passing it to run() instead puts it before them, and the agent reads the
+     * conversation as if the newest message were the oldest.
+     */
     const state = createState<AgentState>(
       { summary: "", edits: 0, repoOps: 0, exploreTries: 0, planTries: 0 },
-      { messages: previousMessages }
+      { messages: conversationMessages(previousMessages, event.data.value) }
     );
 
     // --- Tools --------------------------------------------------------------
@@ -882,7 +891,7 @@ export async function runAgentTask(input: {
       // instead of registering colliding step IDs — which under Inngest v4 was
       // replaying memoized inference and silently dropping every tool call.
       await baselineChecks();
-      result = await network.run(event.data.value, { state });
+      result = await network.run(CONVERSATION_INPUT, { state });
     } catch (e) {
       const raw = (e as Error)?.message ?? String(e);
       const status = /status code:\s*(\d+)/.exec(raw)?.[1];
