@@ -27,6 +27,7 @@ import {
 import prisma from "@/lib/db";
 import {
   checkFileContent,
+  ensureLayoutStyles,
   localImportSpecifiers,
 } from "@/lib/file-content";
 import { attachmentNote, stageAttachments } from "@/lib/attachment-assets";
@@ -507,25 +508,41 @@ export async function runWebsiteTask(input: {
         const checked = checkFileContent(filePath, content);
         if (checked.error) return checked.error;
 
+        // Restores the stylesheet import if the root layout lost it. Without
+        // it every Tailwind class is inert and the site renders as raw HTML,
+        // while still compiling and returning 200.
+        const styled = ensureLayoutStyles(filePath, checked.content);
+
         const result = await withStep<
-          { path: string; content: string; missing: string[] } | string
+          | {
+              path: string;
+              content: string;
+              missing: string[];
+              repairedStyles: boolean;
+            }
+          | string
         >(
           step,
           "createOrUpdateFiles",
           async () => {
           try {
             const sandbox = await getSandbox(sandboxId);
-            await sandbox.files.write(filePath, checked.content);
+            await sandbox.files.write(filePath, styled.content);
             await logActivity(input.projectId, "code", "Wrote file", filePath);
             // Surfaces it in the Files tab straight away, rather than at the
             // end of the run when the fragment is finally created.
-            await recordLiveFile(input.projectId, filePath, checked.content);
+            await recordLiveFile(input.projectId, filePath, styled.content);
             const missing = await missingLocalImports(
               sandbox,
               filePath,
-              checked.content,
+              styled.content,
             );
-            return { path: filePath, content: checked.content, missing };
+            return {
+              path: filePath,
+              content: styled.content,
+              missing,
+              repairedStyles: styled.repaired,
+            };
           } catch (e) {
             return "Error: " + e;
           }
@@ -537,11 +554,21 @@ export async function runWebsiteTask(input: {
             path: string;
             content: string;
             missing: string[];
+            repairedStyles: boolean;
           };
           network.state.data.files = {
             ...(network.state.data.files || {}),
             [written.path]: written.content,
           };
+
+          if (written.repairedStyles) {
+            await logActivity(
+              input.projectId,
+              "code",
+              "Restored the stylesheet import",
+              written.path,
+            );
+          }
 
           if (written.missing.length) {
             await logActivity(
@@ -561,7 +588,14 @@ export async function runWebsiteTask(input: {
             );
           }
 
-          return `OK: wrote ${written.path}`;
+          return (
+            `OK: wrote ${written.path}` +
+            (written.repairedStyles
+              ? `. Note: it was missing \`import "./globals.css"\`, which has ` +
+                `been added - without it no Tailwind class does anything. Keep ` +
+                `that import in every version of this file.`
+              : "")
+          );
         }
         return typeof result === "string" ? result : "Error: write failed";
       },
@@ -661,6 +695,20 @@ export async function runWebsiteTask(input: {
         // The untouched create-next-app template compiles and returns 200, so
         // tsc+HTTP alone would pass even when the agent built nothing. Require
         // that app/page.tsx is no longer the starter page.
+        /*
+         * A layout without the stylesheet import compiles and serves 200 while
+         * rendering completely unstyled, so nothing else in this check would
+         * notice. Writes are repaired, but a file could arrive by another route
+         * - the terminal tool, say - so the invariant is checked here too.
+         */
+        let stylesMissing = false;
+        try {
+          const layout = await sandbox.files.read("/home/user/app/layout.tsx");
+          stylesMissing = !/import\s+["']\.\/globals\.css["']/.test(layout);
+        } catch {
+          // A missing layout is reported by the render check below.
+        }
+
         let pageReplaced = true;
         let pageMissing = false;
         try {
@@ -676,7 +724,7 @@ export async function runWebsiteTask(input: {
 
         const typesOk = tscOut.length === 0;
         const pageOk = brokenRoutes.length === 0;
-        if (typesOk && pageOk && pageReplaced) {
+        if (typesOk && pageOk && pageReplaced && !stylesMissing) {
           return {
             passed: true,
             report:
@@ -691,6 +739,14 @@ export async function runWebsiteTask(input: {
 [TypeScript errors]
 ${tscOut}
 `;
+        if (stylesMissing) {
+          report +=
+            "\n[No styling] app/layout.tsx does not import ./globals.css, so " +
+            "Tailwind is not loaded and every className is doing nothing - the " +
+            "site renders as unstyled HTML. Add `import \"./globals.css\";` at " +
+            "the top of app/layout.tsx.\n";
+        }
+
         if (pageMissing) {
           report +=
             "\n[Missing] app/page.tsx could not be read. Write it with" +

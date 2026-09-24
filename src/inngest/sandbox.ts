@@ -127,6 +127,55 @@ async function pathExists(p: string): Promise<boolean> {
   }
 }
 
+/**
+ * Makes sure every package the stylesheet imports is actually installed.
+ *
+ * app/globals.css does `@import "tw-animate-css"`, and the workspace's
+ * node_modules had been materialised as a real directory rather than the
+ * junction to the template's, missing that package. Turbopack does not report
+ * it as a missing module - it panics, the dev server dies, and every route
+ * returns 500:
+ *
+ *   Vc<FileSystemPath>("").join("../../node_modules/tw-animate-css/...")
+ *   leaves the filesystem root
+ *
+ * Which made this the worst kind of failure: a generated site that correctly
+ * imported its stylesheet crashed, while one that forgot to import it served
+ * happily and rendered as unstyled HTML. The broken thing worked and the
+ * correct thing did not.
+ */
+async function healStylesheetPackages(): Promise<void> {
+  const css = path.join(LOCAL_WORKSPACE, "app", "globals.css");
+  let source: string;
+  try {
+    source = await fs.readFile(css, "utf8");
+  } catch {
+    return;
+  }
+
+  // Bare specifiers only: "./x.css" is a file in the project, not a package.
+  const packages = [...source.matchAll(/@import\s+["']([^"'.][^"']*)["']/g)]
+    .map((m) => m[1].split("/")[0])
+    .filter((name) => name && name !== "tailwindcss");
+
+  for (const name of new Set(packages)) {
+    const installed = path.join(LOCAL_WORKSPACE, "node_modules", name);
+    if (await pathExists(installed)) continue;
+
+    const fromTemplate = path.join(LOCAL_TEMPLATE, "node_modules", name);
+    if (!(await pathExists(fromTemplate))) {
+      console.warn(
+        `[sandbox] ${name} is imported by globals.css but is not installed ` +
+          `in the template either - the dev server will fail to compile CSS`
+      );
+      continue;
+    }
+
+    console.warn(`[sandbox] restoring missing package ${name} into the workspace`);
+    await fs.cp(fromTemplate, installed, { recursive: true });
+  }
+}
+
 async function ensureWorkspace(): Promise<void> {
   if (!(await pathExists(LOCAL_TEMPLATE))) {
     throw new Error(
@@ -156,6 +205,10 @@ async function ensureWorkspace(): Promise<void> {
         !src.includes(`${path.sep}.git`),
     });
   }
+
+  // Checked on every run, not only on creation: the workspace persists, and a
+  // node_modules that was complete once can stop being so.
+  await healStylesheetPackages();
 }
 
 // Reset the generated app code back to the template's clean slate. Generated

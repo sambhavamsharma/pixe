@@ -165,3 +165,38 @@ export function checkFileContent(path: string, raw: string): ContentCheck {
 
   return { content };
 }
+
+/**
+ * The stylesheet import a Next.js root layout cannot work without.
+ *
+ * Tailwind reaches the page through exactly one line - `import "./globals.css"`
+ * in app/layout.tsx. An agent rewriting the layout to add a header and footer
+ * has no reason to think about it, and drops it: every className then does
+ * nothing and the site renders as unstyled HTML, serif type and blue
+ * underlined links, while still compiling and returning HTTP 200. Verification
+ * passes, the preview looks broken, and nothing in the output says why.
+ *
+ * So it is restored rather than merely asked for. This is not a style choice
+ * being overridden - it is a file that cannot do its job without this line.
+ */
+const GLOBALS_IMPORT = /import\s+["']\.\/globals\.css["']/;
+
+export function ensureLayoutStyles(
+  path: string,
+  content: string,
+): { content: string; repaired: boolean } {
+  const isRootLayout = /^(src\/)?app\/layout\.tsx$/.test(path.replace(/^\/+/, ""));
+  if (!isRootLayout || GLOBALS_IMPORT.test(content)) {
+    return { content, repaired: false };
+  }
+
+  // After any "use client" directive, which must stay the first statement.
+  const directive = /^\s*["']use client["'];?\s*\n/.exec(content);
+  const at = directive ? directive[0].length : 0;
+
+  return {
+    content:
+      content.slice(0, at) + `import "./globals.css";\n` + content.slice(at),
+    repaired: true,
+  };
+}

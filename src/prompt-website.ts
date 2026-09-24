@@ -338,6 +338,8 @@ Rules:
   Import each one from its own path. The cn helper comes from "@/lib/utils".
 - Icons come from "lucide-react". Both are already installed — do not install them.
   Brand logos (GitHub, LinkedIn, X) are NOT in lucide — write those as inline <svg>.
+- app/layout.tsx must always contain \`import "./globals.css";\`. Without it
+  Tailwind never loads and every class you write does nothing.
 - Never import a file you have not written. If app/page.tsx imports
   "./components/Header", write app/components/Header.tsx FIRST. Splitting the
   page into files you then run out of turns to create is the most common way
@@ -369,10 +371,15 @@ each:
 2. app/site-footer.tsx — a real footer. Three or four columns (navigation,
    contact, and something specific to this subject), a divider, then a bottom
    bar with the copyright. Never a single centred line.
-3. app/layout.tsx — keep the existing font setup and the "use client"-free
-   server component shape. Update the metadata title and description to the
-   real ones. Import the header and footer with relative paths ("./site-header")
-   and wrap {children} with them, with <main className="min-h-screen"> between.
+3. app/layout.tsx — rewrite it, but KEEP the two lines already in it that
+   matter: \`import "./globals.css";\` and the font setup. Dropping the
+   stylesheet import is the single most damaging thing you can do to this
+   file: everything still compiles and the page still returns 200, but no
+   Tailwind class has any effect and the whole site renders as unstyled HTML.
+   Keep it a server component (no "use client"). Update the metadata title and
+   description to the real ones. Import the header and footer with relative
+   paths ("./site-header") and wrap {children} with them, with
+   <main className="min-h-screen"> between.
 
 Rules:
 - These three files are the dependency root of the whole site, so they must not
