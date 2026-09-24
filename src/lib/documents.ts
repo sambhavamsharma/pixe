@@ -196,6 +196,12 @@ const META_TERMS = new Set([
   "say", "says", "said", "explain", "describe", "contain", "contains",
   "inside", "isme", "ismein", "iske", "iss", "kya", "hai", "likha", "bare",
   "yeh", "ye", "uploaded", "attached", "briefly", "short", "shortly",
+  // Words that ask for a summary without naming a subject. "Brief me on the
+  // topics" is the same request as "summarise this", and the misspelling is
+  // included because it is the one people actually type.
+  "brief", "breif", "topics", "topic", "points", "main", "key", "cover",
+  "covers", "covered", "covering", "all", "whole", "entire", "general",
+  "structure", "outline", "sections", "chapters", "highlights",
 ]);
 
 /**
@@ -214,6 +220,116 @@ const META_TERMS = new Set([
  */
 export const isOverviewQuestion = (question: string): boolean =>
   tokenize(question).every((term) => META_TERMS.has(term));
+
+/**
+ * Split a message into the questions it actually contains.
+ *
+ * People ask three things in one go, and ranking the whole blob at once buries
+ * the rare terms: "what is EDA, why does it matter, and what are the steps"
+ * scores as one bag of words, so the passage answering the third question
+ * often loses to one that happens to repeat the first. Each question gets its
+ * own retrieval and the results are merged.
+ */
+export function splitQuestions(message: string): string[] {
+  const parts = message
+    // After a question mark, or a numbered or bulleted item on its own line.
+    .split(/(?<=\?)\s+|\n\s*(?:\d+[.)]|[-*•])\s*|\n{2,}/)
+    .map((p) => p.trim())
+    .filter((p) => p.length > 2);
+
+  return parts.length > 1 ? parts : [message.trim()];
+}
+
+/**
+ * Passages spread across a document rather than taken from the front.
+ *
+ * What a summary needs: an opening tells you the title, the middle tells you
+ * what it actually covers. Also the safety net when retrieval finds nothing -
+ * see selectPassages.
+ */
+export function spreadPassages(
+  documents: { name: string; chunks: DocumentChunk[] }[],
+  limit = 6,
+): RetrievedPassage[] {
+  const out: RetrievedPassage[] = [];
+  const each = Math.max(1, Math.floor(limit / Math.max(1, documents.length)));
+
+  for (const doc of documents) {
+    const { chunks } = doc;
+    if (!chunks.length) continue;
+
+    // The first passage always, then evenly through the rest.
+    const picked = new Set<number>([0]);
+    const step = Math.max(1, Math.floor(chunks.length / each));
+    for (let i = step; i < chunks.length && picked.size < each; i += step) {
+      picked.add(i);
+    }
+    for (const i of [...picked].sort((a, b) => a - b)) {
+      out.push({ ...chunks[i], documentName: doc.name, score: 0 });
+    }
+  }
+  return out;
+}
+
+/** Roughly 3k tokens of document per answer - generous, and bounded. */
+const CONTEXT_CHARS = 12_000;
+
+/**
+ * Everything the model should see about the documents for one message.
+ *
+ * The rule that matters: an attached document is never left unused. If
+ * retrieval finds nothing - a typo, a paraphrase, or vocabulary the document
+ * simply does not share, like asking about "topics" of a slide deck that never
+ * uses the word - it falls back to a spread of the document rather than
+ * reporting a blank. Reporting a blank is what made Pixe answer "you haven't
+ * shared any document" about a document sitting right there.
+ */
+export function selectPassages(
+  documents: { name: string; chunks: DocumentChunk[] }[],
+  message: string,
+  budget = CONTEXT_CHARS,
+): RetrievedPassage[] {
+  if (!documents.length) return [];
+
+  const questions = splitQuestions(message);
+  const wantsOverview = questions.some(isOverviewQuestion);
+
+  // Merged across sub-questions, keeping the best score for each passage.
+  const best = new Map<string, RetrievedPassage>();
+  for (const question of questions) {
+    if (isOverviewQuestion(question)) continue;
+    for (const hit of retrieve(documents, question, 6)) {
+      const key = `${hit.documentName}#${hit.i}`;
+      const seen = best.get(key);
+      if (!seen || hit.score > seen.score) best.set(key, hit);
+    }
+  }
+
+  const chosen = [...best.values()].sort((a, b) => b.score - a.score);
+
+  if (wantsOverview || !chosen.length) {
+    for (const passage of spreadPassages(documents)) {
+      const key = `${passage.documentName}#${passage.i}`;
+      if (!best.has(key)) chosen.push(passage);
+    }
+  }
+
+  // Trim to the budget, then put what survives back into reading order so the
+  // model sees the document's own sequence rather than a ranking.
+  const kept: RetrievedPassage[] = [];
+  let used = 0;
+  for (const passage of chosen) {
+    if (used + passage.text.length > budget && kept.length) break;
+    kept.push(passage);
+    used += passage.text.length;
+  }
+
+  return kept.sort((a, b) =>
+    a.documentName === b.documentName
+      ? a.i - b.i
+      : a.documentName.localeCompare(b.documentName),
+  );
+}
 
 export function openingPassages(
   documents: { name: string; chunks: DocumentChunk[] }[],

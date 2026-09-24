@@ -116,6 +116,17 @@ export async function POST(request: Request) {
 
   const chunks = chunkText(text);
 
+  /*
+   * Replace rather than accumulate.
+   *
+   * React runs effects twice in development and a picker can fire twice, so
+   * the same file landed as two identical rows - doubling what retrieval had
+   * to rank, and letting the same passage appear twice in one answer.
+   */
+  await prisma.document.deleteMany({
+    where: { projectId: project.id, name: file.name },
+  });
+
   const document = await prisma.document.create({
     data: {
       projectId: project.id,

@@ -3,12 +3,7 @@ import { makeModel } from "@/lib/model";
 
 import prisma from "@/lib/db";
 import { CHAT_PROMPT, DOCUMENT_PROMPT } from "@/prompt-chat";
-import {
-  isOverviewQuestion,
-  openingPassages,
-  retrieve,
-  type DocumentChunk,
-} from "@/lib/documents";
+import { selectPassages, type DocumentChunk } from "@/lib/documents";
 import {
   CONVERSATION_INPUT,
   conversationMessages,
@@ -129,27 +124,19 @@ export async function runChatTask(input: {
   });
 
   /*
-   * "What is in this document" has no terms to rank on, so BM25 would return
-   * whatever shared a stray word. Those questions get the opening passages,
-   * which is where a document says what it is.
+   * One entry point, because the interesting behaviour is at the edges: a
+   * message holding several questions is retrieved for each of them, and a
+   * message that matches nothing still gets a spread of the document rather
+   * than an empty context. An attached document is never left unused.
    */
-  const passages = parsed.length
-    ? isOverviewQuestion(input.value)
-      ? openingPassages(parsed)
-      : retrieve(parsed, input.value)
-    : [];
+  const passages = selectPassages(parsed, input.value);
 
   const context = passages.length
     ? "\n\nDocument passages:\n" +
       passages
         .map((p) => `--- ${p.documentName}, passage ${p.i + 1} ---\n${p.text}`)
         .join("\n\n")
-    : parsed.length
-      ? `\n\nDocument passages:\n(Nothing in ${parsed
-          .map((d) => d.name)
-          .join(", ")} matched this question. Say so rather than answering ` +
-        `from general knowledge.)`
-      : "";
+    : "";
 
   const agent = createAgent({
     name: "chat-agent",
