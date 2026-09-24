@@ -544,6 +544,17 @@ const createFieldController = (
     buildTiers();
   };
 
+  /**
+   * True once the canvas has been given a real size.
+   *
+   * A 0x0 measurement collapses the grid to a single cell and the field draws
+   * nothing. Normally the ResizeObserver corrects that the moment layout
+   * settles - but the field should not be unable to start simply because an
+   * observer is slow or absent, so `resize` reports whether it got a real
+   * size and the caller retries on the next frame until it does.
+   */
+  let sized = false;
+
   const resize = () => {
     const rect = canvas.getBoundingClientRect();
     const dpr = Math.min(window.devicePixelRatio || 1, MAX_DPR);
@@ -556,8 +567,12 @@ const createFieldController = (
      * cell and the field draws nothing. Falling back to the viewport keeps it
      * sized until the ResizeObserver reports something better.
      */
-    width = Math.max(1, rect.width || window.innerWidth || 1);
-    height = Math.max(1, rect.height || window.innerHeight || 1);
+    const measuredWidth = rect.width || window.innerWidth || 0;
+    const measuredHeight = rect.height || window.innerHeight || 0;
+    sized = measuredWidth > 1 && measuredHeight > 1;
+
+    width = Math.max(1, measuredWidth || 1);
+    height = Math.max(1, measuredHeight || 1);
     const pixelWidth = Math.max(1, Math.round(width * dpr));
     const pixelHeight = Math.max(1, Math.round(height * dpr));
     if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
@@ -801,6 +816,22 @@ const createFieldController = (
     render: () => {
       resize();
       draw();
+
+      /*
+       * Mounted before layout, or in a hidden container: keep asking until
+       * there is something to draw into. Bounded, so a container that is
+       * genuinely zero-sized costs a few frames rather than a live loop.
+       */
+      if (!sized) {
+        let attempts = 0;
+        const retry = () => {
+          if (destroyed || sized || attempts++ > 90) return;
+          resize();
+          draw();
+          requestAnimationFrame(retry);
+        };
+        requestAnimationFrame(retry);
+      }
     },
     resize: () => {
       resize();

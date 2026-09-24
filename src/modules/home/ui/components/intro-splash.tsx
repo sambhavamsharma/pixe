@@ -68,7 +68,12 @@ export const IntroSplash = () => {
   return (
     <div
       aria-hidden="true"
-      className="fixed inset-0 z-[100] bg-[#0b0b0f] transition-opacity ease-out"
+      /*
+       * #EFEFEF is the landing page's own --stage-bg, so the splash does not
+       * announce itself by changing colour as it fades - it just resolves
+       * into the page underneath.
+       */
+      className="fixed inset-0 z-[100] bg-[#EFEFEF] transition-opacity ease-out"
       style={{
         opacity: phase === "leaving" ? 0 : 1,
         transitionDuration: `${FADE_MS}ms`,
@@ -79,19 +84,19 @@ export const IntroSplash = () => {
         text="pixe"
         shape="square"
         /*
-         * A dark ramp, because this sits over the app rather than the light
-         * landing surface: the field is barely-there grey, the accent is the
-         * brand violet, and fully covered cells land on white so the wordmark
-         * reads at a glance.
+         * A light ramp, reading dark-on-light: uncovered cells sit at a pale
+         * grey barely above the background, the brand violet carries the
+         * midtones, and fully covered cells land on the page's own ink so the
+         * wordmark reads as type rather than as a texture.
          */
         colors={[
-          "oklch(0.38 0.02 300)",
+          "oklch(0.86 0 0)",
           "var(--color-brand, oklch(0.72 0.2 352.53))",
-          "oklch(0.98 0 0)",
+          "#111827",
         ]}
       />
 
-      <p className="pointer-events-none absolute inset-x-0 bottom-10 text-center text-[11px] uppercase tracking-[0.2em] text-white/35">
+      <p className="pointer-events-none absolute inset-x-0 bottom-10 text-center text-[11px] uppercase tracking-[0.2em] text-black/30">
         Describe it. Pixe builds it.
       </p>
     </div>
