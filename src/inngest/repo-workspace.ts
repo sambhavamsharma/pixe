@@ -526,7 +526,8 @@ function githubSlug(remote: string): { host: string; slug: string } | null {
 
 export async function pushBranch(
   ws: RepoWorkspace,
-  token: string | null
+  token: string | null,
+  branchName?: string
 ): Promise<PushResult> {
   /*
    * Publish whatever is checked out, not whatever we created.
@@ -534,9 +535,13 @@ export async function pushBranch(
    * "Make a branch called chukku" is a perfectly ordinary request, and when
    * the agent honours it the work is on that branch - pushing ws.branch would
    * publish an empty one and leave the real work behind.
+   *
+   * A branch can also be named explicitly: `git branch fruity` creates one
+   * without checking it out, so the thing the user asked for is not HEAD and
+   * would otherwise never leave the machine.
    */
   const headRes = await run(ws, `git rev-parse --abbrev-ref HEAD`);
-  const branch = headRes.stdout.trim() || ws.branch;
+  const branch = branchName || headRes.stdout.trim() || ws.branch;
 
   // Never the base branch, whatever else happens.
   if (!branch || branch === "HEAD" || branch === ws.baseBranch) {
@@ -586,10 +591,14 @@ export async function pushBranch(
   }
 
   try {
+    /*
+     * Pushed by ref rather than HEAD, so a branch that is not checked out can
+     * still be published. For the current branch the two are the same commit.
+     */
     const res = await run(
       ws,
       `git push ${JSON.stringify(target)} ` +
-        `HEAD:refs/heads/${branch}`,
+        `refs/heads/${branch}:refs/heads/${branch}`,
       { timeoutMs: 300_000, env }
     );
 

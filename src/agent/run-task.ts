@@ -65,6 +65,8 @@ interface AgentState {
    * changing a file - creating a branch, staging, tagging.
    */
   repoOps: number;
+  /** Branches the run created, which may not be the one checked out. */
+  createdBranches?: string[];
   // Per-phase attempt counters. A phase whose agent never emits its sentinel
   // tag would otherwise be re-selected by the router forever and consume the
   // entire iteration budget, so each phase gives up and moves on.
@@ -73,7 +75,6 @@ interface AgentState {
   editTries?: number;
 }
 
-/** After this many attempts, accept an agent's raw output for its phase. */
 /**
  * Turns the integration engineer gets before the branch is handed back as-is.
  *
@@ -93,6 +94,7 @@ const INTEGRATION_ATTEMPT_LIMIT = 8;
  */
 const EDIT_ATTEMPT_LIMIT = 14;
 
+/** After this many attempts, accept an agent's raw output for its phase. */
 const PHASE_ATTEMPT_LIMIT = 2;
 
 /**
@@ -159,6 +161,33 @@ const logActivity = async (
     // ignore
   }
 };
+
+/**
+ * The branch a command creates, if it creates one.
+ *
+ * `git branch <name>` makes a branch without checking it out, so the branch
+ * the user asked for is not HEAD and would never be published. Recording the
+ * name lets the push step find it.
+ */
+const createdBranch = (command: string): string | null => {
+  const m =
+    /\bgit\s+checkout\s+-b\s+(\S+)/.exec(command) ??
+    /\bgit\s+switch\s+-c\s+(\S+)/.exec(command) ??
+    // Not -d/-D/--list/--all: those do not create anything.
+    /\bgit\s+branch\s+(?!-)(\S+)/.exec(command);
+  return m ? m[1].replace(/^["']|["']$/g, "") : null;
+};
+
+/**
+ * A command that failed because what it would do is already true.
+ *
+ * "fatal: a branch named 'fruity' already exists" is not a failure of the
+ * request - the repository is in exactly the state that was asked for. Read as
+ * a plain error it made the agent retry the same command until its turns ran
+ * out, and then the run reported that nothing had happened.
+ */
+const alreadySatisfied = (output: string): boolean =>
+  /already exists/i.test(output);
 
 /** Shorten a value for display in the activity feed. */
 const brief = (value: string, max = 60) =>
@@ -514,6 +543,9 @@ export async function runAgentTask(input: {
           await logActivity(projectId, "edit", "Running command", brief(command, 80));
           const ws = await getWs();
           const res = await run(ws, command);
+          const output = `${res.stdout}${res.stderr}`;
+          const made = createdBranch(command);
+          const satisfied = res.exitCode !== 0 && alreadySatisfied(output);
 
           /*
            * Not every request is a code change. "Make a branch called chukku",
@@ -524,13 +556,31 @@ export async function runAgentTask(input: {
            * request can finish honestly.
            */
           if (
-            res.exitCode === 0 &&
+            (res.exitCode === 0 || satisfied) &&
             /\bgit\s+(checkout\s+-b|switch\s+-c|branch|tag|revert|cherry-pick|merge|rebase|reset|stash)\b/.test(
               command
             )
           ) {
             network.state.data.repoOps =
               (network.state.data.repoOps ?? 0) + 1;
+          }
+
+          // Remember it either way: a branch that already exists is still the
+          // branch the user asked for, and still needs publishing.
+          if (made && (res.exitCode === 0 || satisfied)) {
+            const seen = network.state.data.createdBranches ?? [];
+            if (!seen.includes(made)) {
+              network.state.data.createdBranches = [...seen, made];
+            }
+          }
+
+          if (satisfied) {
+            return (
+              `${formatResult(res)}\n\n` +
+              `Note: this failed only because it is already done — the ` +
+              `repository is in the state you asked for. Treat it as ` +
+              `complete, do not run it again, and move on.`
+            );
           }
 
           return formatResult(res);
@@ -1054,6 +1104,7 @@ export async function runAgentTask(input: {
           committed: false,
           sha: null as string | null,
           pushed: false,
+          pushedBranches: [] as string[],
           compareUrl: null as string | null,
           pushDetail: "",
         };
@@ -1079,31 +1130,63 @@ ${body}`.trim());
        * commit.
        */
       const ahead = await commitsAhead(ws);
-      if (!res.committed && ahead === 0) {
+
+      /*
+       * A branch the run created counts as something to publish even when the
+       * checked-out branch is untouched. `git branch fruity` leaves HEAD where
+       * it was, so committed=false and ahead=0 - and the branch the user asked
+       * for sat on the machine while the run reported success.
+       */
+      const madeBranches = (result.state.data.createdBranches ?? []).filter(
+        (b) => b && b !== ws.baseBranch
+      );
+
+      if (!res.committed && ahead === 0 && madeBranches.length === 0) {
         return {
           committed: false,
           sha: res.sha,
           pushed: false,
+          pushedBranches: [] as string[],
           compareUrl: null,
           pushDetail: "",
         };
       }
 
-      await logActivity(projectId, "done", "Pushing the branch", change.branch);
-      const push = await pushBranch(ws, githubToken);
-      await logActivity(
-        projectId,
-        "done",
-        push.pushed ? "Pushed" : "Not pushed",
-        push.detail
-      );
+      /*
+       * Every branch this run is responsible for.
+       *
+       * The checked-out one carries any file changes; a branch made with
+       * `git branch x` is never checked out, so without this the thing the
+       * user actually asked for never leaves the machine.
+       */
+      const targets = [
+        // Only worth pushing the checked-out branch if it actually has work.
+        ...(res.committed || ahead > 0 ? [change.branch] : []),
+        ...madeBranches,
+      ].filter((b, i, all) => b && b !== ws.baseBranch && all.indexOf(b) === i);
+
+      const pushes: { target: string; pushed: boolean; compareUrl: string | null; detail: string }[] = [];
+      for (const target of targets) {
+        await logActivity(projectId, "done", "Pushing the branch", target);
+        const push = await pushBranch(ws, githubToken, target);
+        await logActivity(
+          projectId,
+          "done",
+          push.pushed ? "Pushed" : "Not pushed",
+          `${target}: ${push.detail}`
+        );
+        pushes.push({ target, ...push });
+      }
+
+      const landed = pushes.filter((p) => p.pushed);
 
       return {
         committed: res.committed || ahead > 0,
         sha: res.sha,
-        pushed: push.pushed,
-        compareUrl: push.compareUrl,
-        pushDetail: push.detail,
+        pushed: landed.length > 0,
+        pushedBranches: landed.map((p) => p.target),
+        compareUrl: landed[0]?.compareUrl ?? null,
+        pushDetail: pushes.map((p) => p.detail).join(" "),
       };
     });
 
@@ -1135,7 +1218,9 @@ ${body}`.trim());
        * click rather than a trip to GitHub to find the branch.
        */
       const handoff = commit.pushed
-        ? `\n\nPushed to \`${change.branch}\`` +
+        ? `\n\nPushed ${commit.pushedBranches
+            .map((b) => `\`${b}\``)
+            .join(" and ")}` +
           (commit.compareUrl ? `. [Open a pull request](${commit.compareUrl})` : ".")
         : commit.committed
           ? `\n\nCommitted to \`${change.branch}\` locally. ${commit.pushDetail}`
