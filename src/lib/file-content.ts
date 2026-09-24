@@ -132,6 +132,25 @@ export interface ContentCheck {
  */
 export function checkFileContent(path: string, raw: string): ContentCheck {
   const content = stripCodeFence(raw);
+
+  /*
+   * Shadcn's components are already installed under @/components/ui. Writing
+   * into app/components/ui/ produces a second, hand-written copy of Button or
+   * Input that nothing imports, is styled by hand rather than by the theme,
+   * and quietly diverges from the real one. The prompt has forbidden it for
+   * some time and agents do it anyway, so it is refused here.
+   */
+  if (/^(src\/)?app\/components\/ui\//.test(path.replace(/^\/+/, ""))) {
+    const name = path.slice(path.lastIndexOf("/") + 1).replace(/\.[^.]+$/, "");
+    return {
+      content,
+      error:
+        `ERROR: do not create files under app/components/ui/. Shadcn UI is ` +
+        `already installed - import what you need from "@/components/ui/${name}" ` +
+        `instead of writing your own copy. If you need a component that is not ` +
+        `there, put it in app/ with a name of its own, e.g. "app/${name}-card.tsx".`,
+    };
+  }
   const head = content.trimStart().slice(0, 200).toLowerCase();
 
   if (isCodeFile(path)) {

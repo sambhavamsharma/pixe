@@ -36,8 +36,11 @@ async function extract(file: File): Promise<ExtractedDocument> {
   if (extension === "pdf" || file.type === "application/pdf") {
     const { extractText, getDocumentProxy } = await import("unpdf");
     const pdf = await getDocumentProxy(bytes);
-    const { text } = await extractText(pdf, { mergePages: true });
-    return { kind: "pdf", text: Array.isArray(text) ? text.join("\n\n") : text };
+    // Per page, not merged: a page number is worth keeping, and an answer
+    // that can cite one is far easier to check against the original.
+    const { text } = await extractText(pdf, { mergePages: false });
+    const pages = Array.isArray(text) ? text : [text];
+    return { kind: "pdf", text: pages.join("\n\n"), pages };
   }
 
   if (extension === "docx") {
@@ -114,7 +117,8 @@ export async function POST(request: Request) {
     );
   }
 
-  const chunks = chunkText(text);
+  // Page-aware when the format has pages, so a passage can cite one.
+  const chunks = chunkText(text, extracted.pages);
 
   /*
    * Replace rather than accumulate.

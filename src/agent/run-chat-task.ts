@@ -3,7 +3,11 @@ import { makeModel } from "@/lib/model";
 
 import prisma from "@/lib/db";
 import { CHAT_PROMPT, DOCUMENT_PROMPT } from "@/prompt-chat";
-import { selectPassages, type DocumentChunk } from "@/lib/documents";
+import {
+  passageLabel,
+  selectPassages,
+  type DocumentChunk,
+} from "@/lib/documents";
 import {
   CONVERSATION_INPUT,
   conversationMessages,
@@ -134,7 +138,7 @@ export async function runChatTask(input: {
   const context = passages.length
     ? "\n\nDocument passages:\n" +
       passages
-        .map((p) => `--- ${p.documentName}, passage ${p.i + 1} ---\n${p.text}`)
+        .map((p) => `--- ${passageLabel(p)} ---\n${p.text}`)
         .join("\n\n")
     : "";
 

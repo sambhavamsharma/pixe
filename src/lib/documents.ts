@@ -19,16 +19,102 @@ export interface DocumentChunk {
   /** Position in the document, so passages can be shown in reading order. */
   i: number;
   text: string;
+  /**
+   * The heading this passage sits under.
+   *
+   * Kept because a document's structure is part of its meaning: "Fees and
+   * Payment" tells you what a passage is about even when the passage itself
+   * never repeats the word. It is searched along with the body and shown with
+   * the answer, so a reply can say which section it came from.
+   */
+  heading?: string;
+  /** 1-based page, when the source had pages. Lets an answer cite one. */
+  page?: number;
 }
 
 export interface ExtractedDocument {
   kind: "pdf" | "docx" | "text";
   text: string;
+  /** Per-page text, when the format has pages. Lets a passage cite one. */
+  pages?: string[];
 }
 
 /** Roughly a page of prose. Big enough to hold an answer, small enough to aim. */
 const CHUNK_CHARS = 1_100;
 const CHUNK_OVERLAP = 180;
+
+/**
+ * Does this line announce a section rather than say something?
+ *
+ * Deliberately conservative. A false positive mislabels a passage, which is
+ * worse than missing a heading - so a line has to be short, unpunctuated, and
+ * shaped like a title: a markdown heading, a numbered clause, an all-capitals
+ * line, or something opening with a structural word.
+ */
+const isHeading = (line: string): boolean => {
+  const t = line.trim();
+  if (!t || t.length > 90) return false;
+  // Prose ends in punctuation; titles do not.
+  if (/[.;,:!?]$/.test(t) && !/^#{1,6}\s/.test(t)) return false;
+
+  if (/^#{1,6}\s+\S/.test(t)) return true;
+  if (/^\d+(\.\d+)*[.)]?\s+\S/.test(t)) return true;
+  if (/^(chapter|section|unit|part|appendix|annexure|schedule)\b/i.test(t)) {
+    return true;
+  }
+  // ALL CAPS, with enough letters to not be an acronym on its own line.
+  const letters = t.replace(/[^A-Za-z]/g, "");
+  if (letters.length > 3 && t === t.toUpperCase() && /[A-Z]/.test(t)) return true;
+
+  return false;
+};
+
+/**
+ * Break a block wherever a heading appears inside it, not only at its start.
+ *
+ * Text pulled out of a PDF often has no blank lines at all - a slide deck came
+ * through as a single 119-line block - so structure that is obvious on the page
+ * is invisible to a paragraph split. Cutting at heading lines recovers it, and
+ * costs nothing on a document that was already paragraphed, where a heading
+ * sits at the start of its block anyway.
+ */
+const splitOnHeadings = (block: string): string[] => {
+  const lines = block.split("\n");
+  const out: string[] = [];
+  let current: string[] = [];
+
+  for (const line of lines) {
+    // A heading only starts a new section if something precedes it; otherwise
+    // it is already this block's own title.
+    if (isHeading(line) && current.some((l) => l.trim())) {
+      out.push(current.join("\n"));
+      current = [line];
+      continue;
+    }
+    current.push(line);
+  }
+
+  if (current.some((l) => l.trim())) out.push(current.join("\n"));
+  return out.length ? out : [block];
+};
+
+const cleanHeading = (line: string) =>
+  line.trim().replace(/^#{1,6}\s+/, "").replace(/\s+$/, "");
+
+/**
+ * Lines that are part of a table.
+ *
+ * Extracted PDF tables arrive as rows of columns separated by runs of spaces,
+ * or as markdown pipes. Either way they must not be split across passages: half
+ * a table answers nothing, and the half with the numbers usually loses the
+ * header row that says what they are.
+ */
+const isTableRow = (line: string): boolean => {
+  const t = line.trim();
+  if (!t) return false;
+  if ((t.match(/\|/g)?.length ?? 0) >= 2) return true;
+  return t.length < 200 && (t.match(/\s{2,}/g)?.length ?? 0) >= 2;
+};
 
 /** BM25's usual constants. k1 damps term frequency, b scales length. */
 const K1 = 1.5;
@@ -59,41 +145,128 @@ export const tokenize = (text: string): string[] =>
  * Overlap carries a sentence across the seam, so an answer that straddles two
  * chunks still appears whole in one of them.
  */
-export function chunkText(text: string): DocumentChunk[] {
-  const paragraphs = text
-    .split(/\n\s*\n/)
-    .map((p) => p.replace(/[ \t]+/g, " ").trim())
-    .filter(Boolean);
-
+/**
+ * Split a document into retrievable passages.
+ *
+ * Three things beyond cutting at a length, all of which change what an answer
+ * can say:
+ *
+ *  - Headings are tracked, so each passage knows the section it belongs to.
+ *  - A run of table rows is kept whole, because half a table is useless.
+ *  - A page break starts a new passage where one is due, so a citation can
+ *    name a page.
+ *
+ * `pages` is the per-page text when the source had pages; pass nothing and the
+ * whole document is treated as one.
+ */
+export function chunkText(text: string, pages?: string[]): DocumentChunk[] {
+  const source = pages?.length ? pages : [text];
   const chunks: DocumentChunk[] = [];
-  let buffer = "";
 
-  const flush = () => {
-    const trimmed = buffer.trim();
-    if (trimmed) chunks.push({ i: chunks.length, text: trimmed });
-    buffer = trimmed.length > CHUNK_OVERLAP ? trimmed.slice(-CHUNK_OVERLAP) : "";
+  let heading: string | undefined;
+  let buffer = "";
+  let bufferPage = 1;
+  /*
+   * The heading the BUFFER belongs to, which is not the heading currently in
+   * scope: text accumulates, and by the time it is flushed the reader has
+   * usually moved into the next section. Labelling with `heading` put page
+   * one's fees under page two's "Service Levels".
+   */
+  let bufferHeading: string | undefined;
+
+  const push = (body: string, page: number, section?: string) => {
+    const trimmed = body.trim();
+    if (trimmed) {
+      chunks.push({ i: chunks.length, text: trimmed, heading: section, page });
+    }
   };
 
-  for (const paragraph of paragraphs) {
-    if (paragraph.length > CHUNK_CHARS) {
-      flush();
-      for (let at = 0; at < paragraph.length; at += CHUNK_CHARS - CHUNK_OVERLAP) {
-        chunks.push({
-          i: chunks.length,
-          text: paragraph.slice(at, at + CHUNK_CHARS).trim(),
-        });
-      }
-      buffer = "";
-      continue;
-    }
+  const flush = (page: number) => {
+    const trimmed = buffer.trim();
+    push(trimmed, bufferPage, bufferHeading);
+    // Carry a tail across the seam, so an answer straddling two passages still
+    // appears whole in one of them.
+    buffer = trimmed.length > CHUNK_OVERLAP ? trimmed.slice(-CHUNK_OVERLAP) : "";
+    bufferPage = page;
+  };
 
-    if (buffer.length + paragraph.length + 2 > CHUNK_CHARS) flush();
-    buffer = buffer ? `${buffer}\n\n${paragraph}` : paragraph;
+  /*
+   * A section boundary always ends a passage, however little has accumulated.
+   * Waiting until the buffer was half full merged the end of one section into
+   * the start of the next, and the merged passage took the wrong heading.
+   */
+  const startSection = (next: string, page: number) => {
+    if (buffer.trim()) {
+      push(buffer, bufferPage, bufferHeading);
+      buffer = "";
+    }
+    heading = next;
+    bufferHeading = next;
+    bufferPage = page;
+  };
+
+  for (let p = 0; p < source.length; p++) {
+    const pageNumber = p + 1;
+    const blocks = source[p]
+      .split(/\n\s*\n/)
+      .map((b) => b.replace(/[ \t]+$/gm, "").trim())
+      .filter(Boolean)
+      // Recovers structure from text that arrived without blank lines.
+      .flatMap(splitOnHeadings)
+      .map((b) => b.trim())
+      .filter(Boolean);
+
+    for (const block of blocks) {
+      const lines = block.split("\n");
+
+      // A block that is only a heading sets the section and carries no text.
+      if (lines.length === 1 && isHeading(lines[0])) {
+        startSection(cleanHeading(lines[0]), pageNumber);
+        continue;
+      }
+
+      // A heading on the first line, with its section following.
+      if (lines.length > 1 && isHeading(lines[0])) {
+        startSection(cleanHeading(lines[0]), pageNumber);
+        lines.shift();
+      }
+
+      const body = lines.join("\n").trim();
+      if (!body) continue;
+
+      const tabular = lines.filter(isTableRow).length >= 2;
+
+      // A table goes in whole, even past the usual size, and on its own.
+      if (tabular) {
+        if (buffer.trim()) push(buffer, bufferPage, bufferHeading);
+        buffer = "";
+        push(body, pageNumber, heading);
+        bufferPage = pageNumber;
+        bufferHeading = heading;
+        continue;
+      }
+
+      if (body.length > CHUNK_CHARS) {
+        if (buffer.trim()) push(buffer, bufferPage, bufferHeading);
+        buffer = "";
+        for (let at = 0; at < body.length; at += CHUNK_CHARS - CHUNK_OVERLAP) {
+          push(body.slice(at, at + CHUNK_CHARS), pageNumber, heading);
+        }
+        bufferPage = pageNumber;
+        bufferHeading = heading;
+        continue;
+      }
+
+      if (buffer.length + body.length + 2 > CHUNK_CHARS) flush(pageNumber);
+      if (!buffer) {
+        bufferPage = pageNumber;
+        bufferHeading = heading;
+      }
+      buffer = buffer ? `${buffer}\n\n${body}` : body;
+    }
   }
 
-  const tail = buffer.trim();
-  if (tail) chunks.push({ i: chunks.length, text: tail });
-
+  push(buffer, bufferPage, bufferHeading);
   return chunks;
 }
 
@@ -125,7 +298,22 @@ export function retrieve(
   const indexed: IndexedChunk[] = [];
   for (const doc of documents) {
     for (const chunk of doc.chunks) {
-      const terms = tokenize(chunk.text);
+      /*
+       * The heading counts, and counts twice.
+       *
+       * A section called "Fees and Payment" is about fees whether or not its
+       * sentences repeat the word, and the document name carries the subject
+       * too - "acme-msa.pdf" answers "what does the Acme agreement say". Two
+       * copies is a blunt weighting, but it is the difference between finding
+       * the right section and finding whichever paragraph happened to repeat
+       * a term.
+       */
+      const headingTerms = chunk.heading ? tokenize(chunk.heading) : [];
+      const terms = [
+        ...tokenize(chunk.text),
+        ...headingTerms,
+        ...headingTerms,
+      ];
       indexed.push({
         ...chunk,
         documentName: doc.name,
@@ -170,6 +358,8 @@ export function retrieve(
     return {
       i: chunk.i,
       text: chunk.text,
+      heading: chunk.heading,
+      page: chunk.page,
       documentName: chunk.documentName,
       score,
     };
@@ -307,6 +497,34 @@ export function selectPassages(
 
   const chosen = [...best.values()].sort((a, b) => b.score - a.score);
 
+  /*
+   * Pull in the passage either side of the best hits.
+   *
+   * Chunk boundaries are arbitrary and answers straddle them: the sentence
+   * naming a figure is often in one passage and the figure in the next. This
+   * is the cheap version of what a graph-based RAG gets from its "belongs_to"
+   * edges - keeping retrieved material contiguous rather than as isolated
+   * fragments.
+   */
+  const byName = new Map(documents.map((d) => [d.name, d.chunks]));
+  for (const hit of chosen.slice(0, 3)) {
+    const siblings = byName.get(hit.documentName);
+    if (!siblings) continue;
+    for (const offset of [-1, 1]) {
+      const neighbour = siblings.find((c) => c.i === hit.i + offset);
+      if (!neighbour) continue;
+      const key = `${hit.documentName}#${neighbour.i}`;
+      if (best.has(key)) continue;
+      const passage = {
+        ...neighbour,
+        documentName: hit.documentName,
+        score: hit.score * 0.3,
+      };
+      best.set(key, passage);
+      chosen.push(passage);
+    }
+  }
+
   if (wantsOverview || !chosen.length) {
     for (const passage of spreadPassages(documents)) {
       const key = `${passage.documentName}#${passage.i}`;
@@ -329,6 +547,21 @@ export function selectPassages(
       ? a.i - b.i
       : a.documentName.localeCompare(b.documentName),
   );
+}
+
+/**
+ * How a passage is introduced to the model.
+ *
+ * Section and page are stated because they are what turns "the fee is 48,000"
+ * into "the fee is 48,000, from Fees and Payment on page 2" - and because a
+ * model that can see where something came from is less likely to blend two
+ * documents together.
+ */
+export function passageLabel(passage: RetrievedPassage): string {
+  const parts = [passage.documentName];
+  if (passage.page) parts.push(`page ${passage.page}`);
+  if (passage.heading) parts.push(`"${passage.heading}"`);
+  return parts.join(", ");
 }
 
 export function openingPassages(
