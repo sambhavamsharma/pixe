@@ -60,3 +60,11 @@ src/generated/*.tmp*
 
 # Composer image uploads (local, not part of the repo)
 .uploads/
+
+# Visual Critique Loop screenshots, written at runtime like .uploads/ above.
+.critiques/
+
+# Checkpoint blobs (content-addressed snapshots of project files) and
+# verification screenshots, written at runtime like .uploads/ above.
+.checkpoints/
+.quality/

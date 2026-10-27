@@ -1,8 +1,6 @@
 import {
   createAgent,
-  createTool,
   createNetwork,
-  Tool,
   type Message,
   createState,
 } from "@inngest/agent-kit";
@@ -13,43 +11,86 @@ import {
   setSandboxOwner,
   readServerLog,
   getSandboxUrl,
-  SANDBOX_INTERNAL_PORT,
+  setBuildActivityProbe,
+  localSandboxDirs,
 } from "@/inngest/sandbox";
-import { z } from "zod";
 import { RESPONSE_PROMPT, TITLE_PROMPT } from "@/prompt";
-import {
-  WEBSITE_BUILD_PROMPT,
-  WEBSITE_BUILD_PROMPT_COMPACT,
-  WEBSITE_DESIGN_PROMPT,
-  WEBSITE_PLAN_PROMPT,
-  WEBSITE_QA_PROMPT,
-  WEBSITE_SCAFFOLD_PROMPT,
-} from "@/prompt-website";
+
+/*
+ * Let the sandbox see which projects are mid-build before it reaps an idle
+ * preview. Wired here rather than imported there: run-context knows nothing
+ * about sandboxes, and having the sandbox import it would be circular.
+ */
+setBuildActivityProbe(isRunActive);
 import prisma from "@/lib/db";
-import {
-  checkFileContent,
-  ensureLayoutStyles,
-  localImportSpecifiers,
-} from "@/lib/file-content";
 import { attachmentNote, stageAttachments } from "@/lib/attachment-assets";
 import {
   CONVERSATION_INPUT,
   conversationMessages,
 } from "@/lib/conversation";
-import { toolParams } from "@/lib/tool-schema";
 import {
   clearCancel,
   isCancelled,
+  isRunActive,
   readLiveFiles,
-  recordLiveFile,
   recordProgress,
   recordSandboxUrl,
 } from "@/lib/run-context";
+import {
+  applyPlan,
+  createCheckpoint,
+  currentGeneration,
+  diffManifests,
+  manifestOf,
+  planRollback,
+  readWorkspaceFiles,
+  syncLiveFilesAfterRestore,
+} from "@/lib/checkpoints";
+import { recordingSteps } from "@/lib/run-records";
+import { assessRole } from "@/lib/model-policy";
+import { saveQualityScreenshot } from "@/lib/quality-artifacts";
+import { DEFAULT_BUDGET } from "@/lib/repair/policy";
+import { runVerification } from "@/lib/verification/run";
+import { agentGatePassed, formatForAgent, headline } from "@/lib/verification/format";
+import type { VerifyTarget } from "@/lib/verification/context";
+import type { CheckResult } from "@/lib/verification/types";
+import type { AppSpec } from "@/lib/app-spec/schema";
+import { deriveAppSpec } from "@/lib/app-spec/derive";
+import { mergeAppSpec, parseSpecFromText, readStoredSpec, specFingerprint, syncSpecWithCode } from "@/lib/app-spec/parse";
+import { backendNote as composeBackendNote } from "@/lib/fullstack/codegen";
+import { buildBackend, syncDatabase } from "@/agent/backend-builder";
+import { createWebsiteTools } from "@/agent/website-tools";
+import { makeAgentRepairer } from "@/agent/repair-agent";
+import { runQualityPipeline } from "@/agent/quality-pipeline";
 import {
   PROVIDER_INFO,
   resolveProviderConfig,
   type ProviderId,
 } from "@/lib/providers";
+import { computeDesignDirection } from "@/agent/taste-agent";
+import { getComponentSource } from "@/agent/component-source";
+import { getComponentMemory } from "@/agent/component-memory-tools";
+import { harvestComponents } from "@/lib/component-memory";
+import {
+  clearCritiqueRounds,
+  markRoundOutcome,
+  recordCritiqueRound,
+} from "@/lib/critique-store";
+import { runAssetScout } from "@/agent/asset-scout";
+import { createCritiqueDesignTool } from "@/agent/taste-tools";
+import {
+  codePromptFor,
+  composeAssetNote,
+  composePicsumFallbackNote,
+  designPromptFor,
+  planningPromptFor,
+  qaPromptFor,
+  scaffoldPromptFor,
+  specPromptFor,
+} from "@/agent/taste-prompt";
+import { runVisualCritiqueLoop } from "@/agent/visual-critique-loop";
+import { isPrescriptiveSpec, specRequirements } from "@/lib/spec-detect";
+import type { AssetManifestEntry, AssetRole, DesignDirection, DesignSystem, TasteInput } from "@/lib/taste/types";
 
 
 interface AgentState {
@@ -68,6 +109,13 @@ interface AgentState {
   // never gets set and the router would re-select it until the whole budget
   // is gone - leaving the coder no turns. Bound the attempts.
   planTries: number;
+  // Taste Engine: computed once before the network starts (see
+  // computeDesignDirection) and injected into every agent's dynamic system
+  // prompt for free - see src/agent/taste-prompt.ts. Never mutated by an agent.
+  designBrief?: string;
+  assetNote?: string;
+  /** Set for a full-stack build - see src/lib/fullstack/codegen.ts backendNote. */
+  backendNote?: string;
 }
 
 /** After this many planning attempts, move on regardless. */
@@ -113,6 +161,26 @@ const ENABLE_DESIGN_PASS =
 const ENABLE_PLAN_PASS =
   (process.env.ENABLE_PLAN_PASS ?? "true") !== "false";
 
+// Taste Engine: the deterministic style-blend direction always runs (it's
+// pure and can't fail); this only gates the optional one-shot LLM refinement
+// on top of it. See src/agent/taste-agent.ts.
+const ENABLE_TASTE_ENGINE =
+  (process.env.ENABLE_TASTE_ENGINE ?? "true") !== "false";
+
+// The screenshot -> vision-model -> refinement loop. Off entirely skips
+// captureScreenshot/critiqueScreenshot - no Playwright launch, no vision call.
+const ENABLE_VISUAL_CRITIQUE =
+  (process.env.ENABLE_VISUAL_CRITIQUE ?? "true") !== "false";
+const VISUAL_CRITIQUE_ROUNDS = Math.max(
+  0,
+  Math.min(3, Number(process.env.VISUAL_CRITIQUE_ROUNDS ?? 2)),
+);
+const VISUAL_REFINEMENT_MAX_ITER = Number(process.env.VISUAL_REFINEMENT_MAX_ITER ?? 6);
+
+// The verify-and-repair pass at the end of every build (src/agent/quality-pipeline.ts).
+// Off still verifies in full; it only stops the repair attempts.
+const ENABLE_REPAIR = (process.env.ENABLE_REPAIR ?? "true") !== "false";
+
 
 /** Record a step so the UI can show live progress (best effort). */
 const logActivity = async (
@@ -137,54 +205,10 @@ const logActivity = async (
   }
 };
 
-/**
- * Run tool work, using an Inngest step when one exists.
- *
- * This pipeline runs outside Inngest, so agent-kit passes no `step`. The old
- * `step?.run(...)` form then short-circuits to undefined and the work never
- * happens - the tool looks like it was called but nothing is written.
- */
-const withStep = async <T>(
-  step: { run: (id: string, fn: () => Promise<T>) => Promise<T> } | undefined,
-  id: string,
-  fn: () => Promise<T>
-): Promise<T> => (step ? step.run(id, fn) : fn());
-
-/**
- * Local files a just-written module imports but which do not exist yet.
- *
- * The agent's habitual failure is to write app/page.tsx as five imported
- * sections and then run out of turns before writing any of them - the build
- * then fails on five TS2307s and a 500. Verification does catch it, but only
- * after a type-check and a render, which on a slow model is most of a turn
- * budget. Checking at the write costs nothing and tells it immediately.
- */
-const missingLocalImports = async (
-  sandbox: { files: { read(p: string): Promise<string> } },
-  filePath: string,
-  content: string,
-): Promise<string[]> => {
-  const missing: string[] = [];
-
-  for (const { specifier, candidates } of localImportSpecifiers(
-    filePath,
-    content,
-  )) {
-    let found = false;
-    for (const candidate of candidates) {
-      try {
-        await sandbox.files.read(candidate);
-        found = true;
-        break;
-      } catch {
-        // Not this one; try the next extension.
-      }
-    }
-    if (!found) missing.push(specifier);
-  }
-
-  return missing;
-};
+/** How long a page's effects and intro animations get to run before it is judged. */
+const SETTLE_MS = 2500;
+/** A spec's page usually opens with a timed sequence - a preloader, a reveal. */
+const SPEC_SETTLE_MS = 6000;
 
 /** The string body of a message, when it has one (a tool call does not). */
 const textBody = (message: Message): string | null =>
@@ -192,11 +216,39 @@ const textBody = (message: Message): string | null =>
     ? message.content
     : null;
 
-const parseAgentOutput = (value: Message) => {
-  const output = (value as any)[0];
+function parseJsonSafe<T>(raw: string | null | undefined): T | null {
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return null;
+  }
+}
 
-  if (output.type !== "text") {
-    return "Fragment";
+/**
+ * A cheap, non-cryptographic change-detector for TasteInput - only used to
+ * decide whether a project's taste profile changed since the cached design
+ * direction was computed, never for anything security-sensitive.
+ */
+function hashTasteInput(input: TasteInput): string {
+  const stable = JSON.stringify(input, Object.keys(input).sort());
+  let hash = 0;
+  for (let i = 0; i < stable.length; i++) {
+    hash = (Math.imul(31, hash) + stable.charCodeAt(i)) | 0;
+  }
+  return hash.toString(36);
+}
+
+/**
+ * The text of a one-shot agent's reply, or "" when there is none - a reasoning
+ * model that spent its whole budget thinking answers with no text message at
+ * all, and reading `.type` off that used to throw.
+ */
+const parseAgentOutput = (value: Message) => {
+  const output = (value as any)?.[0];
+
+  if (output?.type !== "text") {
+    return "";
   }
 
   if (Array.isArray(output.content)) {
@@ -220,10 +272,9 @@ export async function runWebsiteTask(input: {
   projectId: string;
   value: string;
 }) {
-  // Stand-in for Inngest's step API so the pipeline body is unchanged.
-  const step = {
-    run: async <T>(_id: string, fn: () => Promise<T>): Promise<T> => fn(),
-  };
+  // Stand-in for Inngest's step API: runs each step directly and records it
+  // against the run, so an interrupted run says where it stopped.
+  const step = recordingSteps();
 
     // Resolve the provider the project's owner picked in Settings (falling back
     // to env, then provider defaults) so each run uses the current choice.
@@ -231,6 +282,27 @@ export async function runWebsiteTask(input: {
     // SECURITY: step output is persisted in Inngest's run history and rendered
     // in its dashboard, so the API key must never be returned from a step. We
     // return only non-secret fields here and load the key separately below.
+    // Who owns this project - needed for their settings, and for the
+    // component memory, which is per user.
+    const owner = await step.run("get-owner", async () => {
+      const project = await prisma.project.findUnique({
+        where: { id: input.projectId },
+        select: { userId: true },
+      });
+      const settings = project
+        ? await prisma.settings.findUnique({ where: { userId: project.userId }, select: { localOnly: true } })
+        : null;
+      return { ownerId: project?.userId ?? null, localOnly: Boolean(settings?.localOnly) };
+    });
+    const ownerId = owner.ownerId;
+    /*
+     * Local-only mode: the model provider was already checked before this run
+     * started (src/agent/index.ts). The optional online services - component
+     * search and photo search - are skipped too, so nothing about the project
+     * leaves the machine.
+     */
+    const localOnly = owner.localOnly;
+
     const loadConfig = async () => {
       const project = await prisma.project.findUnique({
         where: { id: input.projectId },
@@ -273,20 +345,112 @@ export async function runWebsiteTask(input: {
     const tightBudget = MAX_TOKENS_CAP <= 4096;
     const useCompactPrompt = isLocalProvider || tightBudget;
 
+    // Real component search: 21st.dev (config-gated on TWENTYFIRST_API_KEY,
+    // three explicitly scoped tools rather than its whole MCP server - see
+    // src/agent/component-source.ts for why) plus Componentry (no key needed,
+    // always on). The prompt text is built to match exactly which tools are
+    // actually attached, so a key-less setup never gets instructions for a
+    // search21st* tool that isn't in its tool list.
+    /*
+     * Spec mode (src/lib/spec-detect.ts): the request is a specification to
+     * implement exactly, so the passes that exist to change what was asked for
+     * - the taste brief, the scaffolded header and footer, the design pass, the
+     * visual critique, component-library substitutions - are left out, and the
+     * build is checked against the spec itself. Judged on the project's first
+     * request as well as this one, so a follow-up such as "the portal doesn't
+     * tilt" on a spec-built site stays in spec mode.
+     */
+    const spec = await step.run("detect-spec-mode", async () => {
+      const first = await prisma.message.findFirst({
+        where: { projectId: input.projectId, role: "USER" },
+        orderBy: { createdAt: "asc" },
+        select: { content: true },
+      });
+      const source = isPrescriptiveSpec(input.value)
+        ? input.value
+        : first && isPrescriptiveSpec(first.content)
+          ? first.content
+          : null;
+      return source ? { requirements: specRequirements(source) } : null;
+    });
+    const specMode = spec !== null;
+
+    /*
+     * The application spec for a full-stack build; null for a site of pages.
+     *
+     * Stored once decided, so every follow-up builds on the same data model.
+     * Decided from the request by rule when there is none (src/lib/app-spec/
+     * derive.ts) - the planner may refine it below, but a full-stack build
+     * never depends on a small model producing valid JSON.
+     */
+    let appSpec: AppSpec | null = specMode
+      ? null
+      : await step.run("resolve-app-spec", async () => {
+          const project = await prisma.project.findUnique({
+            where: { id: input.projectId },
+            select: { appSpec: true, name: true },
+          });
+          const stored = readStoredSpec(project?.appSpec);
+          if (stored) return stored;
+          const first = await prisma.message.findFirst({
+            where: { projectId: input.projectId, role: "USER" },
+            orderBy: { createdAt: "asc" },
+            select: { content: true },
+          });
+          const derived =
+            deriveAppSpec(first?.content ?? input.value, project?.name ?? "App") ??
+            deriveAppSpec(input.value, project?.name ?? "App");
+          if (derived) {
+            await prisma.project.update({
+              where: { id: input.projectId },
+              data: { appSpec: JSON.stringify(derived) },
+            });
+          }
+          return derived;
+        });
+    const saveAppSpec = async (next: AppSpec) => {
+      appSpec = next;
+      await prisma.project
+        .update({ where: { id: input.projectId }, data: { appSpec: JSON.stringify(next) } })
+        .catch((e) => console.warn("[website] could not save the app spec:", (e as Error)?.message));
+    };
+
+    const { tools: componentSourceTools, prompt: componentSourcePrompt } = specMode || localOnly
+      ? { tools: [], prompt: "" }
+      : getComponentSource();
+
+    /*
+     * Components this account built before. Absent in spec mode (a spec has
+     * already decided every component) and absent when the memory is empty,
+     * so a first-ever build is not offered a tool that can only answer
+     * "nothing found".
+     */
+    const { tools: componentMemoryTools, prompt: componentMemoryPrompt } = specMode
+      ? { tools: [], prompt: "" }
+      : await getComponentMemory(ownerId);
+
     await step.run("start-activity", async () => {
       await prisma.activityEvent.deleteMany({ where: { projectId: input.projectId } });
       await logActivity(input.projectId, "setup", "Preparing the sandbox");
+      if (specMode) {
+        await logActivity(
+          input.projectId,
+          "setup",
+          "Following your spec exactly",
+          "no design brief, scaffold, design pass or component swaps",
+        );
+      }
       return true;
     });
 
     const sandboxId = await step.run("get-sandbox-id", async () => {
-      const sandbox = await createSandbox();
+      const sandbox = await createSandbox(input.projectId);
       // Recorded now rather than at the end of the run: the sandbox is already
       // serving, and it hot-reloads as files land, so the Preview tab can show
       // the site being built instead of staying blank until everything is done.
       await recordSandboxUrl(input.projectId, getSandboxUrl(sandbox));
-      // The shared workspace now holds this project, so opening another one
-      // knows its preview has to be restored before it can be shown.
+      // This project's own workspace now holds a build, so a later visit
+      // knows its preview is live rather than needing to be re-seeded.
       await setSandboxOwner(input.projectId);
       await logActivity(input.projectId, "setup", "Sandbox ready");
       return sandbox.sandboxId;
@@ -409,6 +573,138 @@ export async function runWebsiteTask(input: {
     }
 
     /*
+     * Taste Engine: resolve the Design Direction once per project, cache it,
+     * and only recompute when the taste profile actually changed (editing it
+     * from the project header re-triggers this on the next message via
+     * tasteChanged). The deterministic style blend always succeeds; the
+     * optional LLM refinement on top of it can fail freely - see
+     * computeDesignDirection in src/agent/taste-agent.ts.
+     */
+    const {
+      tasteChanged,
+      designBrief,
+      assetNote,
+      assetManifest,
+      styleKey: designStyleKey,
+    } = await step.run(
+      "resolve-taste",
+      async () => {
+        // A spec already decided every visual question, and names its own assets.
+        if (specMode) {
+          return {
+            tasteChanged: false,
+            designBrief: "",
+            assetNote: "",
+            assetManifest: [] as AssetManifestEntry[],
+            styleKey: null as string | null,
+          };
+        }
+
+        const project = await prisma.project.findUnique({
+          where: { id: input.projectId },
+          select: { tasteInput: true, designDirection: true, designDirectionHash: true },
+        });
+        const taste = parseJsonSafe<TasteInput>(project?.tasteInput) ?? {};
+        const hash = hashTasteInput(taste);
+        const changed = project?.designDirectionHash != null && project.designDirectionHash !== hash;
+
+        const cachedRaw =
+          isFollowUp && !changed
+            ? parseJsonSafe<{ direction: unknown; system: unknown; brief: string; assetPlan: unknown; seedWords: string[] }>(
+                project?.designDirection,
+              )
+            : null;
+
+        const computed = cachedRaw
+          ? null
+          : await computeDesignDirection({
+              prompt: promptValue,
+              tasteInput: taste,
+              model,
+              reasoningModel,
+              enableLLM: ENABLE_TASTE_ENGINE,
+              onFallback: (reason) =>
+                logActivity(input.projectId, "taste", "Using default design direction", reason),
+            });
+
+        const direction = computed?.direction ?? (cachedRaw?.direction as DesignDirection);
+        const system = computed?.system ?? (cachedRaw?.system as DesignSystem);
+        const brief = computed?.brief ?? cachedRaw?.brief ?? "";
+        const assetPlan = computed?.assetPlan ?? (cachedRaw?.assetPlan as AssetRole[]) ?? [];
+        const seedWords = computed?.seedWords ?? cachedRaw?.seedWords ?? [];
+
+        if (computed) {
+          await prisma.project.update({
+            where: { id: input.projectId },
+            data: {
+              designDirection: JSON.stringify({ direction, system, brief, assetPlan, seedWords }),
+              designDirectionHash: hash,
+            },
+          });
+          await logActivity(input.projectId, "taste", "Design direction set", direction.narrative.slice(0, 120));
+        }
+
+        // Asset Scout - config-gated (UNSPLASH_ACCESS_KEY), never blocks the
+        // build. Skipped on an ordinary follow-up with no taste change, since
+        // the images already in the sandbox are still correct.
+        let manifest: AssetManifestEntry[] = [];
+        let note = composePicsumFallbackNote(seedWords);
+        if ((!isFollowUp || changed) && !localOnly) {
+          const sandbox = await getSandbox(sandboxId);
+          const scouted = await runAssetScout({
+            sandbox,
+            assetPlan,
+            prompt: promptValue,
+            namespace: input.projectId.slice(0, 8),
+          });
+          manifest = scouted.manifest;
+          note = composeAssetNote(manifest, seedWords);
+          if (manifest.length) {
+            await logActivity(
+              input.projectId,
+              "taste",
+              "Downloaded real photography",
+              `${manifest.length} image(s)`,
+            );
+          }
+        }
+
+        return {
+          tasteChanged: changed,
+          designBrief: brief,
+          assetNote: note,
+          assetManifest: manifest,
+          // The dominant style, recorded on anything this build keeps, so a
+          // later search can tell a cinematic card from an editorial one.
+          styleKey: direction?.styleBlend?.[0]?.key ?? null,
+        };
+      },
+    );
+
+    /*
+     * The backend, generated before any agent writes a page: the database, the
+     * validated API and working CRUD pages, so the agents design around a real
+     * data layer instead of improvising one from mock arrays. On a follow-up it
+     * is only regenerated if the data model changed.
+     */
+    let schemaAtGeneration: string | null = carriedFiles["prisma/schema.prisma"] ?? null;
+    const regenerateBackend = async (mode: "full" | "data-layer") => {
+      if (appSpec?.kind !== "fullstack") return;
+      const sandbox = await getSandbox(sandboxId);
+      await buildBackend({
+        projectId: input.projectId,
+        sandbox,
+        spec: appSpec,
+        mode,
+        log: (label, detail) => logActivity(input.projectId, "setup", label, detail),
+      });
+      schemaAtGeneration = (await readLiveFiles(input.projectId))["prisma/schema.prisma"] ?? null;
+    };
+    if (appSpec?.kind === "fullstack" && !schemaAtGeneration) {
+      await step.run("generate-backend", () => regenerateBackend(isFollowUp ? "data-layer" : "full"));
+    }
+
+    /*
      * What the agent reads before it starts: the conversation so far, then a
      * note about anything already in the sandbox, then the request itself.
      *
@@ -450,372 +746,63 @@ export async function runWebsiteTask(input: {
         summary: "",
         files: carriedFiles,
         planTries: 0,
+        designBrief,
+        assetNote,
+        backendNote: appSpec?.kind === "fullstack" ? composeBackendNote(appSpec) : undefined,
       },
       { messages: conversationMessages(priorMessages, promptValue) }
     );
 
-    // --- Shared tools (all reference the same sandbox) -----------------------
+    // --- Verification and the shared tools -----------------------------------
 
-    const terminalTool = createTool({
-      name: "terminal",
-      description: "Use terminal to run commands",
-      parameters: toolParams({
-        command: z.string(),
-      }),
-      handler: async ({ command }, { step }) => {
-        return await withStep(step, "terminal", async () => {
-          const buffers = { stdout: "", stderr: "" };
+    /*
+     * The generation this run writes under. Bumped when the run started
+     * (src/lib/run-records.ts); a repair rollback refuses to write once a
+     * newer run has taken the workspace over.
+     */
+    const generation = await currentGeneration(input.projectId);
 
-          try {
-            const sandbox = await getSandbox(sandboxId);
-            const result = await sandbox.commands.run(command, {
-              onStdout: (data: string) => {
-                buffers.stdout += data;
-              },
-              onStderr: (data: string) => {
-                buffers.stderr += data;
-              },
-            });
-            return result.stdout;
-          } catch (e) {
-            console.error(
-              `Command failed: ${e} \nstdout: ${buffers.stdout}\nstderr: ${buffers.stderr}`
-            );
-            return `Command failed: ${e} \nstdout: ${buffers.stdout}\nstderr: ${buffers.stderr}`;
-          }
-        });
-      },
-    });
-
-    // ONE file per call, enforced by the schema.
-    //
-    // This tool used to take an array of files. Models batched a whole app into
-    // a single call, and a tool-call argument containing several pages of JSX —
-    // with backticks, quotes and newlines — regularly came back as malformed
-    // JSON, which killed the run ("Failed to parse JSON with backticks").
-    // Repo mode never hit this because its edits are small. One file per call
-    // keeps each payload small enough to survive serialisation.
-    const createOrUpdateFilesTool = createTool({
-      name: "createOrUpdateFiles",
-      description:
-        "Create or update ONE file in the sandbox. Call it once per file — never try to send several files in a single call.",
-      parameters: toolParams({
-        path: z.string().describe('Relative path, e.g. "app/page.tsx"'),
-        content: z.string().describe("The complete contents of that one file"),
-      }),
-      handler: async (
-        { path: filePath, content },
-        { step, network }: Tool.Options<AgentState>
-      ) => {
-        // Reject content that cannot compile before it reaches disk, and hand
-        // the model a corrective message instead of a broken file.
-        const checked = checkFileContent(filePath, content);
-        if (checked.error) return checked.error;
-
-        // Restores the stylesheet import if the root layout lost it. Without
-        // it every Tailwind class is inert and the site renders as raw HTML,
-        // while still compiling and returning 200.
-        const styled = ensureLayoutStyles(filePath, checked.content);
-
-        const result = await withStep<
-          | {
-              path: string;
-              content: string;
-              missing: string[];
-              repairedStyles: boolean;
-            }
-          | string
-        >(
-          step,
-          "createOrUpdateFiles",
-          async () => {
-          try {
-            const sandbox = await getSandbox(sandboxId);
-            await sandbox.files.write(filePath, styled.content);
-            await logActivity(input.projectId, "code", "Wrote file", filePath);
-            // Surfaces it in the Files tab straight away, rather than at the
-            // end of the run when the fragment is finally created.
-            await recordLiveFile(input.projectId, filePath, styled.content);
-            const missing = await missingLocalImports(
-              sandbox,
-              filePath,
-              styled.content,
-            );
-            return {
-              path: filePath,
-              content: styled.content,
-              missing,
-              repairedStyles: styled.repaired,
-            };
-          } catch (e) {
-            return "Error: " + e;
-          }
-          }
-        );
-
-        if (result && typeof result === "object") {
-          const written = result as {
-            path: string;
-            content: string;
-            missing: string[];
-            repairedStyles: boolean;
-          };
-          network.state.data.files = {
-            ...(network.state.data.files || {}),
-            [written.path]: written.content,
-          };
-
-          if (written.repairedStyles) {
-            await logActivity(
-              input.projectId,
-              "code",
-              "Restored the stylesheet import",
-              written.path,
-            );
-          }
-
-          if (written.missing.length) {
-            await logActivity(
-              input.projectId,
-              "code",
-              "Missing imports",
-              `${written.path} needs ${written.missing.join(", ")}`,
-            );
-            return (
-              `OK: wrote ${written.path}, but it imports ` +
-              written.missing.map((m) => `"${m}"`).join(", ") +
-              ` — and ${written.missing.length === 1 ? "that file does" : "those files do"}` +
-              ` not exist. Create ${written.missing.length === 1 ? "it" : "each of them"}` +
-              ` now with createOrUpdateFiles, or rewrite ${written.path} with the` +
-              ` markup inline. The page cannot render until then, so do this` +
-              ` before calling verifyApp.`
-            );
-          }
-
-          return (
-            `OK: wrote ${written.path}` +
-            (written.repairedStyles
-              ? `. Note: it was missing \`import "./globals.css"\`, which has ` +
-                `been added - without it no Tailwind class does anything. Keep ` +
-                `that import in every version of this file.`
-              : "")
-          );
-        }
-        return typeof result === "string" ? result : "Error: write failed";
-      },
-    });
-
-    const readFileTool = createTool({
-      name: "readFile",
-      description: "Read a file from the sandbox",
-      parameters: toolParams({
-        files: z.array(z.string()),
-      }),
-      handler: async ({ files }, { step }) => {
-        return await withStep(step, "readFiles", async () => {
-          try {
-            const sandbox = await getSandbox(sandboxId);
-            const contents = [];
-            for (const file of files) {
-              const content = await sandbox.files.read(file);
-              contents.push({ path: file, content });
-            }
-            return JSON.stringify(contents);
-          } catch (e) {
-            return "Error: " + e;
-          }
-        });
-      },
-    });
-
-    // Verifies the app without building/starting it: type-checks with tsc and
-    // confirms the already-running dev server renders the page (HTTP 200).
-    // Gates task completion via network.state.data.buildPassed.
-    // Deterministic build check, shared by the agent's verifyApp tool and the
-    // final server-side gate. Type-checks and confirms the page renders.
-    const runVerification = async (): Promise<{
-      passed: boolean;
-      report: string;
-    }> => {
-      const buffers = { stdout: "", stderr: "" };
-      try {
-        const sandbox = await getSandbox(sandboxId);
-
-        const tsc = await sandbox.commands.run(
-          "cd /home/user && (npx tsc --noEmit 2>&1 || true) | head -c 6000",
-          {
-            onStdout: (data: string) => {
-              buffers.stdout += data;
-            },
-            onStderr: (data: string) => {
-              buffers.stderr += data;
-            },
-          }
-        );
-        const tscOut = (tsc.stdout || buffers.stdout || "").trim();
-
-        /*
-         * Check every route, not just "/".
-         *
-         * Now that a build is a multi-page site, "/" rendering says nothing
-         * about /about or /menu - and a 500 on one of those is exactly the kind
-         * of half-finished result that used to pass verification and reach the
-         * preview broken.
-         */
-        const found = await sandbox.commands.run(
-          `cd /home/user && find app -name 'page.tsx' -not -path '*/node_modules/*' 2>/dev/null || true`
-        );
-        const routes = [
-          ...new Set(
-            (found.stdout || "")
-              .split("\n")
-              .map((line) => line.trim())
-              .filter(Boolean)
-              // A dynamic segment needs a parameter we have no way to guess.
-              .filter((file) => !file.includes("["))
-              .map(
-                (file) =>
-                  "/" +
-                  file
-                    .replace(/^app\/?/, "")
-                    .replace(/\/?page\.tsx$/, "")
-              )
-              .map((route) => (route.length > 1 ? route.replace(/\/$/, "") : "/"))
-              .concat("/")
-          ),
-        ];
-
-        const brokenRoutes: string[] = [];
-        for (const route of routes) {
-          const res = await sandbox.commands.run(
-            `curl -s -o /dev/null -w "%{http_code}" http://localhost:${SANDBOX_INTERNAL_PORT}${route} || true`
-          );
-          const code = (res.stdout || "").trim();
-          if (code !== "200") {
-            brokenRoutes.push(`${route} returned ${code || "no response"}`);
-          }
-        }
-
-        // The untouched create-next-app template compiles and returns 200, so
-        // tsc+HTTP alone would pass even when the agent built nothing. Require
-        // that app/page.tsx is no longer the starter page.
-        /*
-         * A layout without the stylesheet import compiles and serves 200 while
-         * rendering completely unstyled, so nothing else in this check would
-         * notice. Writes are repaired, but a file could arrive by another route
-         * - the terminal tool, say - so the invariant is checked here too.
-         */
-        let stylesMissing = false;
-        try {
-          const layout = await sandbox.files.read("/home/user/app/layout.tsx");
-          stylesMissing = !/import\s+["']\.\/globals\.css["']/.test(layout);
-        } catch {
-          // A missing layout is reported by the render check below.
-        }
-
-        let pageReplaced = true;
-        let pageMissing = false;
-        try {
-          const pageSrc = await sandbox.files.read("/home/user/app/page.tsx");
-          pageReplaced = !pageSrc.includes("Get started by editing");
-        } catch {
-          // Not the same failure at all: the file is not there to read. Saying
-          // "still the starter page" here sent the agent off rewriting a file
-          // it had already written.
-          pageReplaced = false;
-          pageMissing = true;
-        }
-
-        const typesOk = tscOut.length === 0;
-        const pageOk = brokenRoutes.length === 0;
-        if (typesOk && pageOk && pageReplaced && !stylesMissing) {
-          return {
-            passed: true,
-            report:
-              `OK — TypeScript is clean and all ${routes.length} route(s) ` +
-              `render (HTTP 200): ${routes.join(", ")}.`,
-          };
-        }
-
-        let report =
-          "VERIFICATION FAILED — fix the following, then call verifyApp again:\n";
-        if (!typesOk) report += `
-[TypeScript errors]
-${tscOut}
-`;
-        if (stylesMissing) {
-          report +=
-            "\n[No styling] app/layout.tsx does not import ./globals.css, so " +
-            "Tailwind is not loaded and every className is doing nothing - the " +
-            "site renders as unstyled HTML. Add `import \"./globals.css\";` at " +
-            "the top of app/layout.tsx.\n";
-        }
-
-        if (pageMissing) {
-          report +=
-            "\n[Missing] app/page.tsx could not be read. Write it with" +
-            " createOrUpdateFiles.\n";
-        } else if (!pageReplaced) {
-          report +=
-            "\n[Not built] app/page.tsx is still the default Next.js starter page." +
-            " You must replace it with the requested UI using createOrUpdateFiles.\n";
-        }
-        if (!pageOk) {
-          report += `
-[Page render] These routes did not return HTTP 200:
-${brokenRoutes.map((r) => `  ${r}`).join("\n")}
-`;
-          // The status on its own says nothing about what to change. The dev
-          // server log holds the actual compile error.
-          const log = await readServerLog(1200);
-          if (log) report += `\n[Dev server output]\n${log}\n`;
-        }
-        return { passed: false, report };
-      } catch (e) {
-        return {
-          passed: false,
-          report: `verifyApp error: ${e}
-stdout: ${buffers.stdout}
-stderr: ${buffers.stderr}`,
-        };
-      }
+    /** What verification looks at, rebuilt each time so it sees the newest files. */
+    const verificationTarget = async (): Promise<VerifyTarget> => {
+      const sandbox = await getSandbox(sandboxId);
+      return {
+        projectId: input.projectId,
+        sandbox,
+        previewUrl: getSandboxUrl(sandbox),
+        files: await readLiveFiles(input.projectId),
+        readServerLog: (maxChars) => readServerLog(input.projectId, maxChars),
+        dirs: localSandboxDirs(input.projectId),
+        prescriptiveSpec: spec?.requirements ?? null,
+        appSpec,
+        settleMs: specMode ? SPEC_SETTLE_MS : SETTLE_MS,
+        saveScreenshot: (png) => saveQualityScreenshot(png),
+      };
     };
-    const verifyAppTool = createTool({
-      name: "verifyApp",
-      description:
-        "Type-check the project and confirm the running dev server renders the page. Returns 'OK' or the errors to fix. Does NOT build/start the app, so it is always safe to call. You MUST call this before finishing.",
-      parameters: toolParams({}),
-      handler: async (_args, { step, network }: Tool.Options<AgentState>) => {
-        return await withStep(step, "verifyApp", async () => {
-          // Announced before it runs, not after. A type-check plus a render
-          // check takes a couple of minutes, and logging only the result left
-          // the feed silent throughout - which reads as the run having died.
-          await logActivity(input.projectId, "verify", "Running checks");
-          const { passed, report } = await runVerification();
-          network.state.data.buildPassed = passed;
-          await logActivity(
-            input.projectId,
-            "verify",
-            passed ? "Checks passed" : "Checks failed"
-          );
 
-          // Report how much the agent has actually built. Cheap models tend to
-          // dump everything into page.tsx; surfacing the count nudges them to
-          // split the UI into components before finishing.
-          const written = Object.keys(network.state.data.files || {});
-          const inventory =
-            "\n\nFiles you have created so far (" +
-            written.length +
-            "): " +
-            (written.join(", ") || "none") +
-            (written.length < 3
-              ? "\nThis is too few. Split the UI into separate component files under app/ and create them now."
-              : "");
+    /*
+     * Verification as the build agents see it: the quick suite - the page
+     * invariants, the compiler, local imports, every route over HTTP and in a
+     * real browser - turned into the prose verifyApp has always returned. The
+     * gate opens when nothing blocking actually failed; a check that could not
+     * run (no browser) is reported to the agent as not its problem rather than
+     * left to burn its turns.
+     */
+    const verifyForAgent = async (): Promise<{ passed: boolean; report: string }> => {
+      const report = await runVerification(await verificationTarget(), { mode: "quick" });
+      return { passed: agentGatePassed(report), report: formatForAgent(report) };
+    };
 
-          return report + inventory;
-        });
-      },
-    });
+    const { terminalTool, createOrUpdateFilesTool, readFileTool, verifyAppTool } =
+      createWebsiteTools<AgentState>({
+        projectId: input.projectId,
+        sandboxId,
+        logActivity: (phase, label, detail) => logActivity(input.projectId, phase, label, detail),
+        verify: verifyForAgent,
+      });
+
+    // The one Taste Engine retrieval function wired as a real tool - see
+    // src/agent/taste-tools.ts for why only this one, not all 8.
+    const critiqueDesignTool = createCritiqueDesignTool<AgentState>();
 
     // --- Agents --------------------------------------------------------------
 
@@ -823,7 +810,7 @@ stderr: ${buffers.stderr}`,
     const planningAgent = createAgent<AgentState>({
       name: "planning-agent",
       description: "Plans the app before any code is written",
-      system: WEBSITE_PLAN_PROMPT,
+      system: ({ network }) => planningPromptFor(network?.state.data),
       model: model(reasoningModel, 0.3),
       // The planner keeps the read-only tools. It does not need them to plan,
       // but the conversation may already contain tool calls and the model will
@@ -837,6 +824,26 @@ stderr: ${buffers.stderr}`,
             const d = network.state.data;
             d.planTries = (d.planTries ?? 0) + 1;
             if (text) d.plan = text;
+          }
+          /*
+           * The planner may describe the app's data as an <app_spec>. A valid
+           * one refines the spec (merged, so nothing already decided is lost)
+           * and the data layer is regenerated before the scaffold starts; an
+           * invalid one is logged and ignored.
+           */
+          if (text && !specMode) {
+            const { spec: planned, errors } = parseSpecFromText(text);
+            if (errors.length) {
+              await logActivity(input.projectId, "plan", "Ignored the planner's app spec", errors.slice(0, 3).join("; "));
+            } else if (planned?.kind === "fullstack") {
+              const next = appSpec ? mergeAppSpec(appSpec, planned) : planned;
+              if (!appSpec || specFingerprint(next) !== specFingerprint(appSpec)) {
+                await saveAppSpec(next);
+                await regenerateBackend(isFollowUp ? "data-layer" : "full");
+                if (network) network.state.data.backendNote = composeBackendNote(next);
+                await logActivity(input.projectId, "plan", "App spec set by the planner", next.entities.map((e) => e.name).join(", "));
+              }
+            }
           }
           return result;
         },
@@ -859,9 +866,15 @@ stderr: ${buffers.stderr}`,
     const scaffoldAgent = createAgent<AgentState>({
       name: "scaffold-agent",
       description: "Builds the shared header, footer and layout",
-      system: WEBSITE_SCAFFOLD_PROMPT,
+      system: ({ network }) =>
+        scaffoldPromptFor(network?.state.data) + componentSourcePrompt + componentMemoryPrompt,
       model: model(codingModel, 0.2),
-      tools: [createOrUpdateFilesTool, readFileTool],
+      tools: [
+        createOrUpdateFilesTool,
+        readFileTool,
+        ...componentSourceTools,
+        ...componentMemoryTools,
+      ],
       lifecycle: {
         onResponse: async ({ result, network }) => {
           const text = lastAssistantTextMessageContent(result);
@@ -879,11 +892,21 @@ stderr: ${buffers.stderr}`,
     const codeAgent = createAgent<AgentState>({
       name: "code-agent",
       description: "An expert coding agent",
-      system: useCompactPrompt
-        ? WEBSITE_BUILD_PROMPT_COMPACT
-        : WEBSITE_BUILD_PROMPT,
+      system: ({ network }) =>
+        (specMode
+          ? specPromptFor(network?.state.data)
+          : codePromptFor(useCompactPrompt, network?.state.data)) +
+        componentSourcePrompt +
+        componentMemoryPrompt,
       model: model(codingModel, 0.1),
-      tools: [terminalTool, createOrUpdateFilesTool, readFileTool, verifyAppTool],
+      tools: [
+        terminalTool,
+        createOrUpdateFilesTool,
+        readFileTool,
+        verifyAppTool,
+        ...componentSourceTools,
+        ...componentMemoryTools,
+      ],
       lifecycle: {
         onResponse: async ({ result, network }) => {
           const lastAssistantMessageText = lastAssistantTextMessageContent(result);
@@ -911,7 +934,7 @@ stderr: ${buffers.stderr}`,
     const qaAgent = createAgent<AgentState>({
       name: "qa-agent",
       description: "Makes the build pass",
-      system: WEBSITE_QA_PROMPT,
+      system: ({ network }) => qaPromptFor(network?.state.data, { review: !specMode }),
       model: model(codingModel, 0.1),
       tools: [terminalTool, createOrUpdateFilesTool, readFileTool, verifyAppTool],
       lifecycle: {
@@ -931,9 +954,18 @@ stderr: ${buffers.stderr}`,
     const designAgent = createAgent<AgentState>({
       name: "design-agent",
       description: "Refines the UI so it doesn't look AI-generated",
-      system: WEBSITE_DESIGN_PROMPT,
+      system: ({ network }) =>
+        designPromptFor(network?.state.data) + componentSourcePrompt + componentMemoryPrompt,
       model: model(reasoningModel, 0.6),
-      tools: [terminalTool, createOrUpdateFilesTool, readFileTool, verifyAppTool],
+      tools: [
+        terminalTool,
+        createOrUpdateFilesTool,
+        readFileTool,
+        verifyAppTool,
+        critiqueDesignTool,
+        ...componentSourceTools,
+        ...componentMemoryTools,
+      ],
       lifecycle: {
         onResponse: async ({ result, network }) => {
           const text = lastAssistantTextMessageContent(result);
@@ -983,6 +1015,7 @@ stderr: ${buffers.stderr}`,
         // A change to a finished site needs no plan; it already has one.
         if (
           ENABLE_PLAN_PASS &&
+          !specMode &&
           !isFollowUp &&
           !data.plan &&
           (data.planTries ?? 0) < PLAN_ATTEMPT_LIMIT
@@ -997,6 +1030,7 @@ stderr: ${buffers.stderr}`,
          *    the sentinel cannot sit here forever.
          */
         if (
+          !specMode &&
           !isFollowUp &&
           !data.scaffoldDone &&
           (data.scaffoldTries ?? 0) < PHASE_ATTEMPT_LIMIT
@@ -1007,7 +1041,7 @@ stderr: ${buffers.stderr}`,
 
         // 3. The pages themselves.
         if (!data.codingDone) {
-          await announce("code", "Writing the pages");
+          await announce("code", specMode ? "Implementing the spec" : "Writing the pages");
           return codeAgent;
         }
 
@@ -1026,8 +1060,12 @@ stderr: ${buffers.stderr}`,
         }
 
         // 3. Design pass — de-AI the look, then self-verify.
-        // Nor a redesign: the user asked for one thing to change.
-        if (ENABLE_DESIGN_PASS && !isFollowUp && !data.designDone) {
+        // Nor a redesign: the user asked for one thing to change. The one
+        // exception is a taste edit - changing the style profile and sending
+        // any follow-up re-runs design (and the visual critique loop below)
+        // so the new look actually takes effect, without replanning or
+        // rescaffolding the site's structure.
+        if (ENABLE_DESIGN_PASS && !specMode && (!isFollowUp || tasteChanged) && !data.designDone) {
           await announce("design", "Refining the design");
           return designAgent;
         }
@@ -1097,6 +1135,91 @@ stderr: ${buffers.stderr}`,
       return { ok: false, reason: "cancelled" };
     }
 
+    /*
+     * Visual Critique Loop: screenshot -> vision model -> targeted refinement,
+     * 0-3 rounds. Runs OUTSIDE the network (like the title/response generators
+     * below), so it costs zero turns from AGENT_MAX_ITER. Every failure mode -
+     * no vision model configured, screenshot capture failing, the vision call
+     * failing, a refinement round breaking the build - returns the current
+     * files unchanged; the build proceeds exactly as if this never ran.
+     */
+    /*
+     * The visual review's result, as a check in the verification report. Info
+     * severity: an optional model's opinion never blocks a build, but whether
+     * it ran - and why not - is part of an honest report.
+     */
+    let visualCheck: CheckResult = visualReviewSkipped(
+      !ENABLE_VISUAL_CRITIQUE
+        ? "Visual review is turned off (ENABLE_VISUAL_CRITIQUE=false)"
+        : specMode
+          ? "Not run for a prescriptive spec"
+          : isFollowUp && !tasteChanged
+            ? "Not re-run for a follow-up change"
+            : "No design brief to review against",
+    );
+
+    /*
+     * A real snapshot before each visual refinement, so one that breaks the
+     * build is undone on disk - not only in memory, which used to leave the
+     * broken files for the final verification to fail the whole run over.
+     */
+    const critiqueCheckpoint = {
+      take: async (label: string) => {
+        const sandbox = await getSandbox(sandboxId);
+        const files = await readWorkspaceFiles(sandbox);
+        await createCheckpoint({ projectId: input.projectId, kind: "pre-refinement", label, files, generation }).catch(() => null);
+        return files;
+      },
+      rollback: async (token: unknown) => {
+        const before = manifestOf(token as Record<string, string>);
+        const sandbox = await getSandbox(sandboxId);
+        const now = manifestOf(await readWorkspaceFiles(sandbox));
+        const d = diffManifests(before, now);
+        const touched = [...d.added, ...d.modified, ...d.removed];
+        const plan = planRollback({
+          before,
+          touched,
+          afterAttempt: Object.fromEntries(touched.map((p) => [p, now[p] ?? null])),
+          current: now,
+        });
+        if (plan.conflicts.length) return { restored: false, reason: plan.conflicts.join("; ") };
+        const applied = await applyPlan(sandbox, plan);
+        await syncLiveFilesAfterRestore(input.projectId, applied.written, applied.deleted);
+        return { restored: true };
+      },
+    };
+
+    if (ENABLE_VISUAL_CRITIQUE && !specMode && (!isFollowUp || tasteChanged) && designBrief) {
+      const critiqueSandboxUrl = await step.run("get-sandbox-url-for-critique", async () => {
+        const sandbox = await getSandbox(sandboxId);
+        return getSandboxUrl(sandbox);
+      });
+
+      const critique = await runVisualCritiqueLoop({
+        sandboxUrl: critiqueSandboxUrl,
+        files: result.state.data.files,
+        designBrief,
+        providerConfig: { ...publicConfig, apiKey },
+        model,
+        codingModel,
+        tools: { terminalTool, createOrUpdateFilesTool, readFileTool, verifyAppTool },
+        runVerification: verifyForAgent,
+        checkpoint: critiqueCheckpoint,
+        logActivity: (label, detail) => logActivity(input.projectId, "critique", label, detail),
+        // Keeps the screenshot and the issues behind each round, so the review
+        // can be looked at afterwards instead of only counted.
+        store: {
+          clear: () => clearCritiqueRounds(input.projectId),
+          record: (round) => recordCritiqueRound({ projectId: input.projectId, ...round }),
+          markOutcome: markRoundOutcome,
+        },
+        maxRounds: VISUAL_CRITIQUE_ROUNDS,
+        refinementMaxIter: VISUAL_REFINEMENT_MAX_ITER,
+      });
+      result.state.data.files = critique.files;
+      visualCheck = visualReviewCheck(critique.roundsRun, critique.skippedReason);
+    }
+
     const fragmentTitleGenerator = createAgent({
       name: "fragment-title-generator",
       description: "A fragment title generator",
@@ -1111,25 +1234,103 @@ stderr: ${buffers.stderr}`,
       model: model(utilityModel, 0.5, 1024),
     });
 
-    const {
-      output: fragmentTitleOutput
-    } = await fragmentTitleGenerator.run(result.state.data.summary);
+    /*
+     * The title and the chat reply are decoration on a build that is already
+     * done. Either call can fail - a free model overloaded, or a reasoning
+     * model answering with nothing but thoughts - and that used to throw out of
+     * the run after the work was finished, so nothing was saved and a site
+     * that had passed verification never appeared. Now they fall back instead.
+     */
+    const describe = async (agent: typeof fragmentTitleGenerator): Promise<string> => {
+      try {
+        const { output } = await agent.run(result.state.data.summary);
+        return parseAgentOutput(output as unknown as Message).trim();
+      } catch (e) {
+        console.warn(`[website] ${agent.name} failed:`, (e as Error)?.message);
+        return "";
+      }
+    };
+    const fragmentTitle = (await describe(fragmentTitleGenerator)) || "Fragment";
+    const summaryText = (result.state.data.summary || "")
+      .replace(/<\/?task_summary>/g, "")
+      .trim();
+    const replyText =
+      (await describe(responseGenerator)) || summaryText || "Your site is built.";
 
-    const {
-      output: responseOutput
-    } = await responseGenerator.run(result.state.data.summary);
+    /*
+     * The agents may have changed the data model while working. If the schema
+     * moved, the client and database are regenerated before anything is
+     * verified against them, and the spec learns any column that was added.
+     */
+    if (appSpec?.kind === "fullstack") {
+      await step.run("sync-data-layer", async () => {
+        const live = await readLiveFiles(input.projectId);
+        const schemaNow = live["prisma/schema.prisma"] ?? null;
+        if (schemaNow && schemaNow !== schemaAtGeneration) {
+          const r = await syncDatabase(await getSandbox(sandboxId));
+          await logActivity(input.projectId, "verify", r.ok ? "Database updated for the changed schema" : "Database update failed", r.ok ? undefined : r.output.slice(-400));
+        }
+        await saveAppSpec(syncSpecWithCode(appSpec!, live));
+        return true;
+      });
+    }
 
-    const fileCount = Object.keys(result.state.data.files || {}).length;
-
-    // Final, deterministic gate. The agent can claim success without ever
-    // calling verifyApp (or after breaking the build), so re-check the real
-    // thing here. A generated app that does not compile is never a success.
-    const finalCheck = await step.run("final-verification", async () => {
-      return await runVerification();
+    /*
+     * Final gate: the full verification suite, then bounded repair of what it
+     * found, then the full suite again if anything was changed - see
+     * src/agent/quality-pipeline.ts. The agent can claim success without ever
+     * calling verifyApp (or after breaking the build), so the real thing is
+     * checked here, and recorded: the report is what the project page, the
+     * download and the deploy all read.
+     */
+    const quality = await step.run("verify-and-repair", async () => {
+      try {
+        const sandbox = await getSandbox(sandboxId);
+        // The repair agent only when the coding model can actually call tools.
+        const canRepair = await assessRole({ ...publicConfig, apiKey }, codingModel, "tool-calling")
+          .then((a) => a.ok || !a.definitive)
+          .catch(() => true);
+        return await runQualityPipeline({
+          projectId: input.projectId,
+          trigger: isFollowUp ? "follow-up" : "build",
+          generation,
+          sandbox,
+          makeTarget: verificationTarget,
+          agentRepair: canRepair
+            ? makeAgentRepairer({
+                projectId: input.projectId,
+                sandboxId,
+                model,
+                codingModel,
+                maxIter: DEFAULT_BUDGET.agentMaxIter,
+                verify: verifyForAgent,
+                logActivity: (phase, label, detail) => logActivity(input.projectId, phase, label, detail),
+              })
+            : undefined,
+          repair: ENABLE_REPAIR && !isCancelled(input.projectId),
+          appSpec,
+          isCancelled: () => isCancelled(input.projectId),
+          log: (label, detail) => logActivity(input.projectId, "verify", label, detail),
+          extraChecks: [visualCheck],
+        });
+      } catch (e) {
+        console.warn("[website] verification pipeline failed:", (e as Error)?.message);
+        return null;
+      }
     });
 
+    // If the pipeline itself could not run, the quick suite is the gate.
+    const finalReport = quality?.report ?? null;
+    const fallback = finalReport ? null : await verifyForAgent();
+    const finalPassed = finalReport ? finalReport.outcome !== "failed" : Boolean(fallback?.passed);
+    const finalText = finalReport ? formatForAgent(finalReport) : fallback?.report ?? "";
+
+    // What the build is made of now, repairs included.
+    const builtFiles = { ...(result.state.data.files ?? {}), ...(await readLiveFiles(input.projectId)) };
+    const fileCount = Object.keys(builtFiles).length;
+
     const isError =
-      !result.state.data.summary || fileCount === 0 || !finalCheck.passed;
+      !result.state.data.summary || fileCount === 0 || !finalPassed;
 
     // Explain WHY it failed instead of a blanket 'something went wrong'. The
     // usual cause is the agent burning every turn on rate-limited (429) calls
@@ -1143,8 +1344,16 @@ stderr: ${buffers.stderr}`,
         " the tool instructions. Try a different model in Settings, or retry shortly."
       : fileCount === 0
         ? "The agent finished but produced no files. Try a different model in Settings."
-        : "The generated app does not compile:\n\n" +
-          finalCheck.report.slice(0, 1500);
+        : "The generated app did not pass verification:\n\n" +
+          finalText.slice(0, 1500);
+
+    // Said in the reply, so a build that is only partly verified is never presented as fully checked.
+    const verificationNote = finalReport
+      ? `\n\nVerification: ${headline(finalReport)}.` +
+        (finalReport.repairAttempts.length
+          ? ` Repair attempts: ${finalReport.repairAttempts.map((a) => a.outcome).join(", ")}.`
+          : "")
+      : "";
 
     const sandboxUrl = await step.run("get-sandbox-url", async () => {
       const sandbox = await getSandbox(sandboxId);
@@ -1161,6 +1370,44 @@ stderr: ${buffers.stderr}`,
       return true;
     });
 
+    /*
+     * Keep the components this build produced, so later builds can start from
+     * them instead of re-deriving the same patterns - see
+     * src/lib/component-memory.ts.
+     *
+     * Only when the build verified. isError covers exactly that: the agent
+     * finished, wrote files, and every route answered 200. Harvesting from a
+     * failed build would fill the memory with components that do not compile
+     * and then hand them to the next build as a good starting point.
+     *
+     * Never in spec mode: those components are transcriptions of a supplied
+     * spec, not this account's own design decisions.
+     */
+    if (!isError && !specMode && ownerId) {
+      await step.run("remember-components", async () => {
+        try {
+          const { saved } = await harvestComponents({
+            userId: ownerId,
+            projectId: input.projectId,
+            files: builtFiles,
+            styleKey: designStyleKey,
+          });
+          if (saved > 0) {
+            await logActivity(
+              input.projectId,
+              "done",
+              "Saved components",
+              `${saved} component(s) kept for later builds`
+            );
+          }
+        } catch (e) {
+          // A memory that fails to record must not fail the build.
+          console.warn("[component-memory] harvest failed:", (e as Error)?.message);
+        }
+        return true;
+      });
+    }
+
     await step.run("save-result", async () => {
       if (isError) {
         return await prisma.message.create({
@@ -1176,14 +1423,17 @@ stderr: ${buffers.stderr}`,
       return await prisma.message.create({
         data: {
           projectId: input.projectId,
-          content: parseAgentOutput(responseOutput as any),
+          content: replyText + verificationNote,
           role: "ASSISTANT",
           type: "RESULT",
           fragment: {
             create: {
               sandboxUrl: sandboxUrl,
-              title: parseAgentOutput(fragmentTitleOutput as any),
-              files: result.state.data.files,
+              title: fragmentTitle,
+              files: builtFiles,
+              // Prisma's Json input type doesn't structurally accept a typed
+              // array without help - assetManifest is genuinely an array.
+              assetManifest: assetManifest as object,
             }
           }
         }
@@ -1193,7 +1443,45 @@ stderr: ${buffers.stderr}`,
     return {
       url: sandboxUrl,
       title: "Fragment",
-      files: result.state.data.files,
+      files: builtFiles,
       summary: result.state.data.summary,
+      verification: finalReport?.outcome ?? null,
     };
+}
+
+function visualReviewSkipped(reason: string): CheckResult {
+  return {
+    id: "visual-review",
+    category: "visual",
+    name: "Visual design review",
+    status: "skipped",
+    severity: "info",
+    message: reason,
+    skippedReason: reason,
+    repairable: false,
+    durationMs: 0,
+  };
+}
+
+/** The visual review's outcome as a report entry - never blocking, always explained. */
+function visualReviewCheck(roundsRun: number, skippedReason?: string): CheckResult {
+  const reasons: Record<string, { status: CheckResult["status"]; message: string }> = {
+    "no-vision-model": { status: "skipped", message: "No vision-capable model is configured, so the screenshot review did not run" },
+    "screenshot-failed": { status: "error", message: "A screenshot could not be captured, so the review did not run" },
+    "vision-call-failed": { status: "error", message: "The vision model call failed; see the activity log for the cause" },
+    "refinement-error": { status: "failed", message: "A visual refinement failed part-way and was undone" },
+    "refinement-broke-build": { status: "failed", message: "A visual refinement broke the build and was undone" },
+  };
+  const r = skippedReason ? reasons[skippedReason] : undefined;
+  return {
+    id: "visual-review",
+    category: "visual",
+    name: "Visual design review",
+    status: r?.status ?? "passed",
+    severity: "info",
+    message: r?.message ?? `The screenshot review ran ${roundsRun} round(s)`,
+    ...(r?.status === "skipped" ? { skippedReason: r.message } : {}),
+    repairable: false,
+    durationMs: 0,
+  };
 }

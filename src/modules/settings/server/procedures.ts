@@ -1,8 +1,11 @@
 import { z } from "zod";
 
 import { prisma } from "@/lib/db";
-import { PROVIDERS, resolveProviderConfig } from "@/lib/providers";
+import { PROVIDER_INFO, PROVIDERS, resolveProviderConfig } from "@/lib/providers";
 import { MAX_KEYS, parseKeys, poolStatus } from "@/lib/key-pool";
+import { resolveVisionModelDetailed } from "@/lib/model-capabilities";
+import { modelFields } from "@/lib/model";
+import { assessRole, localOnlyViolation } from "@/lib/model-policy";
 import { createTRPCRouter, protectedProcedure } from "@/trpc/init";
 
 const settingsInput = z.object({
@@ -12,8 +15,14 @@ const settingsInput = z.object({
   reasoningModel: z.string().max(200).optional(),
   codingModel: z.string().max(200).optional(),
   utilityModel: z.string().max(200).optional(),
+  /** Overrides which model the Visual Critique Loop uses for a screenshot
+   *  review. Blank means auto-detect from codingModel/reasoningModel. */
+  visionModel: z.string().max(200).optional(),
   /** Used only to push the working branch to the user's own remote. */
   githubToken: z.string().max(500).optional(),
+  vercelToken: z.string().max(500).optional(),
+  /** Never send project data to a cloud provider or online service. Omitted keeps what is stored. */
+  localOnly: z.boolean().optional(),
 });
 
 /**
@@ -123,7 +132,7 @@ async function probeProvider(config: {
   let first;
   try {
     first = await call({
-      model: config.model,
+      ...modelFields(config.provider, config.model),
       messages: [{ role: "user", content: "Reply with just: OK" }],
       max_tokens: 16,
       stream: false,
@@ -173,7 +182,7 @@ async function probeProvider(config: {
   try {
     for (let attempt = 0; attempt < TOOL_ATTEMPTS && !toolCalling; attempt++) {
       const second = await call({
-        model: config.model,
+        ...modelFields(config.provider, config.model),
         messages: [
           { role: "system", content: "Use the provided tool. Do not answer in text." },
           { role: "user", content: "Write a file called a.txt containing the word hello." },
@@ -237,6 +246,9 @@ export const settingsRouter = createTRPCRouter({
     });
 
     const resolved = resolveProviderConfig(settings, process.env);
+    // Asks the provider's catalogue where it can; cached for 30 minutes, so
+    // opening Settings does not cost a request each time.
+    const visionResolution = await resolveVisionModelDetailed(resolved);
 
     return {
       provider: resolved.provider,
@@ -244,6 +256,7 @@ export const settingsRouter = createTRPCRouter({
       reasoningModel: settings?.reasoningModel ?? "",
       codingModel: settings?.codingModel ?? "",
       utilityModel: settings?.utilityModel ?? "",
+      visionModel: settings?.visionModel ?? "",
       // Never send stored keys back to the client — only how many there are
       // and which are currently resting after a rejection.
       hasApiKey: resolved.apiKeys.length > 0,
@@ -254,6 +267,11 @@ export const settingsRouter = createTRPCRouter({
       // So the dialog can explain that the environment is already providing it.
       githubTokenFromEnv:
         !settings?.githubToken?.trim() && Boolean(process.env.GITHUB_TOKEN?.trim()),
+      hasVercelToken: Boolean(
+        settings?.vercelToken?.trim() || process.env.VERCEL_TOKEN?.trim()
+      ),
+      vercelTokenFromEnv:
+        !settings?.vercelToken?.trim() && Boolean(process.env.VERCEL_TOKEN?.trim()),
       keyPool: poolStatus(resolved.apiKeys),
       maxKeys: MAX_KEYS,
       // What the pipeline would actually use right now.
@@ -263,7 +281,48 @@ export const settingsRouter = createTRPCRouter({
         utilityModel: resolved.utilityModel,
         baseUrl: resolved.baseUrl,
       },
+      /*
+       * Whether the Visual Critique Loop will actually run, decided the same
+       * way the loop decides it - by asking the provider which of its models
+       * accept images, not by matching their names.
+       *
+       * The page already said "will be skipped"; what it could not say was
+       * WHY, or what would fix it. Both now come from the same resolution the
+       * loop runs, so the explanation cannot drift from the behaviour.
+       */
+      vision: {
+        model: visionResolution.model,
+        source: visionResolution.source,
+        reason: visionResolution.reason ?? null,
+        suggestions: PROVIDER_INFO[resolved.provider].recommendedVision ?? [],
+      },
+      // Kept for any caller still reading the old field.
+      effectiveVisionModel: visionResolution.model,
+      localOnly: Boolean(settings?.localOnly),
+      /** Whether the current provider would send anything off this machine. */
+      external: !PROVIDER_INFO[resolved.provider].local,
+      localOnlyViolation: localOnlyViolation(Boolean(settings?.localOnly), resolved),
     };
+  }),
+
+  /**
+   * Can each configured model do its job? Asked of the provider where it can
+   * answer (Ollama's /api/show, OpenRouter's catalogue): installed or not,
+   * tool calling, context window, image input. Read-only - nothing is changed
+   * or switched based on it.
+   */
+  capabilities: protectedProcedure.query(async ({ ctx }) => {
+    const settings = await prisma.settings.findUnique({ where: { userId: ctx.auth.userId } });
+    const resolved = resolveProviderConfig(settings, process.env);
+    // Local-only mode with a cloud provider: say so, and do not contact it.
+    const violation = localOnlyViolation(Boolean(settings?.localOnly), resolved);
+    if (violation) return { violation, roles: [] };
+    const roles = await Promise.all([
+      assessRole(resolved, resolved.codingModel, "tool-calling").then((a) => ({ role: "coding", ...a })),
+      assessRole(resolved, resolved.reasoningModel, "tool-calling").then((a) => ({ role: "reasoning", ...a })),
+      assessRole(resolved, resolved.utilityModel, "chat").then((a) => ({ role: "utility", ...a })),
+    ]).catch(() => []);
+    return { violation: null, roles };
   }),
 
   test: protectedProcedure
@@ -293,6 +352,7 @@ export const settingsRouter = createTRPCRouter({
           reasoningModel: input.reasoningModel || saved?.reasoningModel,
           codingModel: input.codingModel || saved?.codingModel,
           utilityModel: input.utilityModel || saved?.utilityModel,
+          visionModel: input.visionModel || saved?.visionModel,
         },
         process.env,
       );
@@ -336,6 +396,7 @@ export const settingsRouter = createTRPCRouter({
         reasoningModel: input.reasoningModel?.trim() || null,
         codingModel: input.codingModel?.trim() || null,
         utilityModel: input.utilityModel?.trim() || null,
+        visionModel: input.visionModel?.trim() || null,
         // Keep the pool authoritative and clear the legacy single-key field.
         ...(apiKeys === undefined ? {} : { apiKeys, apiKey: null }),
         // Same contract as the keys: omitted keeps what is stored, an empty
@@ -344,6 +405,10 @@ export const settingsRouter = createTRPCRouter({
         ...(input.githubToken === undefined
           ? {}
           : { githubToken: input.githubToken.trim() || null }),
+        ...(input.vercelToken === undefined
+          ? {}
+          : { vercelToken: input.vercelToken.trim() || null }),
+        ...(input.localOnly === undefined ? {} : { localOnly: input.localOnly }),
       };
 
       await prisma.settings.upsert({

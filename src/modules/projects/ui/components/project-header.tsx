@@ -5,7 +5,6 @@ import { useSuspenseQuery } from "@tanstack/react-query";
 import {
   ChevronDownIcon,
   ChevronLeftIcon,
-  EditIcon,
   SunMoonIcon,
 } from "lucide-react";
 
@@ -46,14 +45,14 @@ export const ProjectHeader = ({ projectId }: Props) => {
             size="sm"
             className="focus-visible:ring-0 hover:bg-transparent hover:opacity-75 transition-opacity pl-2!"
           >
-            <Image src="/logo.svg" alt="Pixe" width={18} height={18} />
+            <Image src="/logo.png" alt="Pixe" width={18} height={18} />
             <span className="text-sm font-medium">{project.name}</span>
             <ChevronDownIcon />
           </Button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent 
-          side="bottom" 
-          align="start" 
+        <DropdownMenuContent
+          side="bottom"
+          align="start"
           className="max-h-none overflow-visible"
         >
           <DropdownMenuItem asChild>

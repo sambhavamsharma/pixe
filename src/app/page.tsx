@@ -608,6 +608,27 @@ const CSS = `
 .attach svg { width: calc(16 * var(--u)); height: auto }
 .attach .spin { width: calc(15 * var(--u)); animation: spin .8s linear infinite }
 
+.mic {
+  display: flex; align-items: center; justify-content: center;
+  color: #A9AAAD;
+  cursor: pointer;
+  transition: color .16s ease;
+}
+
+.mic:hover:not(:disabled) { color: #fff }
+.mic:disabled { opacity: .5; cursor: default }
+.mic svg { width: calc(16 * var(--u)); height: auto }
+
+.mic-on {
+  color: #F49D70;
+  animation: mic-pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes mic-pulse {
+  0%, 100% { opacity: 1 }
+  50% { opacity: .45 }
+}
+
 /* Opens upward: the card sits low enough that a downward menu leaves the frame. */
 .attach-menu {
   position: absolute;
@@ -1010,7 +1031,7 @@ export default function Page() {
             <Link className="brand" href="/" aria-label="Pixe home">
               <Image
                 className="mark"
-                src="/logo.svg"
+                src="/logo.png"
                 alt=""
                 width={34}
                 height={34}

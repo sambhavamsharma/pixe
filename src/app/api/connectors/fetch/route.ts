@@ -1,7 +1,7 @@
-import dns from "node:dns/promises";
-import net from "node:net";
-
+import { auth } from "@clerk/nextjs/server";
 import { NextResponse } from "next/server";
+
+import { assertPublicUrl } from "@/lib/net-guard";
 
 /**
  * Web page connector.
@@ -17,66 +17,6 @@ const MAX_BYTES = 2 * 1024 * 1024;
 const MAX_CHARS = 20_000;
 const TIMEOUT_MS = 12_000;
 const MAX_REDIRECTS = 3;
-
-/**
- * Anything that is not a public address.
- *
- * Without this the route is an SSRF hole: the server would happily fetch
- * 127.0.0.1, the Docker gateway, or a cloud metadata endpoint on behalf of
- * whoever pasted the link.
- */
-function isPrivateAddress(ip: string): boolean {
-  const version = net.isIP(ip);
-
-  if (version === 4) {
-    const [a, b] = ip.split(".").map(Number);
-    if (a === 0 || a === 10 || a === 127) return true;
-    if (a === 169 && b === 254) return true; // link-local, incl. cloud metadata
-    if (a === 172 && b >= 16 && b <= 31) return true;
-    if (a === 192 && b === 168) return true;
-    if (a === 100 && b >= 64 && b <= 127) return true; // carrier NAT
-    if (a >= 224) return true; // multicast and reserved
-    return false;
-  }
-
-  if (version === 6) {
-    const v = ip.toLowerCase();
-    if (v === "::" || v === "::1") return true;
-    if (v.startsWith("fe80")) return true; // link-local
-    if (/^f[cd]/.test(v)) return true; // unique local
-    // ::ffff:127.0.0.1 and friends
-    const mapped = v.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
-    if (mapped) return isPrivateAddress(mapped[1]);
-    return false;
-  }
-
-  return true;
-}
-
-/** Rejects anything that is not a public http(s) URL. */
-async function assertPublicUrl(raw: string): Promise<URL> {
-  let url: URL;
-  try {
-    url = new URL(raw);
-  } catch {
-    throw new Error("That does not look like a URL.");
-  }
-
-  if (url.protocol !== "http:" && url.protocol !== "https:") {
-    throw new Error("Only http:// and https:// links can be fetched.");
-  }
-
-  // Every address the host resolves to must be public, not just the first.
-  const addresses = await dns.lookup(url.hostname, { all: true }).catch(() => {
-    throw new Error(`Could not resolve ${url.hostname}.`);
-  });
-
-  if (!addresses.length || addresses.some((a) => isPrivateAddress(a.address))) {
-    throw new Error("That address is not reachable from here.");
-  }
-
-  return url;
-}
 
 /** Follows redirects by hand so each hop is checked, not just the first. */
 async function fetchPublic(target: URL, signal: AbortSignal): Promise<Response> {
@@ -132,6 +72,15 @@ function extractText(html: string): { title: string | null; text: string } {
 }
 
 export async function POST(request: Request) {
+  // A server-side fetcher must not be usable by anyone who can reach the
+  // server: /api is public in the middleware, so the check is made here.
+  const { userId } = await auth();
+  if (!userId) {
+    return NextResponse.json({ error: "Not signed in." }, { status: 401 });
+  }
+  if (Number(request.headers.get("content-length") ?? 0) > 10_000) {
+    return NextResponse.json({ error: "Request too large." }, { status: 413 });
+  }
   let body: { url?: string };
   try {
     body = await request.json();

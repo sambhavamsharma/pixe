@@ -52,12 +52,160 @@ model Project {
   // even though the site is already up and reloading as files are written.
   liveSandboxUrl String?
 
+  // Taste Engine (website mode only). The user's raw style/slider/free-text
+  // input, as JSON (src/lib/taste/types.ts TasteInput) - null means "infer
+  // from the prompt alone."
+  tasteInput String?
+
+  // The Design Direction + Design System actually computed from tasteInput,
+  // cached as JSON ({ direction, system }) so a follow-up message inherits the
+  // same visual language without recomputing it.
+  designDirection String?
+
+  // Hash of the tasteInput that produced designDirection. Compared against a
+  // fresh hash on every run so an edited taste profile re-triggers the design
+  // and visual-critique passes on the next message, without forcing a full
+  // replan or rescaffold.
+  designDirectionHash String?
+
+  // The application spec for a full-stack build, as validated JSON
+  // (src/lib/app-spec/schema.ts AppSpec). Null for a site of pages. Shown to
+  // the user, turned into the data layer, and tested against.
+  appSpec String?
+
+  // Bumped by every run that may write to the workspace. A repair rollback or
+  // a restore records the generation it started under and refuses to write
+  // when it has moved on - so an older run can never put its snapshot back
+  // over the work of a newer one.
+  generation Int @default(0)
+
+  // The newest checkpoint that passed full verification, if any.
+  knownGoodCheckpointId String?
+
   messages Message[]
   documents Document[]
 }
 
+/**
+ * One verification of a project, with the repair attempts made inside it.
+ *
+ * `report` is a versioned VerificationReport (src/lib/verification/types.ts),
+ * with evidence truncated per check so a build log cannot bloat the row. The
+ * counts are columns so the UI and the export gate can read them without
+ * parsing the report.
+ */
+model QualityRun {
+  id String @id @default(cuid())
+  projectId String
+  /** "build" | "follow-up" | "manual" | "repair" | "export" */
+  trigger String
+  /** "running" | "completed" | "error" */
+  status String @default("running")
+  /** "verified" | "verified_with_warnings" | "incomplete" | "failed", once completed */
+  outcome String?
+  /** The workspace generation this verification looked at. */
+  generation Int @default(0)
+  schemaVersion Int @default(1)
+  report String?
+  passed Int @default(0)
+  failed Int @default(0)
+  skipped Int @default(0)
+  errored Int @default(0)
+  blocking Int @default(0)
+  warnings Int @default(0)
+  /** What it is doing right now, for the panel while it runs. */
+  stage String?
+  error String?
+  startedAt DateTime @default(now())
+  completedAt DateTime?
+
+  attempts RepairAttempt[]
+
+  @@index([projectId, startedAt])
+}
+
+/** One bounded attempt to fix what a verification found. */
+model RepairAttempt {
+  id String @id @default(cuid())
+  qualityRunId String
+  qualityRun QualityRun @relation(fields: [qualityRunId], references: [id], onDelete: Cascade)
+  attempt Int
+  /** "deterministic" | "agent" */
+  strategy String
+  /** JSON array of the findings it was aimed at: { key, class, message, file?, route? } */
+  targets String @default("[]")
+  plan String @default("")
+  /** JSON array of workspace paths it changed. */
+  filesChanged String @default("[]")
+  beforeBlocking Int @default(0)
+  afterBlocking Int?
+  /** "running" | "applied" | "reverted" | "no-change" | "conflict" | "error" */
+  outcome String @default("running")
+  rollbackReason String?
+  checkpointBeforeId String?
+  checkpointAfterId String?
+  startedAt DateTime @default(now())
+  completedAt DateTime?
+
+  @@index([qualityRunId, attempt])
+}
+
+/**
+ * A recoverable snapshot of a project's files.
+ *
+ * The contents live outside the database as immutable, content-addressed
+ * blobs in .checkpoints/blobs/<sha256>, so identical files across snapshots
+ * are stored once and a row stays small: `manifest` is only path -> sha256.
+ */
+model Checkpoint {
+  id String @id @default(cuid())
+  projectId String
+  /** "build" | "pre-repair" | "post-repair" | "known-good" | "pre-restore" | "pre-refinement" */
+  kind String
+  label String
+  manifest String
+  fileCount Int
+  bytes Int
+  /** Project.generation when it was taken. */
+  generation Int
+  /** The QualityRun or Run it belongs to, for history. */
+  runId String?
+  createdAt DateTime @default(now())
+
+  @@index([projectId, createdAt])
+}
+
+/**
+ * A run of the agent pipeline, persisted so it outlives the process.
+ *
+ * Runs are in-process async loops, so a server restart ends them; without a
+ * record the UI could only guess. With one, a run still marked "running" that
+ * no live process owns is known to have been interrupted, and is reported and
+ * offered for resumption instead of spinning forever. This is recovery by
+ * detection and resumption, not replay: stages are recorded, not re-executed.
+ */
+model Run {
+  id String @id @default(cuid())
+  projectId String
+  /** "chat" | "website" | "repo" | "verify" | "repair" */
+  kind String
+  /** "running" | "completed" | "failed" | "cancelled" | "interrupted" */
+  status String @default("running")
+  stage String?
+  generation Int @default(0)
+  /** JSON array of { id, status, startedAt, ms?, error? } - the stages it went through. */
+  steps String @default("[]")
+  error String?
+  startedAt DateTime @default(now())
+  heartbeatAt DateTime @default(now())
+  completedAt DateTime?
+
+  @@index([projectId, startedAt])
+  @@index([status])
+}
+
 // NOTE: SQLite has no native enums, so these are plain strings.
-// role: "USER" | "ASSISTANT"   type: "RESULT" | "ERROR"
+// role: "USER" | "ASSISTANT"   type: "RESULT" | "ERROR" | "CANCELLED"
 model Message {
   id String @id @default(uuid())
   content String
@@ -92,6 +240,12 @@ model Fragment {
   // Website mode: URL of the running preview.
   sandboxUrl String?
 
+  // Visual Asset Scout: the images resolved for this build (role, sandbox
+  // path, dimensions, alt text, source/license). Null/empty when the scout
+  // did not run (a follow-up, spec mode, local-only mode) or found nothing -
+  // never blocks generation either way.
+  assetManifest Json?
+
   checksPassed Boolean?
   checksOutput String?
 
@@ -122,7 +276,87 @@ model Usage {
 
 // Per-user model provider configuration, editable from the in-app Settings
 // dialog. Falls back to the environment defaults when a row is absent.
-// provider: "ollama" | "openrouter" | "foundry" | "anthropic" | "custom"
+// provider: "ollama" | "openrouter" | "openai" | "foundry" | "anthropic" | "custom"
+/**
+ * A component a build produced that came out well, kept so later builds can
+ * start from it instead of re-deriving it every time.
+ *
+ * Per user, not global: it is a memory of what this person's projects have
+ * produced and liked, and sharing it across accounts would leak one user's
+ * work into another's site.
+ */
+model SavedComponent {
+  id String @id @default(cuid())
+  userId String
+  /** Where it came from, for provenance. Kept even if that project is gone. */
+  projectId String?
+
+  /** The exported component's name, e.g. "SpotlightCard". */
+  name String
+  /** One of the signature-component kinds - hero, bento, spotlight, marquee... */
+  kind String
+  /** One line describing what it is, used for retrieval and shown to the agent. */
+  summary String
+  source String
+  /** The dominant taste style it was built under, so a later build can prefer its own. */
+  styleKey String?
+  /** JSON array of the bare package specifiers it imports, so a reuse knows what it needs. */
+  deps String @default("[]")
+
+  /**
+   * Content hash, so the same component harvested from a follow-up build
+   * updates the existing row rather than piling up near-identical copies.
+   */
+  sourceHash String
+
+  /**
+   * Pinned by the user, which both protects it from being lost in the noise
+   * and ranks it first. Without curation the memory only grows: one mediocre
+   * component that happened to verify is otherwise offered to every later
+   * build as a good starting point.
+   */
+  pinned Boolean @default(false)
+
+  usedCount Int @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([userId, sourceHash])
+  @@index([userId, kind])
+}
+
+/**
+ * One round of the Visual Critique Loop, kept so the review is inspectable.
+ *
+ * The loop screenshots the site, sends it to a vision model and applies the
+ * fixes it names - and used to discard all three, leaving only an activity
+ * line saying how many issues there were. That made a design critic whose
+ * reasoning could not be checked, which is the wrong property for the part of
+ * the pipeline most likely to need tuning.
+ */
+model CritiqueRound {
+  id String @id @default(cuid())
+  projectId String
+  /** 1-based, matching the "Visual review, round N" activity line. */
+  round Int
+
+  /** Filename in .critiques/, served by /api/critiques/[name]. */
+  screenshot String?
+  verdict String
+  /** JSON array of { description, fix, severity }. */
+  issues String @default("[]")
+
+  /**
+   * What became of the round: approved (nothing to fix), applied (fixes kept),
+   * reverted (the refinement broke the build), or failed.
+   */
+  outcome String @default("pending")
+
+  createdAt DateTime @default(now())
+
+  @@index([projectId, createdAt])
+}
+
 model Settings {
   userId String @id
 
@@ -135,11 +369,25 @@ model Settings {
   reasoningModel String?
   codingModel String?
   utilityModel String?
+  // Optional override for the Visual Critique Loop's screenshot-review model.
+  // Falls back to auto-detecting a vision-capable coding/reasoning model when
+  // unset - see isVisionCapableModel in src/lib/model.ts.
+  visionModel String?
 
   // Personal access token used only to push the working branch back to the
   // user's own remote. Never returned to the client - the settings query
   // reports whether one is set, not what it is.
   githubToken String?
+
+  // Vercel personal access token, used only to deploy a generated site to the
+  // user's own Vercel account. Same rule as githubToken above: the settings
+  // query reports whether one is set, never what it is.
+  vercelToken String?
+
+  // Local-only mode: no project data leaves the machine. Runs refuse a cloud
+  // model provider rather than falling back to one, and the optional online
+  // services (component search, photo search) are not called.
+  localOnly Boolean @default(false)
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt

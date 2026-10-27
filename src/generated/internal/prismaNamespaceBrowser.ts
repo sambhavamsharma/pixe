@@ -50,11 +50,18 @@ export const AnyNull = runtime.objectEnumValues.instances.AnyNull
 
 export const ModelName = {
   Project: 'Project',
+  QualityRun: 'QualityRun',
+  RepairAttempt: 'RepairAttempt',
+  Checkpoint: 'Checkpoint',
+  Run: 'Run',
   Message: 'Message',
   Fragment: 'Fragment',
   ActivityEvent: 'ActivityEvent',
   Usage: 'Usage',
-  Settings: 'Settings'
+  SavedComponent: 'SavedComponent',
+  CritiqueRound: 'CritiqueRound',
+  Settings: 'Settings',
+  Document: 'Document'
 } as const
 
 export type ModelName = (typeof ModelName)[keyof typeof ModelName]
@@ -81,10 +88,94 @@ export const ProjectScalarFieldEnum = {
   updatedAt: 'updatedAt',
   liveFiles: 'liveFiles',
   liveProgress: 'liveProgress',
-  liveSandboxUrl: 'liveSandboxUrl'
+  liveSandboxUrl: 'liveSandboxUrl',
+  tasteInput: 'tasteInput',
+  designDirection: 'designDirection',
+  designDirectionHash: 'designDirectionHash',
+  appSpec: 'appSpec',
+  generation: 'generation',
+  knownGoodCheckpointId: 'knownGoodCheckpointId'
 } as const
 
 export type ProjectScalarFieldEnum = (typeof ProjectScalarFieldEnum)[keyof typeof ProjectScalarFieldEnum]
+
+
+export const QualityRunScalarFieldEnum = {
+  id: 'id',
+  projectId: 'projectId',
+  trigger: 'trigger',
+  status: 'status',
+  outcome: 'outcome',
+  generation: 'generation',
+  schemaVersion: 'schemaVersion',
+  report: 'report',
+  passed: 'passed',
+  failed: 'failed',
+  skipped: 'skipped',
+  errored: 'errored',
+  blocking: 'blocking',
+  warnings: 'warnings',
+  stage: 'stage',
+  error: 'error',
+  startedAt: 'startedAt',
+  completedAt: 'completedAt'
+} as const
+
+export type QualityRunScalarFieldEnum = (typeof QualityRunScalarFieldEnum)[keyof typeof QualityRunScalarFieldEnum]
+
+
+export const RepairAttemptScalarFieldEnum = {
+  id: 'id',
+  qualityRunId: 'qualityRunId',
+  attempt: 'attempt',
+  strategy: 'strategy',
+  targets: 'targets',
+  plan: 'plan',
+  filesChanged: 'filesChanged',
+  beforeBlocking: 'beforeBlocking',
+  afterBlocking: 'afterBlocking',
+  outcome: 'outcome',
+  rollbackReason: 'rollbackReason',
+  checkpointBeforeId: 'checkpointBeforeId',
+  checkpointAfterId: 'checkpointAfterId',
+  startedAt: 'startedAt',
+  completedAt: 'completedAt'
+} as const
+
+export type RepairAttemptScalarFieldEnum = (typeof RepairAttemptScalarFieldEnum)[keyof typeof RepairAttemptScalarFieldEnum]
+
+
+export const CheckpointScalarFieldEnum = {
+  id: 'id',
+  projectId: 'projectId',
+  kind: 'kind',
+  label: 'label',
+  manifest: 'manifest',
+  fileCount: 'fileCount',
+  bytes: 'bytes',
+  generation: 'generation',
+  runId: 'runId',
+  createdAt: 'createdAt'
+} as const
+
+export type CheckpointScalarFieldEnum = (typeof CheckpointScalarFieldEnum)[keyof typeof CheckpointScalarFieldEnum]
+
+
+export const RunScalarFieldEnum = {
+  id: 'id',
+  projectId: 'projectId',
+  kind: 'kind',
+  status: 'status',
+  stage: 'stage',
+  generation: 'generation',
+  steps: 'steps',
+  error: 'error',
+  startedAt: 'startedAt',
+  heartbeatAt: 'heartbeatAt',
+  completedAt: 'completedAt'
+} as const
+
+export type RunScalarFieldEnum = (typeof RunScalarFieldEnum)[keyof typeof RunScalarFieldEnum]
 
 
 export const MessageScalarFieldEnum = {
@@ -109,6 +200,7 @@ export const FragmentScalarFieldEnum = {
   branch: 'branch',
   commitSha: 'commitSha',
   sandboxUrl: 'sandboxUrl',
+  assetManifest: 'assetManifest',
   checksPassed: 'checksPassed',
   checksOutput: 'checksOutput',
   createdAt: 'createdAt',
@@ -139,6 +231,40 @@ export const UsageScalarFieldEnum = {
 export type UsageScalarFieldEnum = (typeof UsageScalarFieldEnum)[keyof typeof UsageScalarFieldEnum]
 
 
+export const SavedComponentScalarFieldEnum = {
+  id: 'id',
+  userId: 'userId',
+  projectId: 'projectId',
+  name: 'name',
+  kind: 'kind',
+  summary: 'summary',
+  source: 'source',
+  styleKey: 'styleKey',
+  deps: 'deps',
+  sourceHash: 'sourceHash',
+  pinned: 'pinned',
+  usedCount: 'usedCount',
+  createdAt: 'createdAt',
+  updatedAt: 'updatedAt'
+} as const
+
+export type SavedComponentScalarFieldEnum = (typeof SavedComponentScalarFieldEnum)[keyof typeof SavedComponentScalarFieldEnum]
+
+
+export const CritiqueRoundScalarFieldEnum = {
+  id: 'id',
+  projectId: 'projectId',
+  round: 'round',
+  screenshot: 'screenshot',
+  verdict: 'verdict',
+  issues: 'issues',
+  outcome: 'outcome',
+  createdAt: 'createdAt'
+} as const
+
+export type CritiqueRoundScalarFieldEnum = (typeof CritiqueRoundScalarFieldEnum)[keyof typeof CritiqueRoundScalarFieldEnum]
+
+
 export const SettingsScalarFieldEnum = {
   userId: 'userId',
   provider: 'provider',
@@ -148,11 +274,29 @@ export const SettingsScalarFieldEnum = {
   reasoningModel: 'reasoningModel',
   codingModel: 'codingModel',
   utilityModel: 'utilityModel',
+  visionModel: 'visionModel',
+  githubToken: 'githubToken',
+  vercelToken: 'vercelToken',
+  localOnly: 'localOnly',
   createdAt: 'createdAt',
   updatedAt: 'updatedAt'
 } as const
 
 export type SettingsScalarFieldEnum = (typeof SettingsScalarFieldEnum)[keyof typeof SettingsScalarFieldEnum]
+
+
+export const DocumentScalarFieldEnum = {
+  id: 'id',
+  projectId: 'projectId',
+  name: 'name',
+  kind: 'kind',
+  chars: 'chars',
+  text: 'text',
+  chunks: 'chunks',
+  createdAt: 'createdAt'
+} as const
+
+export type DocumentScalarFieldEnum = (typeof DocumentScalarFieldEnum)[keyof typeof DocumentScalarFieldEnum]
 
 
 export const SortOrder = {
@@ -168,6 +312,14 @@ export const JsonNullValueInput = {
 } as const
 
 export type JsonNullValueInput = (typeof JsonNullValueInput)[keyof typeof JsonNullValueInput]
+
+
+export const NullableJsonNullValueInput = {
+  DbNull: DbNull,
+  JsonNull: JsonNull
+} as const
+
+export type NullableJsonNullValueInput = (typeof NullableJsonNullValueInput)[keyof typeof NullableJsonNullValueInput]
 
 
 export const NullsOrder = {

@@ -1,15 +1,65 @@
 import { runProjectTask } from "@/agent";
 import { prisma } from "@/lib/db"
-import { isRunActive, requestCancel } from "@/lib/run-context";
+import { isRunActive, readLiveFiles, requestCancel } from "@/lib/run-context";
 import {
+    ensurePreviewServer,
+    localSandboxDirs,
     restoreProjectFiles,
-    sandboxOwner,
+    workspaceIsSeeded,
 } from "@/inngest/sandbox";
+import { DeployError, deployToVercel } from "@/lib/deploy";
+import { archiveVerification, exportGate, gateAllows } from "@/lib/export-gate";
+import { recoverInterruptedRuns } from "@/lib/run-records";
+import type { AssetManifestEntry } from "@/lib/taste/types";
 import { createTRPCRouter, protectedProcedure } from "@/trpc/init"
 import { TRPCError } from "@trpc/server";
 import { generateSlug } from "random-word-slugs"
 
 import { z } from "zod"
+import { MAX_PROMPT_CHARS } from "@/lib/limits";
+
+/**
+ * Taste Engine input, as chosen by the user (style pickers, sliders, free
+ * text). Optional throughout - an absent field means "let the engine infer
+ * it," never a validation failure. See src/lib/taste/types.ts TasteInput,
+ * which this mirrors.
+ */
+/**
+ * Issues are stored as JSON text (SQLite), and are read back defensively:
+ * a row written by an older shape must not break the panel that shows it.
+ */
+function parseIssues(
+    raw: string,
+): { description: string; fix: string; severity: string }[] {
+    try {
+        const parsed: unknown = JSON.parse(raw || "[]");
+        if (!Array.isArray(parsed)) return [];
+        return parsed
+            .filter((i): i is Record<string, unknown> => Boolean(i) && typeof i === "object")
+            .map((i) => ({
+                description: String(i.description ?? ""),
+                fix: String(i.fix ?? ""),
+                severity: String(i.severity ?? "medium"),
+            }))
+            .filter((i) => i.description);
+    } catch {
+        return [];
+    }
+}
+
+const tasteInputSchema = z.object({
+    styleKeys: z.array(z.string()).max(2).optional(),
+    blend: z.record(z.string(), z.number().min(0).max(1)).optional(),
+    sliders: z.object({
+        boldness: z.number().min(0).max(100),
+        minimalism: z.number().min(0).max(100),
+        experimentation: z.number().min(0).max(100),
+        motion: z.number().min(0).max(100),
+    }).partial().optional(),
+    freeText: z.string().max(500).optional(),
+    industry: z.string().max(80).optional(),
+    audience: z.string().max(200).optional(),
+});
 
 
 /** owner/repo from a clone URL, used as the project name. */
@@ -48,6 +98,10 @@ export const projectsRouter = createTRPCRouter({
             throw new TRPCError({ code: "NOT_FOUND", message: "Project not found" });
         }
 
+        // A run a restart killed is reported, not left spinning.
+        if (await recoverInterruptedRuns(existingproject.id)) {
+            return prisma.project.findUniqueOrThrow({ where: { id: existingproject.id } });
+        }
         return existingproject;
     }),
     rename: protectedProcedure
@@ -211,6 +265,38 @@ export const projectsRouter = createTRPCRouter({
      * which would leave a half-written file or a half-staged index behind.
      * Whatever has been written stays; nothing is committed or published.
      */
+    /**
+     * What the Visual Critique Loop saw and said, for the review panel.
+     *
+     * Only this project's rounds, and only for its owner - the screenshot is
+     * a picture of a site that has not necessarily been published.
+     */
+    critiqueRounds: protectedProcedure
+        .input(z.object({ projectId: z.string().min(1) }))
+        .query(async ({ input, ctx }) => {
+            const project = await prisma.project.findFirst({
+                where: { id: input.projectId, userId: ctx.auth.userId },
+                select: { id: true },
+            });
+            if (!project) {
+                throw new TRPCError({ code: "NOT_FOUND", message: "Project not found" });
+            }
+
+            const rounds = await prisma.critiqueRound.findMany({
+                where: { projectId: input.projectId },
+                orderBy: { round: "asc" },
+            });
+
+            return rounds.map((r) => ({
+                id: r.id,
+                round: r.round,
+                screenshot: r.screenshot,
+                verdict: r.verdict,
+                outcome: r.outcome,
+                createdAt: r.createdAt,
+                issues: parseIssues(r.issues),
+            }));
+        }),
     cancel: protectedProcedure
         .input(z.object({ projectId: z.string().min(1) }))
         .mutation(async ({ input, ctx }) => {
@@ -236,15 +322,13 @@ export const projectsRouter = createTRPCRouter({
     /**
      * Put an old project's site back in the preview.
      *
-     * There is one local workspace and every build resets it, so returning to
-     * a project finished earlier showed whatever the last build left behind -
-     * usually the untouched Next.js starter page, which reads as the work
-     * having been lost. It has not been: the finished files are in the
-     * fragment, so they are written back.
+     * Each project has its own workspace now, so this is no longer about one
+     * project displacing another - it is about a workspace that has never
+     * been built in, or was cleaned up. The finished files are in the
+     * fragment either way, so they are written back.
      *
-     * Only when the workspace is holding something else, and never while a run
-     * is going - restoring underneath a build would delete the files it is
-     * still writing.
+     * Never while a run is going: restoring underneath a build would delete
+     * the files it is still writing.
      */
     restorePreview: protectedProcedure
         .input(z.object({ projectId: z.string().min(1) }))
@@ -259,8 +343,18 @@ export const projectsRouter = createTRPCRouter({
             if (project.mode !== "website") {
                 return { restored: false, sandboxUrl: null };
             }
-            if (isRunActive(input.projectId) || (await sandboxOwner()) === input.projectId) {
+            /*
+             * Only this project's own run matters now. Workspaces are
+             * per-project, so another project building cannot disturb this
+             * one's files - that check existed because they shared a directory.
+             */
+            if (isRunActive(input.projectId)) {
                 return { restored: false, sandboxUrl: null };
+            }
+            if (await workspaceIsSeeded(input.projectId)) {
+                // Already in place - but the server behind it may have died.
+                const url = await ensurePreviewServer(input.projectId);
+                if (url) return { restored: false, sandboxUrl: url };
             }
 
             const latest = await prisma.fragment.findFirst({
@@ -295,6 +389,114 @@ export const projectsRouter = createTRPCRouter({
      * Refuses when a run is already going, so a double click cannot start two
      * runs against one workspace.
      */
+    /**
+     * Deploy a generated site to the user's own Vercel account.
+     *
+     * The token is read here and handed straight to the deploy call - it is
+     * never returned to the browser, never logged, and never put in a URL.
+     * The user presses Deploy; nothing deploys on its own.
+     */
+    deploy: protectedProcedure
+        .input(z.object({
+            projectId: z.string().min(1),
+            /** What the user accepted about the verification state - see src/lib/export-gate.ts. */
+            acknowledge: z.enum(["none", "warnings", "blocking"]).optional(),
+        }))
+        .mutation(async ({ input, ctx }) => {
+            const project = await prisma.project.findFirst({
+                where: { id: input.projectId, userId: ctx.auth.userId },
+                select: { id: true, name: true, mode: true },
+            });
+            if (!project || project.mode !== "website") {
+                throw new TRPCError({ code: "NOT_FOUND", message: "Project not found" });
+            }
+            if (isRunActive(input.projectId)) {
+                throw new TRPCError({
+                    code: "CONFLICT",
+                    message: "Wait for the current build to finish before deploying.",
+                });
+            }
+
+            // The same gate as the download, enforced here rather than by the button.
+            const gate = await exportGate(input.projectId);
+            if (!gateAllows(gate.requires, input.acknowledge)) {
+                throw new TRPCError({
+                    code: "PRECONDITION_FAILED",
+                    message:
+                        gate.requires === "warnings"
+                            ? "This build passed with warnings. Accept them to deploy it."
+                            : "This build is not verified (" + (gate.stale ? "it changed since verification" : gate.outcome.replace(/_/g, " ")) + "). Confirm to deploy it anyway.",
+                });
+            }
+
+            const settings = await prisma.settings.findUnique({
+                where: { userId: ctx.auth.userId },
+                select: { vercelToken: true },
+            });
+            const token =
+                settings?.vercelToken?.trim() || process.env.VERCEL_TOKEN?.trim();
+            if (!token) {
+                throw new TRPCError({
+                    code: "PRECONDITION_FAILED",
+                    message: "Add a Vercel token in Settings first.",
+                });
+            }
+
+            const fragment = await prisma.fragment.findFirst({
+                where: { message: { projectId: input.projectId } },
+                orderBy: { createdAt: "desc" },
+                select: { files: true, assetManifest: true },
+            });
+            const files = {
+                ...((fragment?.files ?? {}) as Record<string, string>),
+                ...(await readLiveFiles(input.projectId)),
+            };
+            if (!Object.keys(files).length) {
+                throw new TRPCError({
+                    code: "PRECONDITION_FAILED",
+                    message: "There is nothing built to deploy yet.",
+                });
+            }
+
+            const manifest = Array.isArray(fragment?.assetManifest)
+                ? (fragment.assetManifest as unknown as AssetManifestEntry[])
+                : [];
+            const dirs = localSandboxDirs(input.projectId);
+
+            try {
+                const result = await deployToVercel({
+                    token,
+                    projectName: project.name,
+                    archive: {
+                        name: project.name,
+                        files,
+                        templateDir: dirs?.template ?? null,
+                        workspaceDir: dirs?.workspace ?? null,
+                        ownsWorkspace: await workspaceIsSeeded(input.projectId),
+                        verification: archiveVerification(gate),
+                        credits: manifest
+                            .filter((a) => a.attribution && !/^(cc0|pdm)/i.test(a.license ?? ""))
+                            .map((a) => a.attribution as string),
+                    },
+                });
+
+                await prisma.activityEvent.create({
+                    data: {
+                        projectId: input.projectId,
+                        phase: "done",
+                        label: "Deployed",
+                        detail: result.url,
+                    },
+                });
+                return result;
+            } catch (e) {
+                // Vercel's own message is the useful part ("invalid token",
+                // "too many deployments"); a generic failure hides it.
+                const message =
+                    e instanceof DeployError ? e.message : "The deploy failed.";
+                throw new TRPCError({ code: "BAD_REQUEST", message });
+            }
+        }),
     resume: protectedProcedure
         .input(z.object({ projectId: z.string().min(1) }))
         .mutation(async ({ input, ctx }) => {
@@ -345,7 +547,7 @@ export const projectsRouter = createTRPCRouter({
             z.object({
                 value: z.string()
                     .min(1, { message: "Value is required" })
-                    .max(10000, { message: "Value is too long" }),
+                    .max(MAX_PROMPT_CHARS, { message: "Value is too long" }),
                 mode: z.enum(["chat", "website", "repo"]).default("chat"),
                 // Only required in repo mode; website mode builds from scratch.
                 repoUrl: z.string().max(500).optional(),
@@ -361,6 +563,8 @@ export const projectsRouter = createTRPCRouter({
                  * `resume` to set the same message going.
                  */
                 deferRun: z.boolean().optional(),
+                /** Only meaningful in website mode; ignored otherwise. */
+                taste: tasteInputSchema.optional(),
             }).refine(
                 (v) => {
                     if (v.mode !== "repo") return true;
@@ -385,6 +589,10 @@ export const projectsRouter = createTRPCRouter({
                     mode: input.mode,
                     repoUrl: input.mode === "repo" ? input.repoUrl?.trim() : null,
                     baseBranch: input.baseBranch?.trim() || "main",
+                    tasteInput:
+                        input.mode === "website" && input.taste
+                            ? JSON.stringify(input.taste)
+                            : null,
                     messages: {
                         create: {
                             content: input.value,
@@ -406,4 +614,66 @@ export const projectsRouter = createTRPCRouter({
 
             return createdProject;
         }),
+
+    /**
+     * Updates an existing project's taste profile. Does not itself start a
+     * run - the change takes effect on the next message, which recomputes the
+     * Design Direction (see the tasteChanged check in run-website-task.ts)
+     * and re-runs the design pass and visual critique, but not planning or
+     * scaffolding: the site's structure stays put, only its visual language
+     * changes.
+     */
+    updateTaste: protectedProcedure
+        .input(z.object({
+            projectId: z.string().min(1),
+            taste: tasteInputSchema,
+        }))
+        .mutation(async ({ input, ctx }) => {
+            const existing = await prisma.project.findUnique({
+                where: { id: input.projectId, userId: ctx.auth.userId },
+                select: { id: true, mode: true },
+            });
+            if (!existing) {
+                throw new TRPCError({ code: "NOT_FOUND", message: "Project not found" });
+            }
+            if (existing.mode !== "website") {
+                throw new TRPCError({
+                    code: "BAD_REQUEST",
+                    message: "Taste only applies to website-mode projects",
+                });
+            }
+
+            await prisma.project.update({
+                where: { id: input.projectId },
+                data: { tasteInput: JSON.stringify(input.taste) },
+            });
+
+            return { ok: true };
+        }),
+
+    getTaste: protectedProcedure
+        .input(z.object({ projectId: z.string().min(1) }))
+        .query(async ({ input, ctx }) => {
+            const project = await prisma.project.findUnique({
+                where: { id: input.projectId, userId: ctx.auth.userId },
+                select: { tasteInput: true, designDirection: true },
+            });
+            if (!project) {
+                throw new TRPCError({ code: "NOT_FOUND", message: "Project not found" });
+            }
+
+            const taste = parseJsonOrNull(project.tasteInput);
+            const cached = parseJsonOrNull<{ direction?: unknown }>(project.designDirection);
+
+            return { taste, direction: cached?.direction ?? null };
+        }),
     });
+
+function parseJsonOrNull<T = unknown>(raw: string | null): T | null {
+    if (!raw) return null;
+    try {
+        return JSON.parse(raw) as T;
+    } catch {
+        return null;
+    }
+}

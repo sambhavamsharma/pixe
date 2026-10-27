@@ -33,6 +33,10 @@ export type SettingsMinAggregateOutputType = {
   reasoningModel: string | null
   codingModel: string | null
   utilityModel: string | null
+  visionModel: string | null
+  githubToken: string | null
+  vercelToken: string | null
+  localOnly: boolean | null
   createdAt: Date | null
   updatedAt: Date | null
 }
@@ -46,6 +50,10 @@ export type SettingsMaxAggregateOutputType = {
   reasoningModel: string | null
   codingModel: string | null
   utilityModel: string | null
+  visionModel: string | null
+  githubToken: string | null
+  vercelToken: string | null
+  localOnly: boolean | null
   createdAt: Date | null
   updatedAt: Date | null
 }
@@ -59,6 +67,10 @@ export type SettingsCountAggregateOutputType = {
   reasoningModel: number
   codingModel: number
   utilityModel: number
+  visionModel: number
+  githubToken: number
+  vercelToken: number
+  localOnly: number
   createdAt: number
   updatedAt: number
   _all: number
@@ -74,6 +86,10 @@ export type SettingsMinAggregateInputType = {
   reasoningModel?: true
   codingModel?: true
   utilityModel?: true
+  visionModel?: true
+  githubToken?: true
+  vercelToken?: true
+  localOnly?: true
   createdAt?: true
   updatedAt?: true
 }
@@ -87,6 +103,10 @@ export type SettingsMaxAggregateInputType = {
   reasoningModel?: true
   codingModel?: true
   utilityModel?: true
+  visionModel?: true
+  githubToken?: true
+  vercelToken?: true
+  localOnly?: true
   createdAt?: true
   updatedAt?: true
 }
@@ -100,6 +120,10 @@ export type SettingsCountAggregateInputType = {
   reasoningModel?: true
   codingModel?: true
   utilityModel?: true
+  visionModel?: true
+  githubToken?: true
+  vercelToken?: true
+  localOnly?: true
   createdAt?: true
   updatedAt?: true
   _all?: true
@@ -186,6 +210,10 @@ export type SettingsGroupByOutputType = {
   reasoningModel: string | null
   codingModel: string | null
   utilityModel: string | null
+  visionModel: string | null
+  githubToken: string | null
+  vercelToken: string | null
+  localOnly: boolean
   createdAt: Date
   updatedAt: Date
   _count: SettingsCountAggregateOutputType | null
@@ -220,6 +248,10 @@ export type SettingsWhereInput = {
   reasoningModel?: Prisma.StringNullableFilter<"Settings"> | string | null
   codingModel?: Prisma.StringNullableFilter<"Settings"> | string | null
   utilityModel?: Prisma.StringNullableFilter<"Settings"> | string | null
+  visionModel?: Prisma.StringNullableFilter<"Settings"> | string | null
+  githubToken?: Prisma.StringNullableFilter<"Settings"> | string | null
+  vercelToken?: Prisma.StringNullableFilter<"Settings"> | string | null
+  localOnly?: Prisma.BoolFilter<"Settings"> | boolean
   createdAt?: Prisma.DateTimeFilter<"Settings"> | Date | string
   updatedAt?: Prisma.DateTimeFilter<"Settings"> | Date | string
 }
@@ -233,6 +265,10 @@ export type SettingsOrderByWithRelationInput = {
   reasoningModel?: Prisma.SortOrderInput | Prisma.SortOrder
   codingModel?: Prisma.SortOrderInput | Prisma.SortOrder
   utilityModel?: Prisma.SortOrderInput | Prisma.SortOrder
+  visionModel?: Prisma.SortOrderInput | Prisma.SortOrder
+  githubToken?: Prisma.SortOrderInput | Prisma.SortOrder
+  vercelToken?: Prisma.SortOrderInput | Prisma.SortOrder
+  localOnly?: Prisma.SortOrder
   createdAt?: Prisma.SortOrder
   updatedAt?: Prisma.SortOrder
 }
@@ -249,6 +285,10 @@ export type SettingsWhereUniqueInput = Prisma.AtLeast<{
   reasoningModel?: Prisma.StringNullableFilter<"Settings"> | string | null
   codingModel?: Prisma.StringNullableFilter<"Settings"> | string | null
   utilityModel?: Prisma.StringNullableFilter<"Settings"> | string | null
+  visionModel?: Prisma.StringNullableFilter<"Settings"> | string | null
+  githubToken?: Prisma.StringNullableFilter<"Settings"> | string | null
+  vercelToken?: Prisma.StringNullableFilter<"Settings"> | string | null
+  localOnly?: Prisma.BoolFilter<"Settings"> | boolean
   createdAt?: Prisma.DateTimeFilter<"Settings"> | Date | string
   updatedAt?: Prisma.DateTimeFilter<"Settings"> | Date | string
 }, "userId">
@@ -262,6 +302,10 @@ export type SettingsOrderByWithAggregationInput = {
   reasoningModel?: Prisma.SortOrderInput | Prisma.SortOrder
   codingModel?: Prisma.SortOrderInput | Prisma.SortOrder
   utilityModel?: Prisma.SortOrderInput | Prisma.SortOrder
+  visionModel?: Prisma.SortOrderInput | Prisma.SortOrder
+  githubToken?: Prisma.SortOrderInput | Prisma.SortOrder
+  vercelToken?: Prisma.SortOrderInput | Prisma.SortOrder
+  localOnly?: Prisma.SortOrder
   createdAt?: Prisma.SortOrder
   updatedAt?: Prisma.SortOrder
   _count?: Prisma.SettingsCountOrderByAggregateInput
@@ -281,6 +325,10 @@ export type SettingsScalarWhereWithAggregatesInput = {
   reasoningModel?: Prisma.StringNullableWithAggregatesFilter<"Settings"> | string | null
   codingModel?: Prisma.StringNullableWithAggregatesFilter<"Settings"> | string | null
   utilityModel?: Prisma.StringNullableWithAggregatesFilter<"Settings"> | string | null
+  visionModel?: Prisma.StringNullableWithAggregatesFilter<"Settings"> | string | null
+  githubToken?: Prisma.StringNullableWithAggregatesFilter<"Settings"> | string | null
+  vercelToken?: Prisma.StringNullableWithAggregatesFilter<"Settings"> | string | null
+  localOnly?: Prisma.BoolWithAggregatesFilter<"Settings"> | boolean
   createdAt?: Prisma.DateTimeWithAggregatesFilter<"Settings"> | Date | string
   updatedAt?: Prisma.DateTimeWithAggregatesFilter<"Settings"> | Date | string
 }
@@ -294,6 +342,10 @@ export type SettingsCreateInput = {
   reasoningModel?: string | null
   codingModel?: string | null
   utilityModel?: string | null
+  visionModel?: string | null
+  githubToken?: string | null
+  vercelToken?: string | null
+  localOnly?: boolean
   createdAt?: Date | string
   updatedAt?: Date | string
 }
@@ -307,6 +359,10 @@ export type SettingsUncheckedCreateInput = {
   reasoningModel?: string | null
   codingModel?: string | null
   utilityModel?: string | null
+  visionModel?: string | null
+  githubToken?: string | null
+  vercelToken?: string | null
+  localOnly?: boolean
   createdAt?: Date | string
   updatedAt?: Date | string
 }
@@ -320,6 +376,10 @@ export type SettingsUpdateInput = {
   reasoningModel?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   codingModel?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   utilityModel?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  visionModel?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  githubToken?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  vercelToken?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  localOnly?: Prisma.BoolFieldUpdateOperationsInput | boolean
   createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   updatedAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
 }
@@ -333,6 +393,10 @@ export type SettingsUncheckedUpdateInput = {
   reasoningModel?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   codingModel?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   utilityModel?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  visionModel?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  githubToken?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  vercelToken?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  localOnly?: Prisma.BoolFieldUpdateOperationsInput | boolean
   createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   updatedAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
 }
@@ -346,6 +410,10 @@ export type SettingsCreateManyInput = {
   reasoningModel?: string | null
   codingModel?: string | null
   utilityModel?: string | null
+  visionModel?: string | null
+  githubToken?: string | null
+  vercelToken?: string | null
+  localOnly?: boolean
   createdAt?: Date | string
   updatedAt?: Date | string
 }
@@ -359,6 +427,10 @@ export type SettingsUpdateManyMutationInput = {
   reasoningModel?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   codingModel?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   utilityModel?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  visionModel?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  githubToken?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  vercelToken?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  localOnly?: Prisma.BoolFieldUpdateOperationsInput | boolean
   createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   updatedAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
 }
@@ -372,6 +444,10 @@ export type SettingsUncheckedUpdateManyInput = {
   reasoningModel?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   codingModel?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   utilityModel?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  visionModel?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  githubToken?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  vercelToken?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  localOnly?: Prisma.BoolFieldUpdateOperationsInput | boolean
   createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   updatedAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
 }
@@ -385,6 +461,10 @@ export type SettingsCountOrderByAggregateInput = {
   reasoningModel?: Prisma.SortOrder
   codingModel?: Prisma.SortOrder
   utilityModel?: Prisma.SortOrder
+  visionModel?: Prisma.SortOrder
+  githubToken?: Prisma.SortOrder
+  vercelToken?: Prisma.SortOrder
+  localOnly?: Prisma.SortOrder
   createdAt?: Prisma.SortOrder
   updatedAt?: Prisma.SortOrder
 }
@@ -398,6 +478,10 @@ export type SettingsMaxOrderByAggregateInput = {
   reasoningModel?: Prisma.SortOrder
   codingModel?: Prisma.SortOrder
   utilityModel?: Prisma.SortOrder
+  visionModel?: Prisma.SortOrder
+  githubToken?: Prisma.SortOrder
+  vercelToken?: Prisma.SortOrder
+  localOnly?: Prisma.SortOrder
   createdAt?: Prisma.SortOrder
   updatedAt?: Prisma.SortOrder
 }
@@ -411,6 +495,10 @@ export type SettingsMinOrderByAggregateInput = {
   reasoningModel?: Prisma.SortOrder
   codingModel?: Prisma.SortOrder
   utilityModel?: Prisma.SortOrder
+  visionModel?: Prisma.SortOrder
+  githubToken?: Prisma.SortOrder
+  vercelToken?: Prisma.SortOrder
+  localOnly?: Prisma.SortOrder
   createdAt?: Prisma.SortOrder
   updatedAt?: Prisma.SortOrder
 }
@@ -426,6 +514,10 @@ export type SettingsSelect<ExtArgs extends runtime.Types.Extensions.InternalArgs
   reasoningModel?: boolean
   codingModel?: boolean
   utilityModel?: boolean
+  visionModel?: boolean
+  githubToken?: boolean
+  vercelToken?: boolean
+  localOnly?: boolean
   createdAt?: boolean
   updatedAt?: boolean
 }, ExtArgs["result"]["settings"]>
@@ -439,6 +531,10 @@ export type SettingsSelectCreateManyAndReturn<ExtArgs extends runtime.Types.Exte
   reasoningModel?: boolean
   codingModel?: boolean
   utilityModel?: boolean
+  visionModel?: boolean
+  githubToken?: boolean
+  vercelToken?: boolean
+  localOnly?: boolean
   createdAt?: boolean
   updatedAt?: boolean
 }, ExtArgs["result"]["settings"]>
@@ -452,6 +548,10 @@ export type SettingsSelectUpdateManyAndReturn<ExtArgs extends runtime.Types.Exte
   reasoningModel?: boolean
   codingModel?: boolean
   utilityModel?: boolean
+  visionModel?: boolean
+  githubToken?: boolean
+  vercelToken?: boolean
+  localOnly?: boolean
   createdAt?: boolean
   updatedAt?: boolean
 }, ExtArgs["result"]["settings"]>
@@ -465,11 +565,15 @@ export type SettingsSelectScalar = {
   reasoningModel?: boolean
   codingModel?: boolean
   utilityModel?: boolean
+  visionModel?: boolean
+  githubToken?: boolean
+  vercelToken?: boolean
+  localOnly?: boolean
   createdAt?: boolean
   updatedAt?: boolean
 }
 
-export type SettingsOmit<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetOmit<"userId" | "provider" | "baseUrl" | "apiKey" | "apiKeys" | "reasoningModel" | "codingModel" | "utilityModel" | "createdAt" | "updatedAt", ExtArgs["result"]["settings"]>
+export type SettingsOmit<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetOmit<"userId" | "provider" | "baseUrl" | "apiKey" | "apiKeys" | "reasoningModel" | "codingModel" | "utilityModel" | "visionModel" | "githubToken" | "vercelToken" | "localOnly" | "createdAt" | "updatedAt", ExtArgs["result"]["settings"]>
 
 export type $SettingsPayload<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = {
   name: "Settings"
@@ -483,6 +587,10 @@ export type $SettingsPayload<ExtArgs extends runtime.Types.Extensions.InternalAr
     reasoningModel: string | null
     codingModel: string | null
     utilityModel: string | null
+    visionModel: string | null
+    githubToken: string | null
+    vercelToken: string | null
+    localOnly: boolean
     createdAt: Date
     updatedAt: Date
   }, ExtArgs["result"]["settings"]>
@@ -916,6 +1024,10 @@ export interface SettingsFieldRefs {
   readonly reasoningModel: Prisma.FieldRef<"Settings", 'String'>
   readonly codingModel: Prisma.FieldRef<"Settings", 'String'>
   readonly utilityModel: Prisma.FieldRef<"Settings", 'String'>
+  readonly visionModel: Prisma.FieldRef<"Settings", 'String'>
+  readonly githubToken: Prisma.FieldRef<"Settings", 'String'>
+  readonly vercelToken: Prisma.FieldRef<"Settings", 'String'>
+  readonly localOnly: Prisma.FieldRef<"Settings", 'Boolean'>
   readonly createdAt: Prisma.FieldRef<"Settings", 'DateTime'>
   readonly updatedAt: Prisma.FieldRef<"Settings", 'DateTime'>
 }

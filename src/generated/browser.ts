@@ -23,6 +23,44 @@ export * from './enums';
  */
 export type Project = Prisma.ProjectModel
 /**
+ * Model QualityRun
+ * *
+ *  * One verification of a project, with the repair attempts made inside it.
+ *  *
+ *  * `report` is a versioned VerificationReport (src/lib/verification/types.ts),
+ *  * with evidence truncated per check so a build log cannot bloat the row. The
+ *  * counts are columns so the UI and the export gate can read them without
+ *  * parsing the report.
+ */
+export type QualityRun = Prisma.QualityRunModel
+/**
+ * Model RepairAttempt
+ * * One bounded attempt to fix what a verification found.
+ */
+export type RepairAttempt = Prisma.RepairAttemptModel
+/**
+ * Model Checkpoint
+ * *
+ *  * A recoverable snapshot of a project's files.
+ *  *
+ *  * The contents live outside the database as immutable, content-addressed
+ *  * blobs in .checkpoints/blobs/<sha256>, so identical files across snapshots
+ *  * are stored once and a row stays small: `manifest` is only path -> sha256.
+ */
+export type Checkpoint = Prisma.CheckpointModel
+/**
+ * Model Run
+ * *
+ *  * A run of the agent pipeline, persisted so it outlives the process.
+ *  *
+ *  * Runs are in-process async loops, so a server restart ends them; without a
+ *  * record the UI could only guess. With one, a run still marked "running" that
+ *  * no live process owns is known to have been interrupted, and is reported and
+ *  * offered for resumption instead of spinning forever. This is recovery by
+ *  * detection and resumption, not replay: stages are recorded, not re-executed.
+ */
+export type Run = Prisma.RunModel
+/**
  * Model Message
  * 
  */
@@ -43,7 +81,41 @@ export type ActivityEvent = Prisma.ActivityEventModel
  */
 export type Usage = Prisma.UsageModel
 /**
+ * Model SavedComponent
+ * *
+ *  * A component a build produced that came out well, kept so later builds can
+ *  * start from it instead of re-deriving it every time.
+ *  *
+ *  * Per user, not global: it is a memory of what this person's projects have
+ *  * produced and liked, and sharing it across accounts would leak one user's
+ *  * work into another's site.
+ */
+export type SavedComponent = Prisma.SavedComponentModel
+/**
+ * Model CritiqueRound
+ * *
+ *  * One round of the Visual Critique Loop, kept so the review is inspectable.
+ *  *
+ *  * The loop screenshots the site, sends it to a vision model and applies the
+ *  * fixes it names - and used to discard all three, leaving only an activity
+ *  * line saying how many issues there were. That made a design critic whose
+ *  * reasoning could not be checked, which is the wrong property for the part of
+ *  * the pipeline most likely to need tuning.
+ */
+export type CritiqueRound = Prisma.CritiqueRoundModel
+/**
  * Model Settings
  * 
  */
 export type Settings = Prisma.SettingsModel
+/**
+ * Model Document
+ * *
+ *  * A document someone uploaded to chat with.
+ *  *
+ *  * The extracted text is kept whole for display and re-chunking, and the chunks
+ *  * are stored beside it as JSON so a question can be answered without parsing
+ *  * the original again. Retrieval is lexical and runs in-process, so a document
+ *  * costs nothing to keep and needs no embedding service.
+ */
+export type Document = Prisma.DocumentModel

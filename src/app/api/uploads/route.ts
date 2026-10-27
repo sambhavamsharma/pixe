@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 
+import { auth } from "@clerk/nextjs/server";
 import { NextResponse } from "next/server";
 
 /**
@@ -28,6 +29,16 @@ const ALLOWED: Record<string, string> = {
 };
 
 export async function POST(request: Request) {
+  // /api is public in the middleware, so uploads check the session themselves.
+  const { userId } = await auth();
+  if (!userId) {
+    return NextResponse.json({ error: "Not signed in." }, { status: 401 });
+  }
+  // Refused before the body is read: formData() buffers all of it.
+  if (Number(request.headers.get("content-length") ?? 0) > MAX_BYTES + 64 * 1024) {
+    return NextResponse.json({ error: "That image is larger than the 8MB limit." }, { status: 413 });
+  }
+
   let form: FormData;
   try {
     form = await request.formData();

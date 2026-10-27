@@ -1,10 +1,12 @@
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import fsSync from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 
 import { Sandbox } from "@e2b/code-interpreter";
+import { childEnv, failedToStart, SPAWN_RETRY_DELAYS_MS } from "@/lib/child-env";
 import { ensureLayoutStyles } from "@/lib/file-content";
+import { killProcessTree, listenersOnPort } from "@/lib/process-tree";
 import { SANDBOX_TIMEOUT } from "./types";
 
 /**
@@ -30,6 +32,13 @@ export const SANDBOX_WORKDIR = "/home/user";
 
 export interface PixeSandbox {
   sandboxId: string;
+  /**
+   * The port this sandbox's dev server listens on, from inside it.
+   *
+   * Was the module-level SANDBOX_INTERNAL_PORT, which stopped being a single
+   * value once each project got its own workspace and its own port.
+   */
+  internalPort: number;
   setTimeout(ms: number): Promise<void> | void;
   getHost(port: number): string;
   files: {
@@ -51,43 +60,239 @@ export interface PixeSandbox {
 
 // --- Local sandbox implementation -------------------------------------------
 
-const LOCAL_PORT = Number(process.env.SANDBOX_PORT ?? 3100);
+const PORT_BASE = Number(process.env.SANDBOX_PORT ?? 3100);
+// 100 concurrent previews is far past what a laptop will run; the ceiling just
+// stops a corrupt registry from wandering into other services' ports.
+const PORT_LIMIT = PORT_BASE + 100;
 const LOCAL_ROOT = path.join(process.cwd(), ".local-sandbox");
 const LOCAL_TEMPLATE = path.join(LOCAL_ROOT, "template");
-const LOCAL_WORKSPACE = path.join(LOCAL_ROOT, "app");
-const LOCAL_WORKSPACE_POSIX = LOCAL_WORKSPACE.replace(/\\/g, "/");
+const LOCAL_PROJECTS = path.join(LOCAL_ROOT, "projects");
+const PORT_REGISTRY = path.join(LOCAL_ROOT, "ports.json");
 const BASH =
   process.env.PIXE_BASH ?? "C:/Program Files/Git/bin/bash.exe";
 
-// The port the verify step should curl. Inside E2B the app is on 3000; locally
-// it is on LOCAL_PORT.
-export const SANDBOX_INTERNAL_PORT = IS_LOCAL_SANDBOX ? LOCAL_PORT : 3000;
+/**
+ * One project's own copy of the starter project, its own port, its own log.
+ *
+ * Previously there was a single workspace at .local-sandbox/app on a single
+ * port, so every build reset whatever the last project had built and only one
+ * site could be previewed at a time - opening a second project took the first
+ * one's preview away. Everything below that used to read a module constant
+ * now takes one of these instead.
+ */
+export interface LocalWorkspace {
+  projectId: string;
+  dir: string;
+  dirPosix: string;
+  port: number;
+  log: string;
+}
 
-// Survive Next.js dev HMR by stashing the server handle on globalThis.
+/**
+ * A project id is a cuid, but this is the only thing standing between a
+ * caller-supplied string and a path, so it is not assumed.
+ */
+function workspaceSlug(projectId: string): string {
+  const slug = projectId.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 64);
+  if (!slug) throw new Error(`Unusable project id for a workspace: ${projectId}`);
+  return slug;
+}
+
+function readPortRegistry(): Record<string, number> {
+  try {
+    const parsed: unknown = JSON.parse(fsSync.readFileSync(PORT_REGISTRY, "utf8"));
+    if (!parsed || typeof parsed !== "object") return {};
+    const out: Record<string, number> = {};
+    for (const [id, port] of Object.entries(parsed as Record<string, unknown>)) {
+      if (typeof port === "number" && Number.isInteger(port)) out[id] = port;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * The port for a project, assigned once and then remembered.
+ *
+ * It has to be stable across restarts: the preview URL is stored on the
+ * project row, so a port that moved would leave every saved URL pointing at
+ * either nothing or - worse - another project's site.
+ *
+ * Keyed by the slug, not the raw id, so the port and the directory always
+ * agree. Keyed by the raw id, two ids that sanitise to the same directory
+ * would share one workspace while each ran its own dev server on its own
+ * port - two servers writing the same .next directory.
+ */
+function portFor(slug: string): number {
+  const registry = readPortRegistry();
+  const existing = registry[slug];
+  if (existing && existing >= PORT_BASE && existing < PORT_LIMIT) return existing;
+
+  const taken = new Set(Object.values(registry));
+  let port = PORT_BASE;
+  while (port < PORT_LIMIT && (taken.has(port) || listenersOnPort(port).length > 0)) {
+    port += 1;
+  }
+  if (port >= PORT_LIMIT) {
+    throw new Error(
+      `No free preview port between ${PORT_BASE} and ${PORT_LIMIT}. ` +
+        `Stop some previews, or delete ${PORT_REGISTRY}.`
+    );
+  }
+
+  registry[slug] = port;
+  try {
+    fsSync.mkdirSync(LOCAL_ROOT, { recursive: true });
+    fsSync.writeFileSync(PORT_REGISTRY, JSON.stringify(registry, null, 2), "utf8");
+  } catch (e) {
+    // An unwritable registry means the port is not remembered across restarts,
+    // which is recoverable; refusing to build over it is not.
+    console.warn("[sandbox] could not persist the port registry:", (e as Error)?.message);
+  }
+  return port;
+}
+
+export function workspaceFor(projectId: string): LocalWorkspace {
+  const slug = workspaceSlug(projectId);
+  const dir = path.join(LOCAL_PROJECTS, slug);
+  return {
+    projectId,
+    dir,
+    dirPosix: dir.split(path.sep).join("/"),
+    port: portFor(slug),
+    log: path.join(dir, "dev-server.log"),
+  };
+}
+
+// Survive Next.js dev HMR by stashing the server handles on globalThis, one
+// per project rather than one for the whole process.
 const g = globalThis as unknown as {
-  __pixeSandboxServer?: { started: boolean; ready: boolean; pid?: number };
+  __pixeSandboxServers?: Record<
+    string,
+    { started: boolean; ready: boolean; pid?: number; lastUsed: number }
+  >;
 };
-g.__pixeSandboxServer ??= { started: false, ready: false };
+g.__pixeSandboxServers ??= {};
 
-function resolveLocalPath(p: string): string {
+function serverState(projectId: string) {
+  const all = g.__pixeSandboxServers!;
+  all[projectId] ??= { started: false, ready: false, lastUsed: Date.now() };
+  return all[projectId];
+}
+
+/**
+ * How many dev servers may run at once.
+ *
+ * Per-project workspaces fixed one project taking another's preview away, and
+ * introduced the opposite problem: nothing stopped a `next dev` per project
+ * accumulating until the machine was unusable. Each is a Node process holding
+ * a Turbopack build. Three is enough to switch between projects without
+ * waiting for a cold start, and few enough to survive a demo laptop.
+ */
+const MAX_LIVE_PREVIEWS = Math.max(1, Number(process.env.MAX_LIVE_PREVIEWS ?? 3));
+
+/**
+ * Stops the least recently used previews until we are back under the cap.
+ *
+ * Never touches the workspace that is being brought up, and never touches one
+ * with a build running in it - a reaped server mid-build would fail that
+ * build's route checks for reasons nothing in its logs would explain.
+ */
+async function reapIdlePreviews(keep: LocalWorkspace): Promise<void> {
+  const all = g.__pixeSandboxServers!;
+  const live = Object.entries(all)
+    .filter(([id, s]) => s.started && id !== keep.projectId && !isBuilding(id))
+    .sort((a, b) => a[1].lastUsed - b[1].lastUsed);
+
+  const over = live.length + 1 - MAX_LIVE_PREVIEWS;
+  for (let i = 0; i < over; i += 1) {
+    const [projectId] = live[i];
+    console.warn(`[sandbox] stopping idle preview for ${projectId} (cap ${MAX_LIVE_PREVIEWS})`);
+    await killServer(workspaceFor(projectId));
+  }
+}
+
+/**
+ * Whether a build is currently running for a project.
+ *
+ * Injected rather than imported: run-context imports nothing from here, and
+ * importing it here would make that circular.
+ */
+let isBuilding: (projectId: string) => boolean = () => false;
+
+export function setBuildActivityProbe(probe: (projectId: string) => boolean): void {
+  isBuilding = probe;
+}
+
+/** Stops one project's preview. Its files stay on disk. */
+export async function stopPreviewServer(projectId: string): Promise<void> {
+  if (!IS_LOCAL_SANDBOX) return;
+  await killServer(workspaceFor(projectId));
+}
+
+/**
+ * Resolve a path the agent hands to files.write/read onto the real workspace,
+ * refusing anything that would land outside it.
+ *
+ * `path.join` happily collapses "..", so "/home/user/../../../etc/passwd" or a
+ * bare "../../../../etc/passwd" (a model can pass either shape) resolved
+ * straight onto the host filesystem before this check existed - the same
+ * class of escape resolveInRepo already guards against for repo mode.
+ */
+function resolveLocalPath(ws: LocalWorkspace, p: string): string {
   let rel = p;
   if (rel.startsWith(SANDBOX_WORKDIR)) {
     rel = rel.slice(SANDBOX_WORKDIR.length);
   }
   rel = rel.replace(/^[/\\]+/, "");
-  return path.join(LOCAL_WORKSPACE, rel);
+  const abs = path.join(ws.dir, rel);
+  const fromWorkspace = path.relative(ws.dir, abs);
+  if (fromWorkspace.startsWith("..") || path.isAbsolute(fromWorkspace)) {
+    throw new Error(`Path escapes the sandbox workspace: ${p}`);
+  }
+  return abs;
 }
 
-function runInWorkspace(
+/**
+ * Runs a command in the workspace, retrying only when the process could not
+ * be started at all - see failedToStart in src/lib/child-env.ts. A command
+ * that started and failed is never retried.
+ */
+async function runInWorkspace(
+  ws: LocalWorkspace,
+  command: string,
+  opts?: { onStdout?: (d: string) => void; onStderr?: (d: string) => void }
+): Promise<{ stdout: string; stderr: string; exitCode: number }> {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await runInWorkspaceOnce(ws, command, opts);
+    } catch (e) {
+      const err = e as { exitCode?: number; stdout?: string; stderr?: string };
+      const retryIn = SPAWN_RETRY_DELAYS_MS[attempt];
+      if (retryIn === undefined || !failedToStart(err.exitCode, err.stdout ?? "", err.stderr ?? "")) throw e;
+      console.warn(`[sandbox] a process failed to start (0xC0000142); retrying in ${retryIn}ms`);
+      await sleep(retryIn);
+    }
+  }
+}
+
+function runInWorkspaceOnce(
+  ws: LocalWorkspace,
   command: string,
   opts?: { onStdout?: (d: string) => void; onStderr?: (d: string) => void }
 ): Promise<{ stdout: string; stderr: string; exitCode: number }> {
   // Remap the container path the agent assumes onto the real workspace.
-  const remapped = command.split(SANDBOX_WORKDIR).join(LOCAL_WORKSPACE_POSIX);
+  const remapped = command.split(SANDBOX_WORKDIR).join(ws.dirPosix);
   return new Promise((resolve, reject) => {
     const child = spawn(BASH, ["-c", remapped], {
-      cwd: LOCAL_WORKSPACE,
-      env: process.env,
+      cwd: ws.dir,
+      // Never Pixe's own environment: see src/lib/child-env.ts. A generated
+      // app's prisma would otherwise run against Pixe's DATABASE_URL.
+      env: childEnv(),
+      // No console window per command - on Windows each one costs desktop heap,
+      // and running out of it is what makes process creation fail (0xC0000142).
+      windowsHide: true,
     });
     let stdout = "";
     let stderr = "";
@@ -145,22 +350,39 @@ async function pathExists(p: string): Promise<boolean> {
  * happily and rendered as unstyled HTML. The broken thing worked and the
  * correct thing did not.
  */
-async function healStylesheetPackages(): Promise<void> {
-  const css = path.join(LOCAL_WORKSPACE, "app", "globals.css");
-  let source: string;
+/**
+ * Packages a generated site is told it may use, so they have to be there.
+ *
+ * The prompt asks for Framer Motion, and every shadcn component imports `cn`
+ * from "@/lib/utils", which needs tailwind-merge. Telling an agent to animate
+ * with a library the sandbox cannot resolve produces a site that fails to
+ * compile, and the agent has no way to tell that the instruction was the
+ * problem rather than its code.
+ */
+const REQUIRED_PACKAGES = [
+  "framer-motion",
+  "tailwind-merge",
+  "clsx",
+  "lucide-react",
+];
+
+async function healStylesheetPackages(ws: LocalWorkspace): Promise<void> {
+  const packages = new Set<string>(REQUIRED_PACKAGES);
+
+  const css = path.join(ws.dir, "app", "globals.css");
   try {
-    source = await fs.readFile(css, "utf8");
+    const source = await fs.readFile(css, "utf8");
+    // Bare specifiers only: "./x.css" is a file in the project, not a package.
+    for (const [, name] of source.matchAll(/@import\s+["']([^"'.][^"']*)["']/g)) {
+      const pkg = name.split("/")[0];
+      if (pkg && pkg !== "tailwindcss") packages.add(pkg);
+    }
   } catch {
-    return;
+    // No stylesheet yet; the required list still applies.
   }
 
-  // Bare specifiers only: "./x.css" is a file in the project, not a package.
-  const packages = [...source.matchAll(/@import\s+["']([^"'.][^"']*)["']/g)]
-    .map((m) => m[1].split("/")[0])
-    .filter((name) => name && name !== "tailwindcss");
-
-  for (const name of new Set(packages)) {
-    const installed = path.join(LOCAL_WORKSPACE, "node_modules", name);
+  for (const name of packages) {
+    const installed = path.join(ws.dir, "node_modules", name);
     if (await pathExists(installed)) continue;
 
     const fromTemplate = path.join(LOCAL_TEMPLATE, "node_modules", name);
@@ -177,7 +399,7 @@ async function healStylesheetPackages(): Promise<void> {
   }
 }
 
-async function ensureWorkspace(): Promise<void> {
+async function ensureWorkspace(ws: LocalWorkspace): Promise<void> {
   if (!(await pathExists(LOCAL_TEMPLATE))) {
     throw new Error(
       `Local sandbox template missing at ${LOCAL_TEMPLATE}. ` +
@@ -185,12 +407,12 @@ async function ensureWorkspace(): Promise<void> {
     );
   }
 
-  if (!(await pathExists(LOCAL_WORKSPACE))) {
-    await fs.mkdir(LOCAL_WORKSPACE, { recursive: true });
+  if (!(await pathExists(ws.dir))) {
+    await fs.mkdir(ws.dir, { recursive: true });
     // Share node_modules with the template via a junction (no admin needed on
     // Windows) so we don't copy hundreds of MB per workspace.
     const templateNodeModules = path.join(LOCAL_TEMPLATE, "node_modules");
-    const workspaceNodeModules = path.join(LOCAL_WORKSPACE, "node_modules");
+    const workspaceNodeModules = path.join(ws.dir, "node_modules");
     if (
       (await pathExists(templateNodeModules)) &&
       !(await pathExists(workspaceNodeModules))
@@ -198,7 +420,7 @@ async function ensureWorkspace(): Promise<void> {
       await fs.symlink(templateNodeModules, workspaceNodeModules, "junction");
     }
     // Copy everything else from the template.
-    await fs.cp(LOCAL_TEMPLATE, LOCAL_WORKSPACE, {
+    await fs.cp(LOCAL_TEMPLATE, ws.dir, {
       recursive: true,
       filter: (src) =>
         !src.includes(`${path.sep}node_modules`) &&
@@ -209,15 +431,36 @@ async function ensureWorkspace(): Promise<void> {
 
   // Checked on every run, not only on creation: the workspace persists, and a
   // node_modules that was complete once can stop being so.
-  await healStylesheetPackages();
+  await healStylesheetPackages(ws);
+  await healSharedLib(ws);
+}
+
+/**
+ * The cn() helper every shadcn component imports.
+ *
+ * It lives in lib/, which resetAppDir does not touch, so a workspace that has
+ * it keeps it - and a workspace created from a template that lacked it never
+ * had one. Copied from the template when missing so a fresh checkout is not
+ * broken on the first component that uses a button.
+ */
+async function healSharedLib(ws: LocalWorkspace): Promise<void> {
+  const target = path.join(ws.dir, "lib", "utils.ts");
+  if (await pathExists(target)) return;
+
+  const source = path.join(LOCAL_TEMPLATE, "lib", "utils.ts");
+  if (!(await pathExists(source))) return;
+
+  await fs.mkdir(path.dirname(target), { recursive: true });
+  await fs.cp(source, target);
+  console.warn("[sandbox] restored lib/utils.ts into the workspace");
 }
 
 // Reset the generated app code back to the template's clean slate. Generated
 // pages/components live under app/ (per the coder prompt), while shadcn UI and
 // lib/ stay in place.
-async function resetAppDir(): Promise<void> {
+async function resetAppDir(ws: LocalWorkspace): Promise<void> {
   const templateApp = path.join(LOCAL_TEMPLATE, "app");
-  const workspaceApp = path.join(LOCAL_WORKSPACE, "app");
+  const workspaceApp = path.join(ws.dir, "app");
   await fs.mkdir(workspaceApp, { recursive: true });
 
   /*
@@ -248,7 +491,8 @@ async function resetAppDir(): Promise<void> {
 // there was nothing to look at - only a 500 with no explanation. Its output
 // goes here now, and the tail is handed to the agent when a page fails to
 // render, since the compile error is exactly what it needs to fix it.
-const LOCAL_LOG = path.join(LOCAL_ROOT, "dev-server.log");
+// Per workspace now (ws.log), so one project's Turbopack panic is not
+// interleaved with another's output in a single shared file.
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -260,9 +504,9 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
  * that is working perfectly, so waiting for a 200 is the wrong test while a
  * build is in progress - it used to cost two minutes of polling per run.
  */
-async function probeServer(): Promise<number | null> {
+async function probeServer(ws: LocalWorkspace): Promise<number | null> {
   try {
-    const res = await fetch(`http://localhost:${LOCAL_PORT}`, {
+    const res = await fetch(`http://localhost:${ws.port}`, {
       cache: "no-store",
     });
     return res.status;
@@ -272,77 +516,45 @@ async function probeServer(): Promise<number | null> {
 }
 
 /** Waits until something is listening; returns the status it answered with. */
-async function waitForServer(timeoutMs = 120_000): Promise<number | null> {
+async function waitForServer(
+  ws: LocalWorkspace,
+  timeoutMs = 120_000
+): Promise<number | null> {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
-    const status = await probeServer();
+    const status = await probeServer(ws);
     if (status !== null) return status;
     if (Date.now() >= deadline) return null;
     await sleep(500);
   }
 }
 
-/** PIDs listening on a port, so a server we did not spawn can still be cleared. */
-function listenersOnPort(port: number): number[] {
-  const pids = new Set<number>();
-  try {
-    if (process.platform === "win32") {
-      const out = spawnSync("netstat", ["-ano"], { encoding: "utf8" }).stdout ?? "";
-      for (const line of out.split("\n")) {
-        if (!line.includes("LISTENING")) continue;
-        if (!new RegExp(`[:.]${port}\\s`).test(line)) continue;
-        const pid = Number(line.trim().split(/\s+/).pop());
-        if (Number.isInteger(pid) && pid > 0) pids.add(pid);
-      }
-    } else {
-      const out =
-        spawnSync("lsof", ["-ti", `tcp:${port}`], { encoding: "utf8" }).stdout ?? "";
-      for (const line of out.split("\n")) {
-        const pid = Number(line.trim());
-        if (Number.isInteger(pid) && pid > 0) pids.add(pid);
-      }
-    }
-  } catch {
-    // Nothing to enumerate with; fall back to the pid we remember.
-  }
-  return [...pids];
-}
-
 /** Stops the dev server, including the shell and npx wrappers around it. */
-async function killServer(): Promise<void> {
-  const targets = new Set<number>(listenersOnPort(LOCAL_PORT));
-  const known = g.__pixeSandboxServer!.pid;
+async function killServer(ws: LocalWorkspace): Promise<void> {
+  const state = serverState(ws.projectId);
+  const targets = new Set<number>(listenersOnPort(ws.port));
+  const known = state.pid;
   if (known) targets.add(known);
 
-  for (const pid of targets) {
-    try {
-      if (process.platform === "win32") {
-        // The server sits under bash -> npx -> node, so the whole tree goes.
-        spawnSync("taskkill", ["/PID", String(pid), "/T", "/F"]);
-      } else {
-        process.kill(pid, "SIGKILL");
-      }
-    } catch {
-      // Already gone.
-    }
-  }
+  // The server sits under bash -> npx -> node, so the whole tree goes.
+  for (const pid of targets) killProcessTree(pid);
 
-  g.__pixeSandboxServer!.started = false;
-  g.__pixeSandboxServer!.ready = false;
-  g.__pixeSandboxServer!.pid = undefined;
+  state.started = false;
+  state.ready = false;
+  state.pid = undefined;
 
   const deadline = Date.now() + 10_000;
-  while (Date.now() < deadline && (await probeServer()) !== null) {
+  while (Date.now() < deadline && (await probeServer(ws)) !== null) {
     await sleep(250);
   }
 }
 
-function startServer(): void {
+function startServer(ws: LocalWorkspace): void {
   // Appended to, not truncated, so a crash right after start is still readable.
   let stdio: "ignore" | ["ignore", number, number] = "ignore";
   try {
-    fsSync.mkdirSync(LOCAL_ROOT, { recursive: true });
-    const fd = fsSync.openSync(LOCAL_LOG, "a");
+    fsSync.mkdirSync(ws.dir, { recursive: true });
+    const fd = fsSync.openSync(ws.log, "a");
     stdio = ["ignore", fd, fd];
   } catch {
     // Without a log we still want a server.
@@ -350,18 +562,24 @@ function startServer(): void {
 
   const child = spawn(
     BASH,
-    ["-c", `cd "${LOCAL_WORKSPACE_POSIX}" && npx next dev -p ${LOCAL_PORT}`],
-    { cwd: LOCAL_WORKSPACE, env: process.env, detached: true, stdio }
+    ["-c", `cd "${ws.dirPosix}" && npx next dev -p ${ws.port}`],
+    // The preview runs with its own .env, not Pixe's database or credentials.
+    { cwd: ws.dir, env: childEnv(), detached: true, stdio, windowsHide: true }
   );
-  g.__pixeSandboxServer!.started = true;
-  g.__pixeSandboxServer!.pid = child.pid;
+  const state = serverState(ws.projectId);
+  state.started = true;
+  state.pid = child.pid;
   child.unref();
 }
 
 /** The last few lines the dev server printed, for a failure report. */
-export async function readServerLog(maxChars = 2000): Promise<string> {
+export async function readServerLog(
+  projectId: string,
+  maxChars = 2000
+): Promise<string> {
+  if (!IS_LOCAL_SANDBOX) return "";
   try {
-    const text = await fs.readFile(LOCAL_LOG, "utf8");
+    const text = await fs.readFile(workspaceFor(projectId).log, "utf8");
     return text.slice(-maxChars).trim();
   } catch {
     return "";
@@ -380,12 +598,16 @@ export async function readServerLog(maxChars = 2000): Promise<string> {
  * every build after it failed verification with "Expected HTTP 200 but got
  * 500" no matter what the agent wrote.
  */
-async function ensureServer(pristine = false): Promise<void> {
-  let status = await probeServer();
+async function ensureServer(ws: LocalWorkspace, pristine = false): Promise<void> {
+  serverState(ws.projectId).lastUsed = Date.now();
+  let status = await probeServer(ws);
 
   if (status === null) {
-    startServer();
-    status = await waitForServer();
+    // Only when actually starting one: an already-running server costs
+    // nothing to keep, and reaping on every touch would thrash.
+    await reapIdlePreviews(ws);
+    startServer(ws);
+    status = await waitForServer(ws);
   }
 
   if (pristine && status !== 200) {
@@ -393,36 +615,46 @@ async function ensureServer(pristine = false): Promise<void> {
       `[sandbox] dev server answered ${status ?? "nothing"} for the untouched ` +
         `template page - restarting it`
     );
-    await killServer();
-    startServer();
-    status = await waitForServer();
+    await killServer(ws);
+    startServer(ws);
+    status = await waitForServer(ws);
     if (status !== 200) {
       console.warn(
         `[sandbox] dev server still answering ${status ?? "nothing"} after a ` +
-          `restart; see ${LOCAL_LOG}`
+          `restart; see ${ws.log}`
       );
     }
   }
 
-  g.__pixeSandboxServer!.ready = status !== null;
+  serverState(ws.projectId).ready = status !== null;
 }
 
 class LocalSandbox implements PixeSandbox {
-  sandboxId = "local";
+  readonly sandboxId: string;
+  readonly internalPort: number;
+  private readonly ws: LocalWorkspace;
+
+  constructor(ws: LocalWorkspace) {
+    this.ws = ws;
+    // Was the constant "local" for every sandbox. The id is what a resumed run
+    // reconnects with, so it has to say WHICH workspace.
+    this.sandboxId = `local:${ws.projectId}`;
+    this.internalPort = ws.port;
+  }
 
   files = {
     write: async (filePath: string, content: string) => {
-      const abs = resolveLocalPath(filePath);
+      const abs = resolveLocalPath(this.ws, filePath);
       await fs.mkdir(path.dirname(abs), { recursive: true });
       await fs.writeFile(abs, content, "utf8");
     },
     writeBinary: async (filePath: string, content: Uint8Array) => {
-      const abs = resolveLocalPath(filePath);
+      const abs = resolveLocalPath(this.ws, filePath);
       await fs.mkdir(path.dirname(abs), { recursive: true });
       await fs.writeFile(abs, content);
     },
     read: async (filePath: string) => {
-      const abs = resolveLocalPath(filePath);
+      const abs = resolveLocalPath(this.ws, filePath);
       return fs.readFile(abs, "utf8");
     },
   };
@@ -434,7 +666,7 @@ class LocalSandbox implements PixeSandbox {
         onStdout?: (data: string) => void;
         onStderr?: (data: string) => void;
       }
-    ) => runInWorkspace(command, opts),
+    ) => runInWorkspace(this.ws, command, opts),
   };
 
   setTimeout() {
@@ -442,74 +674,138 @@ class LocalSandbox implements PixeSandbox {
   }
 
   getHost() {
-    return `localhost:${LOCAL_PORT}`;
+    return `localhost:${this.ws.port}`;
   }
 }
 
 // --- Public API -------------------------------------------------------------
 
-export async function createSandbox(): Promise<PixeSandbox> {
+export async function createSandbox(projectId: string): Promise<PixeSandbox> {
   if (IS_LOCAL_SANDBOX) {
-    await ensureWorkspace();
-    await resetAppDir();
+    const ws = workspaceFor(projectId);
+    await ensureWorkspace(ws);
+    await resetAppDir(ws);
     // The workspace is the pristine template right now, so the server can be
     // health-checked against a page that is known to compile.
-    await ensureServer(true);
-    return new LocalSandbox();
+    await ensureServer(ws, true);
+    await setSandboxOwner(projectId);
+    return new LocalSandbox(ws);
   }
 
   const sandbox = await Sandbox.create(E2B_TEMPLATE);
   await sandbox.setTimeout(SANDBOX_TIMEOUT);
-  return sandbox as unknown as PixeSandbox;
+  return withInternalPort(sandbox as unknown as PixeSandbox, 3000);
 }
 
-export async function connectSandbox(sandboxId: string): Promise<PixeSandbox> {
+/**
+ * E2B's own Sandbox has no internalPort, and its app is always on 3000.
+ * Attaching it keeps every caller reading one field rather than branching on
+ * which provider it happens to be talking to.
+ */
+function withInternalPort(sandbox: PixeSandbox, port: number): PixeSandbox {
+  if (typeof sandbox.internalPort === "number") return sandbox;
+  return Object.assign(sandbox, { internalPort: port });
+}
+
+export async function connectSandbox(
+  sandboxId: string,
+  projectId?: string
+): Promise<PixeSandbox> {
   if (IS_LOCAL_SANDBOX) {
-    await ensureServer();
-    return new LocalSandbox();
+    /*
+     * Prefer the explicit project id, and fall back to the one encoded in the
+     * sandbox id. Ids stored before workspaces were per-project are the bare
+     * string "local" and carry no project, which is unresolvable now - better
+     * to say so than to silently attach to the wrong site.
+     */
+    const id = projectId ?? (sandboxId.startsWith("local:") ? sandboxId.slice(6) : "");
+    if (!id) {
+      throw new Error(
+        `Cannot reconnect to "${sandboxId}": it predates per-project ` +
+          `workspaces. Re-run the build to create one.`
+      );
+    }
+    const ws = workspaceFor(id);
+    await ensureWorkspace(ws);
+    await ensureServer(ws);
+    return new LocalSandbox(ws);
   }
 
   const sandbox = await Sandbox.connect(sandboxId);
   await sandbox.setTimeout(SANDBOX_TIMEOUT);
-  return sandbox as unknown as PixeSandbox;
+  return withInternalPort(sandbox as unknown as PixeSandbox, 3000);
 }
 
 export function getSandboxUrl(sandbox: PixeSandbox): string {
   if (IS_LOCAL_SANDBOX) {
-    return `http://localhost:${LOCAL_PORT}`;
+    // From the sandbox, not a module constant - each project has its own port.
+    return `http://${sandbox.getHost(sandbox.internalPort)}`;
   }
   return `https://${sandbox.getHost(3000)}`;
 }
 
 /**
- * Which project's site the shared workspace currently holds.
+ * Whether this project has a workspace of its own on disk, with a build in it.
  *
- * There is one local workspace and every build resets it, so opening a project
- * finished a while ago showed whatever the last build left behind - usually
- * the untouched Next.js starter page. The finished files are still in the
- * fragment, so the preview can be put back; this marker is what says whether
- * it needs to be.
+ * This replaces sandboxOwner(), which answered "which single project is
+ * currently in the one shared workspace" - a question that no longer has a
+ * meaning now that every project has its own. Callers only ever wanted to
+ * know whether THIS project's files are live, and that is now a local fact
+ * about one directory rather than a global one.
  *
  * Kept outside app/, which resetAppDir clears.
  */
-const OWNER_FILE = path.join(LOCAL_ROOT, "workspace-owner");
+export async function hasWorkspace(projectId: string): Promise<boolean> {
+  if (!IS_LOCAL_SANDBOX) return false;
+  return pathExists(path.join(workspaceFor(projectId).dir, "app"));
+}
 
-export async function sandboxOwner(): Promise<string | null> {
+/** Marks a workspace as built, so a later visit knows not to re-seed it. */
+function builtMarker(ws: LocalWorkspace): string {
+  return path.join(ws.dir, ".pixe-built");
+}
+
+/** Whether a build has ever finished in this project's workspace. */
+export async function workspaceIsSeeded(projectId: string): Promise<boolean> {
+  if (!IS_LOCAL_SANDBOX) return false;
+  return pathExists(builtMarker(workspaceFor(projectId)));
+}
+
+/**
+ * Where the local sandbox keeps the pristine starter project and the workspace
+ * the preview is served from, or null when builds run in the cloud.
+ */
+export function localSandboxDirs(
+  projectId: string
+): { template: string; workspace: string } | null {
   if (!IS_LOCAL_SANDBOX) return null;
-  try {
-    return (await fs.readFile(OWNER_FILE, "utf8")).trim() || null;
-  } catch {
-    return null;
-  }
+  return { template: LOCAL_TEMPLATE, workspace: workspaceFor(projectId).dir };
+}
+
+/**
+ * Makes sure the local preview is being served, and returns its URL.
+ *
+ * The dev server is a detached process. It can crash (a Turbopack panic), be
+ * killed, or not survive a restart of the machine, and nothing brought it back
+ * until the next build - so the project already in the workspace sat behind a
+ * dead preview. Cloud sandboxes manage their own lifecycle; local only.
+ */
+export async function ensurePreviewServer(projectId: string): Promise<string | null> {
+  if (!IS_LOCAL_SANDBOX) return null;
+  const ws = workspaceFor(projectId);
+  if (!(await pathExists(ws.dir))) return null;
+  await ensureServer(ws, false);
+  return `http://localhost:${ws.port}`;
 }
 
 export async function setSandboxOwner(projectId: string): Promise<void> {
   if (!IS_LOCAL_SANDBOX) return;
+  const ws = workspaceFor(projectId);
   try {
-    await fs.mkdir(LOCAL_ROOT, { recursive: true });
-    await fs.writeFile(OWNER_FILE, projectId, "utf8");
+    await fs.mkdir(ws.dir, { recursive: true });
+    await fs.writeFile(builtMarker(ws), new Date().toISOString(), "utf8");
   } catch (e) {
-    console.warn("[sandbox] could not record the owner:", (e as Error)?.message);
+    console.warn("[sandbox] could not mark the workspace built:", (e as Error)?.message);
   }
 }
 
@@ -526,10 +822,11 @@ export async function restoreProjectFiles(
 ): Promise<string | null> {
   if (!IS_LOCAL_SANDBOX) return null;
 
-  await ensureWorkspace();
-  await resetAppDir();
+  const ws = workspaceFor(projectId);
+  await ensureWorkspace(ws);
+  await resetAppDir(ws);
 
-  const sandbox = new LocalSandbox();
+  const sandbox = new LocalSandbox(ws);
   for (const [file, contents] of Object.entries(files)) {
     try {
       /*
@@ -551,6 +848,6 @@ export async function restoreProjectFiles(
   }
 
   await setSandboxOwner(projectId);
-  await ensureServer(false);
+  await ensureServer(ws, false);
   return getSandboxUrl(sandbox);
 }

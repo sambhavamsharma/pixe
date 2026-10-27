@@ -1,0 +1,16 @@
+# Pixe's local coding model — llama3.1:8b variant.
+#
+# Same context-truncation trap as pixe-qwen3-4b.Modelfile: Ollama serves every
+# model with a 4096-token context by default regardless of what the model
+# itself supports, and Pixe's build prompts (now including the Taste Engine
+# brief and component-source tool schemas) run well past that before the
+# conversation even starts.
+#
+# 8192 was verified with `ollama ps` to run 68%/32% GPU/CPU on a 6GB card
+# (llama3.1:8b's 8B weights alone are ~4.9GB, leaving little headroom for KV
+# cache) — some CPU spill is unavoidable here, but a truncated prompt that
+# silently drops tool instructions is worse than a slower turn.
+FROM llama3.1:8b
+
+PARAMETER num_ctx 8192
+PARAMETER temperature 0.1

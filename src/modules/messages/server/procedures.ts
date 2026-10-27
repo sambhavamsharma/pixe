@@ -1,9 +1,11 @@
 import { runProjectTask } from "@/agent";
 import { prisma } from "@/lib/db"
+import { isRunActive } from "@/lib/run-context";
 import { createTRPCRouter, protectedProcedure } from "@/trpc/init"
 import { TRPCError } from "@trpc/server";
 
 import { z } from "zod"
+import { MAX_PROMPT_CHARS } from "@/lib/limits";
 
 export const messagesRouter = createTRPCRouter({
     getMany: protectedProcedure
@@ -35,7 +37,7 @@ export const messagesRouter = createTRPCRouter({
             z.object({
                 value: z.string()
                     .min(1, { message: "Value is required" })
-                    .max(10000, { message: "Value is too long" }),
+                    .max(MAX_PROMPT_CHARS, { message: "Value is too long" }),
                 projectId: z.string().min(1, { message: "Project ID is required" }),
             }),
         )
@@ -49,6 +51,17 @@ export const messagesRouter = createTRPCRouter({
 
             if (!existingproject) {
                 throw new TRPCError({ code: "NOT_FOUND", message: "Project not found"});
+            }
+
+            /*
+             * The same guard `resume` uses. Without it, a double-submit or a
+             * second tab sending a message mid-run starts two runProjectTask
+             * calls against one project - racing on liveFiles/liveProgress, and
+             * in local-sandbox mode both builds share the one workspace on
+             * disk, so a second run corrupts the first one's files.
+             */
+            if (isRunActive(input.projectId)) {
+                throw new TRPCError({ code: "CONFLICT", message: "This project is already running." });
             }
 
             const createdMessage = await prisma.message.create({

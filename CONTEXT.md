@@ -1,0 +1,806 @@
+# Pixe — Context Pack
+
+> Self-contained context for an engineer or AI agent picking up this repository.
+> Verified against the working tree on **2026-10-22**, updated **2026-10-23** for the fix-and-verify engine and the backend builder (branch `feat/repo-agent-pivot`, HEAD `0b4484a`, all of it uncommitted).
+> Everything below was read from the code, `.env`, or the local SQLite DB, and the numbers were measured, not recalled.
+> If this file and the code disagree, the code wins. Fix this file when that happens.
+
+---
+
+## 0. TL;DR
+
+- **What it is:** one Next.js 15 app that serves the UI, the tRPC API **and** the agent pipeline from a single process. It runs LLM agent networks (`@inngest/agent-kit`) in three modes:
+  - **chat**: a conversation, plus Q&A over uploaded documents.
+  - **website**: builds a multi-page Next.js site in a sandbox with a live preview.
+  - **repo**: changes an existing Git repo, verifies the change, and pushes a branch.
+- **Core idea:** design judgement and success criteria live in **deterministic code**, not in the model.
+  - Before any model runs, a "Taste Engine" writes a design brief.
+  - Mechanical checks decide success: `tsc`, HTTP 200 on every route, and a real-browser runtime check.
+  - Afterwards, a vision model critiques screenshots.
+- **Hard constraint: zero API cost.** That means local Ollama or free OpenRouter models, lexical (BM25) retrieval with no embeddings, and keyless image sources. This explains many odd-looking choices.
+- **Routing is a hand-written `if`-chain, not a model.** Agents signal that a phase is done by printing sentinel tags (`<task_summary>`, `<scaffold_ready>`, …).
+- **Fix-and-verify engine (§7.12).** Every website build ends with a structured, persisted verification:
+  - static checks, every route, real-browser runtime/console/request/link/form checks, axe accessibility, an isolated `next build`, and spec-derived acceptance tests;
+  - then a bounded repair loop that snapshots, repairs, re-verifies and **rolls back on disk** anything that did not help.
+  - Download and deploy are gated on the result, on the server.
+- **Backend builder (§7.14).** A request for an app that stores records gets a validated **app spec** and a deterministically generated Prisma + SQLite data layer, validated API routes, CRUD pages, optional local email/password auth, SSRF-guarded REST integrations and its own test suite. The build agents design around it.
+- **Runs are in-process async loops.** The Inngest *runtime* is not used, despite the `src/inngest/` folder name. Each run now has a persisted `Run` row with its stages; a run a restart killed is detected and reported as interrupted with a Resume (§7.15). This is recovery by detection, **not** crash-safe replay. Cancelling is cooperative.
+- **Child processes never get Pixe's environment** (`src/lib/child-env.ts`): sandbox commands, previews, repo scripts and export checks run without Pixe's `DATABASE_URL`, keys or tokens (T17).
+- ⚠ **Roughly half the system is uncommitted** (§1). Commit it before doing anything risky.
+- ⚠ **Nothing in the quality pipeline is allowed to fail a build**, so a feature can silently never run. When debugging, first ask whether it ran at all, and check the activity log.
+
+---
+
+## 1. Current state (snapshot 2026-10-22)
+
+### Git
+- 117 commits. The main branch is `main`; work happens on `feat/repo-agent-pivot`.
+- **Uncommitted:**
+  - 38 tracked files are modified (+10.5k/−7k lines, including the regenerated Prisma client).
+  - About **9,250 lines sit in untracked files**:
+    - the whole Taste Engine (`src/lib/taste/`, `src/agent/taste-*`)
+    - visual critique (`src/agent/visual-critique-loop.ts`, `src/lib/visual-critique/`, `src/lib/critique-store.ts`, `/api/critiques`)
+    - component memory and sources, the asset scout, spec mode, `model-capabilities`, deploy/download, the browser runtime check
+    - the `/settings` and `/components` pages, and `docs/`
+  - **A `git clean` or `git checkout .` would destroy all of it.**
+
+### Health
+- `npx tsc --noEmit -p tsconfig.json --incremental false`: clean.
+- Unit and integration tests: **221 tests in 28 files**, all passing (`npx vitest run`, which now excludes the `_build`/`_watch` harnesses and `*.e2e.test.ts`). The end-to-end suite runs separately (§13).
+- `next build` was not re-run for this snapshot: a Pixe dev server was running from the same `.next` directory, and a build would have overwritten it. Earlier notes say it compiles and type-checks, then fails prerendering `/_not-found` because the Clerk keys are commented out (Clerk runs keyless in dev).
+
+### Active model configuration
+The `Settings` row in `prisma/dev.db` overrides `.env`. It currently holds:
+
+| Field | Value |
+|---|---|
+| provider | `openrouter` (`https://openrouter.ai/api/v1`), API key pool set |
+| reasoning / coding / utility | `nvidia/nemotron-3-super-120b-a12b:free, nvidia/nemotron-3.5-lightning:free, qwen/qwen3.8-27b:free` (a comma list is OpenRouter's in-request fallback chain) |
+| vision | `nvidia/nemotron-3.5-super-vl:free` |
+| githubToken / vercelToken | set / not set |
+
+- `.env` says `MODEL_PROVIDER=ollama` with `pixe-qwen3:4b`. Those values are only defaults, and they are **ignored while Settings names a different provider** (§7.8).
+- As of 2026-09-22 the OpenRouter account was on the free tier: 50 free-model requests a day, and paid models fail on credits. Check with `GET https://openrouter.ai/api/v1/key` (field `free_model_daily_requests`).
+- The dev machine has a GTX 1660 SUPER with 6 GB VRAM. Local models cannot carry the build modes:
+  - `qwen3:4b` at 8k context runs fully on the GPU, but often never reaches a tool call.
+  - `qwen3:8b` only fits at 4k context.
+  - Chat mode works locally (about 10 s per reply).
+
+### What has actually happened (row counts in the DB)
+
+| Mode | Projects | Successful runs | Errors | Other |
+|---|---|---|---|---|
+| chat | 22 | 39 | 3 | |
+| repo | 16 | 5 | 12 | |
+| website | 40 | 7 | 31 | 1 cancelled |
+
+- The last successful website build was on **2026-09-25**. Typical website errors: the provider was overloaded or returned 429/402, "Failed to parse JSON with backticks", or "40 turns without finishing and wrote no files".
+- `SavedComponent` has **0 rows** and `CritiqueRound` has **0 rows**.
+  - The critique loop has run once (2026-09-25) and stopped at "Could not capture a screenshot".
+  - So component memory and visual critique are unit-tested but **have never been seen working end to end**.
+- On 2026-10-17 the `_build.test.ts` harness ("Ember & Oak") was started four times. None finished; the furthest reached turn 9 of 40, while writing pages.
+
+---
+
+## 2. Stack
+
+| Layer | Choice |
+|---|---|
+| Framework | Next.js 15.3.4 (App Router, Turbopack dev), React 19, TypeScript 5.9 |
+| API | tRPC 11 + TanStack Query 5, superjson |
+| Auth | Clerk (`@clerk/nextjs`), keyless mode in dev |
+| DB | Prisma 6.19 + **SQLite** (`prisma/dev.db`); client generated into `src/generated/` |
+| Agents | `@inngest/agent-kit` 0.13 (agents, tools, networks), zod 4 schemas |
+| UI | Tailwind v4, shadcn/ui (vendored in `src/components/ui/`), framer-motion, `shaders` (hero background) |
+| Sandbox | Local per-project Next.js workspaces (default), or E2B (`@e2b/code-interpreter`) |
+| Browser | Playwright (screenshots, runtime-error check) |
+| Docs/RAG | `unpdf` (PDF), `mammoth` (DOCX), in-process BM25 |
+| Images | `sharp` (WebP optimisation) |
+| Export | `jszip`; Vercel REST API for deploy |
+| Tests | Vitest 2, node environment, `src/**/*.test.ts` |
+| Platform | Windows 11; agent shell commands run through **Git Bash** |
+
+---
+
+## 3. Run and verify
+
+```bash
+npm install
+```
+```bash
+npx prisma db push
+```
+- Use `db push`, **never `migrate dev`**. `migration_lock.toml` says `postgresql` while the schema says `sqlite`, so `migrate dev` fails with P3019.
+- `postinstall` runs `prisma generate`.
+
+```bash
+npm run dev -- -p 3001
+```
+- Or run `start-pixe.bat`, which starts `ollama serve` if it isn't running, then the dev server on port 3001, then opens the browser.
+- `.claude/launch.json` defines a preview config named `pixe` (port 3001).
+- There is no other backend process. Ollama (localhost:11434) is the only external service, and it is only needed for local models.
+
+Local models must be built from the Modelfiles in `ollama/` (they set `num_ctx 8192`; see trap T8):
+```bash
+ollama create pixe-qwen3:4b -f ollama/pixe-qwen3-4b.Modelfile
+```
+
+Verify a change:
+```bash
+npx tsc --noEmit -p tsconfig.json
+```
+```bash
+npx vitest run src/lib/taste src/lib/visual-critique src/lib/component-memory.test.ts src/lib/deploy.test.ts src/lib/model.test.ts src/lib/model-capabilities.test.ts src/lib/project-archive.test.ts src/lib/routes.test.ts src/lib/spec-detect.test.ts
+```
+Do not run a bare `npm test`. It also picks up `src/lib/_build.test.ts`, which starts a **real** website build (§13).
+
+---
+
+## 4. Architecture at a glance
+
+```
+Browser (Next.js pages, TanStack Query polling)
+   │  tRPC: messages.create / projects.create / projects.resume
+   ▼
+src/modules/*/server/procedures.ts  ── stores the USER message, refuses if a run is active,
+   │                                   then fires `void runProjectTask(...)` (not awaited)
+   ▼
+src/agent/index.ts  runProjectTask
+   ├─ installProviderThrottle()      wraps global fetch: pacing, 429 retry, param repair
+   ├─ clearProgress / clearCancel / markRunActive
+   ├─ dispatch by Project.mode ──► runChatTask | runWebsiteTask | runAgentTask(repo)
+   ├─ API-key failover loop: a 401/402/403/429 rests the key and retries on the next (≤ #keys)
+   └─ finally markRunFinished
+         │
+         ▼  each runner writes as it goes:
+   ActivityEvent rows (feed) · Project.liveFiles / liveProgress / liveSandboxUrl
+   and finally a Message (RESULT | ERROR | CANCELLED), with a Fragment on success
+         ▲
+Browser polls projects.activity / projects.liveFiles / messages.getMany / projects.critiqueRounds
+```
+
+---
+
+## 5. Repository map
+
+```
+D:\pixe
+├── CONTEXT.md                 this file
+├── docs/                      PIXE-CONTEXT.md (older operational doc), PIXE-RESEARCH-CONTEXT.md
+│                              (paper framing), taste-engine.md (Taste Engine design + how-tos)
+├── .env                       defaults (DB path, model ids, flags). Settings row overrides model config
+├── prisma/schema.prisma       9 models, SQLite; dev.db holds API keys, never commit it
+├── ollama/*.Modelfile         pixe-qwen3-4b, pixe-llama3.1-8b (num_ctx 8192)
+├── start-pixe.bat             Ollama + dev server launcher
+├── vitest.config.mts          short-circuits PostCSS discovery, do not remove
+├── sandbox-templates/nextjs   E2B template source
+├── .local-sandbox/            (gitignored) template/, projects/<slug>/, ports.json
+├── .workspaces/<projectId>/   (gitignored) repo-mode clones
+├── .uploads/  .critiques/     (gitignored) runtime images / critique screenshots
+└── src/
+    ├── agent/                 pipelines
+    │   ├── index.ts                 START HERE: dispatch + key failover (131 lines)
+    │   ├── run-website-task.ts      website network, verification, finish (1,651)
+    │   ├── run-task.ts              repo network, commit/push (1,265)
+    │   ├── run-chat-task.ts         chat + document retrieval (195)
+    │   ├── taste-agent.ts           Design Direction + optional 1-shot LLM refinement (261)
+    │   ├── taste-prompt.ts          composes each website agent's system prompt (110)
+    │   ├── taste-tools.ts           critiqueDesign tool
+    │   ├── visual-critique-loop.ts  screenshot → critique → refine → verify (209)
+    │   ├── asset-scout.ts           real photos into public/assets (128)
+    │   ├── component-source.ts      21st.dev (3 wrapped tools) + Componentry (313)
+    │   └── component-memory-tools.ts findSavedComponent (only if memory non-empty)
+    ├── inngest/               execution substrate (name is historical)
+    │   ├── sandbox.ts               local/E2B sandbox, ports, dev servers, self-healing (858)
+    │   ├── repo-workspace.ts        clone, diff, checks, integration checks, push (857)
+    │   └── utils.ts                 getSandbox(), lastAssistantTextMessageContent()
+    ├── lib/                   mostly pure logic, most of it tested
+    │   ├── taste/                   Taste Engine, 10 modules, 1,705 lines
+    │   ├── visual-critique/         screenshot.ts (Playwright), vision-client.ts (raw fetch)
+    │   ├── providers.ts  model.ts  model-capabilities.ts  key-pool.ts  provider-throttle.ts
+    │   ├── run-context.ts           live state, progress, cancel, run-active, AsyncLocalStorage
+    │   ├── conversation.ts          message ordering fix (read its comment)
+    │   ├── tool-schema.ts           toolParams(): forbids .optional()
+    │   ├── file-content.ts          write-time guards, globals.css import repair
+    │   ├── browser.ts               launchBrowser (Chromium→Edge→Chrome), findRuntimeErrors
+    │   ├── spec-detect.ts           "is this prompt a spec?" + spec coverage
+    │   ├── documents.ts             extraction, chunking, BM25 (578)
+    │   ├── component-memory.ts  critique-store.ts  project-archive.ts  deploy.ts  routes.ts
+    │   ├── attachment-assets.ts  net-guard.ts (SSRF)  limits.ts (MAX_PROMPT_CHARS=60,000)
+    │   └── db.ts                    Prisma singleton
+    ├── modules/<feature>/     server/procedures.ts (tRPC) + ui/
+    │                          attachments, components, home, messages, projects, settings, taste
+    ├── app/                   pages + API routes (§9)
+    ├── prompt.ts              repo-mode prompts + TITLE/RESPONSE
+    ├── prompt-website.ts      website prompts (build, compact, spec, plan, scaffold, QA, design, taste)
+    ├── prompt-chat.ts         CHAT_PROMPT, DOCUMENT_PROMPT
+    ├── trpc/                  init (protectedProcedure), routers/_app.ts, client/server helpers
+    ├── generated/             Prisma client: DO NOT EDIT
+    └── middleware.ts          Clerk; "/", sign-in/up and **/api(.*)** are public
+```
+
+---
+
+## 6. The three modes
+
+### 6.1 Chat (`run-chat-task.ts`)
+- A single `chat-agent`: no tools, no sandbox.
+- History is taken newest-first under a **48,000-character budget**, up to 40 earlier messages. ERROR and CANCELLED messages are excluded.
+- **Thinking is switched off here, and only here** (`makeModel`): 2,048 tokens, temperature 0.7. With thinking on, "hello" took 2m15s on qwen3:4b.
+- If the project has documents, `selectPassages()` picks passages and appends `DOCUMENT_PROMPT` plus the passages to the system prompt (§7.6).
+- The conversation is passed via `conversationMessages(history, newMessage)` and `run(CONVERSATION_INPUT, { state })` (trap T4).
+
+### 6.2 Website (`run-website-task.ts`)
+
+**Order of operations**
+1. Resolve the provider config. The API key is read outside any "step", so it is never serialised.
+2. Pick the prompt size. The long `WEBSITE_BUILD_PROMPT` (~3.3k tokens) is replaced by `..._COMPACT` (~360 tokens) when the provider is local **or** `AGENT_MAX_TOKENS ≤ 4096`.
+3. **Spec detection** (§7.5), on the current message *or* the project's first message. Spec mode turns off the taste brief, scaffold, design pass, critique, component tools and harvest.
+4. Attach component tools: 21st.dev and Componentry (§7.3), and component memory if it is non-empty.
+5. Create the sandbox and **record `liveSandboxUrl` immediately**, so the preview shows the build in progress.
+6. Load the previous 5 messages.
+7. **Carry previous files:** write `liveFiles` back into the sandbox, because creating a sandbox resets `app/` to the template.
+8. `isFollowUp` = a Fragment exists **and** files were carried over. A follow-up skips plan, scaffold and design (unless the taste changed) and is told to make the smallest change.
+9. Stage attachments: copy `.uploads/*` into the sandbox's `public/uploads/` and rewrite the URLs in the prompt and history.
+10. **Taste:** resolve or reuse the Design Direction (cached on `Project.designDirection`, keyed by `designDirectionHash`). Run the asset scout on a fresh build or after a taste change.
+11. Build the initial conversation: history, then a sandbox/asset note, then **the request last**.
+12. Run the network (router below), within the `AGENT_MAX_ITER` turn budget.
+13. On a provider error, save a readable ERROR message and return `{ok:false,status}`. `index.ts` may then retry with the next key.
+14. If stopped, save a CANCELLED message. The files stay in place.
+15. **Visual Critique Loop** (§7.2): runs outside the network, only when the run is not in spec mode, is not a plain follow-up, and has a brief.
+16. Title and reply generators (utility model, 1,024 tokens each). If either fails, a fallback text is used.
+17. **Final verification gate** (`runVerification()`, rerun server-side).
+18. `isError` = no `<task_summary>` **or** 0 files **or** the final check failed.
+19. On success and not spec mode, harvest components (§7.3).
+20. Save the Message. On success it gets a Fragment (files, sandboxUrl, assetManifest).
+
+**Router**, around `run-website-task.ts:1316`:
+```ts
+if (isCancelled(projectId)) return;
+if (ENABLE_PLAN_PASS && !specMode && !isFollowUp && !data.plan && planTries < 2) return planningAgent;
+if (!specMode && !isFollowUp && !data.scaffoldDone && scaffoldTries < 3)        return scaffoldAgent;
+if (!data.codingDone)                                                           return codeAgent;
+if (data.buildPassed !== true) return qaTries < 6 ? qaAgent : codeAgent;
+if (ENABLE_DESIGN_PASS && !specMode && (!isFollowUp || tasteChanged) && !data.designDone) return designAgent;
+return; // done
+```
+
+**Agents**
+
+| Agent | Model role / temp | Tools | Done when |
+|---|---|---|---|
+| `planning-agent` | reasoning / 0.3 | terminal, readFile (kept so reused tool calls don't 400) | any text, which sets `plan` |
+| `scaffold-agent` | coding / 0.2 | createOrUpdateFiles, readFile, component tools | `<scaffold_ready>` |
+| `code-agent` | coding / 0.1 | terminal, createOrUpdateFiles, readFile, verifyApp, component tools | `<task_summary>` |
+| `qa-agent` | coding / 0.1 | terminal, createOrUpdateFiles, readFile, verifyApp | `buildPassed` (prints `<checks_passed>`) |
+| `design-agent` | reasoning / 0.6 | above + `critiqueDesign` + component tools | `<design_approved>` |
+
+Four more LLM roles run outside the network and cost no network turns: the taste refinement (one-shot, 30 s timeout), `visual-refinement-agent`, `fragment-title-generator` and `response-generator`.
+
+**Tools**
+- `createOrUpdateFiles({path, content})` writes **one file per call**. Batched files broke JSON serialisation.
+  - It rejects uncompilable content (`checkFileContent`) and re-adds `import "./globals.css"` to the root layout.
+  - It records the file to `liveFiles` and reports **missing local imports**, giving the exact path to create.
+- `readFile({files: string[]})`, `terminal({command})`, and `verifyApp({})`.
+
+**`runVerification()`**: one function, used by both `verifyApp` and the final gate.
+1. `npx tsc --noEmit`, output truncated to 6,000 characters.
+2. Find routes with `find app -name page.tsx`, skipping dynamic segments, then `curl` each one. Anything other than 200 counts as broken.
+3. The root layout must still import `./globals.css`.
+4. `app/page.tsx` must exist and must not be the starter page (it must not contain "Get started by editing").
+5. If 1–4 pass:
+   - In spec mode, run **spec coverage**.
+   - Run a **real-browser runtime check**: `findRuntimeErrors`, waiting 2.5 s after load (6 s in spec mode). Thrown page errors fail the check. Console errors are only reported.
+6. On route failures, the tail of the dev-server log is appended, because that is where the actual compile error is.
+7. The tool also appends the file inventory. With fewer than 3 files it tells the agent to split the UI into components.
+
+### 6.3 Repo (`run-task.ts` + `inngest/repo-workspace.ts`)
+- **Workspace setup:**
+  - It needs `Project.repoUrl`.
+  - Clone with `git clone --depth 50` into `.workspaces/<projectId>/`.
+  - The working branch is `pixe/<first 8 chars of projectId>`, cut from `baseBranch` (default `main`).
+  - The clone **persists across messages**, so each follow-up builds on the last change.
+- **Baseline:** before editing, the repo's own checks are run and stored in `pixe-baseline.json`, so failures that were already there are not blamed on the change.
+- **Check commands it detects:** `npm test` (unless the script is "no test specified"), `npm run lint`, `npm run typecheck`; `npm run build` if there are none of those; `pytest -q` if Python markers exist.
+- **Tools:** `listFiles`, `searchRepo`, `readFiles`, `editFile`, `writeFile`, `runCommand`, `runChecks`, `verifyIntegration`.
+- **Agents and router:**
+  - `explore-agent` → `<findings>` (2 tries).
+  - `plan-agent` → `<plan>` (2 tries). After its tries, a phase accepts raw output longer than 40 characters.
+  - `edit-agent` → `<task_summary>` (14 tries). It is also re-selected while checks fail, or while nothing has changed yet (no edit and no git op).
+  - `integration-agent` runs until the `verifyIntegration` tool passes (8 tries). Its `<integration_approved>` tag is advisory only.
+  - The turn budget is `AGENT_MAX_ITER`.
+- **`runIntegrationChecks`** answers "can this branch actually be merged?":
+  1. Half-finished operations (`MERGE_HEAD`, `REBASE_HEAD`, `CHERRY_PICK_HEAD`).
+  2. Unmerged index entries.
+  3. Conflict markers in text files.
+  4. `git merge-tree --write-tree --name-only <ours> FETCH_HEAD` (exit 1 means conflicts).
+  5. The repo's checks, compared against the baseline.
+  - `mergeUntested` is reported honestly when the base branch can't be fetched.
+- **Finish:**
+  1. Collect the diff and changed files, then re-run the integration check server-side.
+  2. Commit **only on success**.
+  3. Push every branch the run is responsible for: the checked-out branch if it is committed or ahead of base, plus any branches created with `git branch x`.
+  4. Pushes use `GIT_ASKPASS`, so the token never appears in argv or `.git/config`. Nothing is pushed to the base branch, and nothing is force-pushed.
+  5. The reply includes a compare URL.
+- A command failing with **"already exists"** counts as satisfied (trap T10).
+
+---
+
+## 7. Subsystems
+
+### 7.1 Taste Engine (`src/lib/taste/`, `src/agent/taste-agent.ts`, `docs/taste-engine.md`)
+```
+TasteInput (styleKeys, blend, 4 sliders 0–100, free text, industry, audience)
+  → resolveDesignDirection()   pure, total, cannot fail          (resolve.ts)
+  → buildDesignSystem()        type scale, spacing, radius, …     (design-system.ts)
+  → composeDesignBrief()       ≤ 3,200 chars of prompt text       (prompt-compose.ts)
+```
+- **7 styles:** `cinematic` (the default), `editorial`, `swiss`, `brutalist`, `luxury`, `organic`, `futuristic`.
+- **Anti-patterns:** 9 `GLOBAL_ANTI_PATTERNS`, combined with each style's `avoid` list.
+- **7 cliché detectors** (`anti-cliche.ts`): `GRADIENT_PURPLE`, `EXCESSIVE_ROUNDED`, `REPEATED_THREE_COL_GRID`, `CENTERED_EVERYTHING`, `PLACEHOLDER_COPY`, `WEAK_HERO_HIERARCHY`, `SHADOW_EVERYWHERE`.
+- **No style picker in the UI.** A one-shot LLM call (`TASTE_PROMPT`, 30 s timeout) chooses the style keys from the prompt and refines colour, type and imagery. It also writes an **asset plan** with search queries. On any failure it falls back to the deterministic default.
+  - Explicit `styleKeys`/`blend` in `Project.tasteInput` are respected, but only the tRPC `projects.updateTaste` sets them. No UI calls it.
+- **`signatureComponents` + `motionSpec`** come from the **dominant style only**. They are the fields that change what gets built: named, buildable patterns rather than descriptions of a feeling.
+- **Inject, don't offer:**
+  - 7 of the 8 retrieval functions (`retrieval.ts`) are injected into prompts.
+  - Only `critique_design` is a tool (`critiqueDesign`, on `design-agent`).
+  - Component sources and memory are tools because they depend on the query.
+
+### 7.2 Visual Critique Loop (`src/agent/visual-critique-loop.ts`)
+1. **Pick a vision model** (`resolveVisionModelDetailed`, `model-capabilities.ts`), in this order:
+   1. An explicit `visionModel` (Settings, or env when the providers match).
+   2. The provider catalogue: OpenRouter `/models` → `input_modalities`, cached for 30 min.
+   3. A name regex.
+   - If none is found, the loop is skipped and the activity log says why.
+2. Take a Playwright screenshot at 1440×900. The browser is bundled Chromium, falling back to Edge, then Chrome.
+3. Run the cliché detectors, then send the vision call (raw `fetch`, OpenAI-compatible or Anthropic). It must return strict JSON: `{verdict, issues:[{description, fix, severity}]}`.
+   - Parsing is lenient: the verdict is derived from the issues when it isn't usable.
+   - Timeout 120 s, 3,072 tokens, 2 attempts.
+4. If the verdict is `ship` or there are no issues, it's approved.
+5. Otherwise `visual-refinement-agent` (coding model, at most `VISUAL_REFINEMENT_MAX_ITER` iterations) applies up to 5 issues, then the build is re-verified.
+6. Rounds: 0–3, default 2.
+7. Every round is persisted to `CritiqueRound`, with the PNG saved in `.critiques/`. It is recorded **before** refinement, and its outcome is `approved | applied | reverted | failed`.
+8. The UI shows rounds in a strip under the preview.
+9. See §14 for an issue with the "reverted" path.
+
+### 7.3 Component sources and component memory
+- **Sources** (`component-source.ts`):
+  - **21st.dev:** only 3 hand-wrapped read-only tools (`search21stComponents`, `get21stComponent`, `search21stLogo`), and only when `TWENTYFIRST_API_KEY` is set. Its full MCP server is deliberately **not** attached, because it exposes delete/edit tools on the key owner's account.
+  - **Componentry:** a public shadcn registry (`searchComponentry`, `getComponentryComponent`), always on.
+  - The prompt only mentions tools that are actually attached.
+- **Memory** (`component-memory.ts`, `component-memory-tools.ts`):
+  - **Harvest:** after a *verified*, non-spec build, collect `app/components/*.tsx` files that are 200–8,000 characters and have a capitalised export.
+  - **Classification:** 12 kinds (hero, bento, spotlight, marquee, counter, faq, nav, footer, pricing, testimonial, cta, other), using **ordered** regex signals.
+  - **Dedupe:** by SHA-1 per user (`@@unique([userId, sourceHash])`).
+  - **Retrieval score:** kind +10, name +6, summary +2, source +1, +0.5 per reuse (up to 3), pinned +5. A score of 0 is never returned.
+  - **`findSavedComponent`** is attached **only when the memory is non-empty**.
+  - **Gallery** at `/components`: filter, view source, pin, delete.
+
+### 7.4 Asset Scout (`src/agent/asset-scout.ts`, `src/lib/taste/asset-scout.ts`)
+- Works per role in the taste asset plan, up to `MAX_SCOUTED_ASSETS` (6).
+- Searches **Unsplash** if `UNSPLASH_ACCESS_KEY` is set (it isn't). Otherwise it uses **Openverse** (no key, prefers photographs, records the license).
+- Images are run through `sharp`, saved as 1600 px wide WebP to `public/assets/<id>.webp`, and listed in `Fragment.assetManifest`. Attribution goes into the export README.
+- Each image fails on its own without affecting the others. With no photos, the prompt falls back to `picsum` seed URLs.
+
+### 7.5 Spec mode (`src/lib/spec-detect.ts`)
+- A prompt counts as a spec when it is **≥ 1,500 characters and has ≥ 3 of 6 signals**:
+  - written-out CSS rules (≥ 5)
+  - `@keyframes`/`@media`/`@font-face`
+  - ≥ 5 markup tags
+  - media asset URLs or file names
+  - "exact / do not substitute / acceptance criteria" wording
+  - DOM/React API names (`querySelector`, `useEffect`, …)
+- In spec mode the request is implemented literally: there is no brief, scaffold, design pass, critique, component substitution or harvest.
+- Verification adds **spec coverage**: the asset URLs and file names, element `id`s and `@keyframes` names from the spec must appear in the written files.
+
+### 7.6 Document retrieval (`src/lib/documents.ts`, `POST /api/documents`)
+- **Upload and extraction:** files up to 25 MB, parsed with `unpdf` (PDF, per page), `mammoth` (DOCX), or as plain text. Stored in `Document.text` and `chunks` (JSON).
+- **Chunking:** structure-aware, 1,100 characters with 180 overlap. It detects headings and table rows and splits at section boundaries.
+- **Scoring:** BM25 with k1 = 1.5 and b = 0.75. Headings are indexed twice.
+- **Context budget:** 12,000 characters.
+- **`splitQuestions()`:** a message with several questions is retrieved per question.
+- **`isOverviewQuestion()`:** strips meta words ("summarise", "topics") and checks whether any content words remain. If none do, it returns a spread across the whole document.
+- **Spread fallback:** an attached document is **never** left unused, even when nothing matches lexically.
+
+### 7.7 Sandbox (`src/inngest/sandbox.ts`)
+- **Interface:** `PixeSandbox` = `{ sandboxId, internalPort, files{write, writeBinary, read}, commands.run, getHost, setTimeout }`. Agents write against `/home/user`, which the local provider remaps.
+- **Local workspaces:**
+  - The template lives in `.local-sandbox/template` (create-next-app + shadcn).
+  - Each project gets its own workspace at `.local-sandbox/projects/<slug>/`, with `node_modules` junctioned to the template's.
+- **Ports:**
+  - Assigned from 3100 (up to +100) and persisted in `ports.json`, **keyed by slug**.
+  - Ports must never move, because preview URLs are stored in the DB.
+- **Live previews:**
+  - `MAX_LIVE_PREVIEWS` (3) dev servers run at once, with LRU reaping.
+  - A workspace is **never reaped mid-build**. The "is it building?" probe is injected via `setBuildActivityProbe`, which avoids a circular import.
+- **Self-healing:**
+  - `healStylesheetPackages` installs packages that `globals.css` imports, plus framer-motion, tailwind-merge, clsx and lucide-react.
+  - `healSharedLib` restores `lib/utils.ts` (`cn()`).
+  - `resetAppDir` overwrites files in place and never deletes a watched file (trap T2).
+  - `ensureServer(pristine)` restarts a wedged server.
+- **Reopening an old project:** `projects.restorePreview` → `ensurePreviewServer` / `restoreProjectFiles`.
+- **E2B:** template `pixe-nextjs-test-912`, port 3000.
+
+### 7.8 Providers, models, keys, throttle
+- **Providers** (`providers.ts`): `ollama`, `openrouter`, `openai`, `foundry`, `anthropic` (native adapter) and `custom` (any OpenAI-compatible endpoint).
+- **Roles:** `reasoning`, `coding`, `utility`, plus an optional `vision`.
+- **Resolution order:** Settings row → env → provider defaults.
+  - **Env model, base-URL and vision values are only used when the selected provider equals `MODEL_PROVIDER`.** Otherwise an Ollama id would be sent to OpenRouter.
+- **`model.ts`:**
+  - A comma-separated model list becomes OpenRouter's `models` fallback chain. Other providers use the first id.
+  - "Thinking" families (qwen3, deepseek-r1, gpt-oss, magistral, nemotron) get at least 3,072 tokens.
+  - Every call is capped at `AGENT_MAX_TOKENS`.
+  - `max_completion_tokens` is used for `api.openai.com`, and temperature is omitted for OpenAI `o*`/`gpt-5`.
+  - Thinking stays **on** for tool-calling agents: qwen3 with thinking off emits no tool calls.
+- **Key pool** (`key-pool.ts`):
+  - Keys can be separated by newlines or commas.
+  - Cooldowns, held in memory: 429 → 10 min, 402 → 12 h, 401/403 → 24 h, anything else → 5 min.
+  - Keys are logged by their last 4 characters only.
+- **Throttle** (`provider-throttle.ts`):
+  - Wraps global `fetch`, but only for `/chat/completions`, `/v1/messages` and `/api/chat` on **non-local** providers.
+  - Minimum spacing between calls is `PROVIDER_MIN_INTERVAL_MS`.
+  - Retries 429 with backoff (up to 4 times, 60 s max), and can tell a short-window 429 from a daily cap.
+  - **Shrinks `max_tokens`** when a 402 says "can only afford N".
+  - Drops or renames a parameter the provider rejected, then retries.
+  - Reports retries to the right project via AsyncLocalStorage (`withRunContext`).
+- **Settings "Test" button:** makes a real completion **and** a real tool call, sampled several times, because small models only call tools intermittently.
+
+### 7.9 Run state, progress, cancel, resume (`src/lib/run-context.ts`)
+- **Live columns on `Project`:**
+  - `liveFiles`: path → contents for the current run (the Files tab).
+  - `liveProgress`: `{turn, max, startedAt}`.
+  - `liveSandboxUrl`.
+- **`ActivityEvent`:** an append-only feed, with consecutive duplicates collapsed. The client polls it. `liveFiles` is polled every 1.5 s and critique rounds every 3 s.
+- **Cancel:** an in-memory `Set` on `globalThis`, checked by the router every turn and between key retries. It produces a `CANCELLED` message.
+- **Run-active set:** `messages.create` and `projects.resume` refuse with CONFLICT while a run is active. After a server restart, this is also how stale `liveProgress` is detected.
+- **Resume:** sends the latest user message again. The runners pick up what is already on disk.
+
+### 7.10 Export and deploy
+- **Download:** `GET /api/projects/[id]/download` returns a zip built by `collectProjectFiles()`. That one code path is also used for deploy, and it gathers:
+  - the template, the written files, and the whole `app/` tree
+  - referenced public files
+  - `package.json` plus `missingDependencies()`
+  - a README with photo attribution
+  - `.env*` files are excluded.
+- **Deploy:** `projects.deploy` deploys to **Vercel only**.
+  - Files are uploaded by SHA-1 to `/v2/files`, one after another on purpose, then `POST /v13/deployments`.
+  - The token comes from Settings or `VERCEL_TOKEN`.
+
+### 7.11 Attachments and connectors
+- **Image uploads:**
+  - `POST /api/uploads` accepts PNG, JPEG, WebP, GIF or SVG up to 8 MB and stores it as `.uploads/<uuid>.<ext>`.
+  - `GET /api/uploads/[name]` checks the name against a strict regex and serves SVG with a restrictive CSP.
+  - In website mode, `stageAttachments()` copies each one into the site.
+- **Web-page connector:**
+  - `POST /api/connectors/fetch` accepts only public http(s) URLs (`assertPublicUrl`, re-checked on each of up to 3 redirects).
+  - Responses are capped at 2 MB, must be HTML or text, and are returned as at most 20,000 characters of text.
+- **Speech-to-text:** the composer has a hook for it (`use-speech-to-text.ts`, browser SpeechRecognition).
+
+---
+
+### 7.12 Fix-and-verify engine (`src/lib/verification/`, `src/lib/repair/`, `src/agent/quality-pipeline.ts`)
+- **Structured results.** Every check is a typed `CheckResult` (`id`, `category`, `status`, `severity`, `message`, `route`/`file`, `evidence`, `repairable`, `durationMs`, `skippedReason`).
+  - Statuses: `passed` | `failed` (the app's fault) | `error` (the check could not run) | `skipped` (with a reason).
+  - Severities: `blocking` | `warning` | `info`.
+  - Report outcome: `failed` if a blocking check failed; `incomplete` if a blocking check could not run or was skipped; `verified_with_warnings`; `verified`. An empty run is never `verified`.
+- **Modes** (`run.ts`):
+  - `quick` is what the build agents' `verifyApp` calls: page invariants, `tsc`, local imports, app-spec consistency, server, every route, and a browser load of each route (runtime errors, console errors, failed requests).
+  - `targeted` re-runs the failing checks plus that regression subset.
+  - `full` adds dependency, config and env checks, links, a generic form smoke test, axe accessibility, a screenshot, an isolated `next build` (in `.local-sandbox/verify/`, never in the live workspace) and spec-derived acceptance tests.
+- **Classification** (`classify.ts`) is deterministic: `tsc` lines, dev-server and build logs, and browser evidence become findings (`invalid-import`, `missing-dependency`, `runtime-exception`, `bundle-failure`, `missing-asset`, `broken-link`, `auth`, `database`, …). A model never decides what was observed.
+- **Repair loop** (`engine.ts`, `policy.ts`):
+  - Each attempt: snapshot → fix → targeted re-check → keep only if strictly better with nothing new broken (`compareChecks`) → otherwise roll back exactly the files the attempt touched.
+  - "Nothing new broken" includes new type errors inside a type check that was already failing (compared by file and message, not line). `tsc` reports every error on every run, so a new one was introduced, not revealed. Before this, an e2e repair that fixed two routes and added TS2488/TS2693 was kept.
+  - Rollback refuses on conflict: a file changed since the attempt, or a newer run took the workspace.
+  - Order: deterministic fixes first (stylesheet import, undocumented env, undeclared installed package - never an install), then the repair agent (`src/agent/repair-agent.ts`) with the evidence verbatim.
+  - The agent is also told what is there: for an unresolvable import, the engine lists the directory it reached into (`importLookupDirs`, `workspaceContext`) - "components/ui holds label.tsx" - and the instructions say paths are relative to the project. A small model given only "Cannot find module '@/components/ui/labels'" went looking under `/workspace`.
+  - Stops on rules: verified, nothing actionable, attempts (`REPAIR_MAX_ATTEMPTS`, 3), two fruitless attempts in a row, timeout, cancel, conflict.
+- **Persistence:** `QualityRun` (report JSON, versioned, evidence truncated) and `RepairAttempt` rows. The final state becomes a checkpoint, marked known-good when it passed.
+- **Visual critique** is folded in as an `info` check (`visual-review`): it says whether it ran and why not, and never blocks. It now rolls back on disk, not only in memory.
+
+### 7.13 Checkpoints and version history (`src/lib/checkpoints.ts`)
+- Manifests (path → sha256) live in `Checkpoint` rows. Contents are immutable, content-addressed blobs in `.checkpoints/blobs/`, verified against their hash on read.
+- `planRollback` touches only what an attempt wrote, and refuses if a file changed since. `planRestore` deletes only files Pixe wrote (live files plus repair-touched files); the user's own files are kept and reported. `app/layout.tsx`, `app/page.tsx` and `app/globals.css` are never deleted (T2).
+- **Restore** (`quality.restore`):
+  - Refuses while a run is active.
+  - Checkpoints the current state first, so a restore is undoable.
+  - Bumps `Project.generation`, which marks the last verification stale until it is re-run.
+  - Re-syncs `liveFiles`, so the next run does not undo the restore.
+
+### 7.14 App spec and backend builder (`src/lib/app-spec/`, `src/lib/fullstack/`, `src/agent/backend-builder.ts`)
+- **The spec** (`schema.ts`, zod, versioned): entities and fields, operations, pages, auth (`none` | `local-credentials`), per-user ownership, integrations, env vars, acceptance criteria. It is stored on `Project.appSpec` and shown and edited in the Spec tab.
+- **Where it comes from:**
+  - `derive.ts` derives it deterministically from the request. It needs both a recognisable record (library: customers, tasks, contacts, products, notes, employees, or a generic "manage my X") and data intent. Landing pages and portfolios get no spec.
+  - The planner may emit `<app_spec>` (prompt: `APP_SPEC_INSTRUCTIONS`). If it validates, it is merged; otherwise it is ignored.
+  - After a build, `syncSpecWithCode` learns columns an agent added. The spec consistency checks (`spec:*`) catch an entity, API or page the code lost.
+- **Generated before the agents run** (`codegen*.ts`), against the conventions in `conventions.ts`, which the acceptance tests share:
+  - Prisma schema (`prisma-client` generator, output `lib/generated/prisma`, SQLite) and `lib/db.ts` (resolves a relative `file:` URL against `prisma/`).
+  - zod validation and validated, owner-scoped API routes (`app/api/<plural>`, `[id]`).
+  - List/new/detail pages with loading, empty, error and success states, labelled fields and `data-testid` rows.
+  - When auth is required: scrypt passwords, an HMAC-signed session cookie (`SESSION_SECRET`), and a `middleware.ts` gate with server-side checks in every handler. `ADMIN_EMAILS` grants admin.
+  - For REST integrations: one server-only `lib/integrations/http.ts`. It allows https only, refuses private/loopback/link-local addresses (loopback only with `INTEGRATIONS_ALLOW_LOCAL=true`, for mocks), re-checks redirects, and applies a timeout, a size cap, idempotent-only retries and secret redaction. Plus one route per spec operation (never a generic proxy) and `tests/mock-upstream.mjs`.
+  - `.env.example`, `package.json` scripts (`postinstall: prisma generate`, `test: node --test tests/api.test.mjs` - a bare directory argument fails on Node 24) and `tests/api.test.mjs`.
+- The preview gets its own `.env` (a random `SESSION_SECRET`); it is never exported.
+- Prisma 6.19.0 was added to `.local-sandbox/template` (shared by every workspace through the junction).
+
+### 7.15 Run records, interruption recovery, generations (`src/lib/run-records.ts`)
+- `Run` rows hold kind, status, current stage and a bounded step history. `recordingSteps()` replaced the pass-through `step.run` stub in both runners.
+- `recoverInterruptedRuns` is called on `projects.getOne` and `quality.latest`. It turns a `running` row no live process owns into `interrupted`, with an activity entry, a `CANCELLED` message (so Resume appears) and cleared `liveProgress`.
+- `Project.generation` is bumped by every writer (website, repo, repair, restore). A rollback or restore records the generation it started under and refuses once a newer one exists.
+
+### 7.16 Capability policy and local-only mode (`src/lib/model-policy.ts`)
+- `assessModel`/`assessRole`/`assessForMode` ask the provider before a run:
+  - Ollama `/api/show`: installed, `capabilities` (tools, vision), and `num_ctx`. Below 8,192 is refused, because of T8.
+  - OpenRouter's catalogue: listed, `tools` in `supported_parameters`, image input, `context_length`.
+  - Others are `assumed`.
+- `runProjectTask` refuses a run with one message carrying the reason and remedy when the answer is definitive. Failures are not cached.
+- `Settings.localOnly` refuses any non-local provider (a custom endpoint on localhost counts as local) and skips 21st.dev, Componentry, Openverse and Unsplash. It never switches provider.
+- The Settings page shows a local-only switch and a per-role capability check.
+
+### 7.17 Export gate and export check (`src/lib/export-gate.ts`, `src/lib/export-check.ts`)
+- **Gate**, enforced in `GET /api/projects/[id]/download` (`?accept=`) and `projects.deploy` (`acknowledge`):
+  - `verified` exports directly.
+  - `verified_with_warnings` needs `warnings`.
+  - `failed`, `incomplete`, never verified, or stale (generation moved on) needs `blocking`.
+  - The archive carries `VERIFICATION.md`.
+- **Archive:** ships `.env.example`, never `.env*`, `*.db`, `lib/generated/`, `dev-server.log` or `.pixe-built` (`NEVER_EXPORT`). The README has real setup steps for full-stack apps.
+- **Export check** ("Check export" in the Checks tab):
+  1. Writes the archive into `<os temp>/pixe-export-check/`, outside Pixe's tree (T22). A real install needs no junction, so T18 does not apply.
+  2. Runs `npm install` from the registry, `.env` from `.env.example` (test-only secret), `npx prisma db push`, `npm run build` and `npm start` on a free port. Commands run in the platform's own shell (cmd.exe on Windows), as the person downloading it would, not Git Bash (T24). The server is stopped by its process tree and by its port.
+  3. Tests every page, the app's own `npm test`, browser runtime checks and the acceptance tests against that server.
+  4. Records it as a `QualityRun` with trigger `export`.
+
+## 8. Data model (`prisma/schema.prisma`, SQLite, so no enums: strings)
+
+| Model | Purpose / key fields |
+|---|---|
+| `Project` | `name`, `userId`, `mode` (chat\|website\|repo, default chat), `repoUrl`, `baseBranch`, `liveFiles`, `liveProgress`, `liveSandboxUrl`, `tasteInput`, `designDirection`, `designDirectionHash` |
+| `Message` | `role` USER\|ASSISTANT, `type` RESULT\|ERROR\|**CANCELLED** (the schema comment omits CANCELLED), `content` |
+| `Fragment` | one per successful run (`messageId` unique): `title`, `files` Json, `diff`, `branch`, `commitSha`, `sandboxUrl`, `assetManifest`, `checksPassed`, `checksOutput` |
+| `ActivityEvent` | `phase`, `label`, `detail`: the progress feed |
+| `Document` | `name`, `kind`, `chars`, `text`, `chunks` (JSON) |
+| `SavedComponent` | per-user memory: `name`, `kind`, `summary`, `source`, `styleKey`, `deps`, `sourceHash`, `pinned`, `usedCount` |
+| `CritiqueRound` | `round`, `screenshot` (file in `.critiques/`), `verdict`, `issues` (JSON), `outcome` |
+| `Settings` | per user: `provider`, `baseUrl`, `apiKey` (legacy), `apiKeys` (pool), 3 role models, `visionModel`, `githubToken`, `vercelToken`. Tokens are **never returned to the client** |
+| `QualityRun` | one verification: `trigger` (build, follow-up, manual, repair, export), `status`, `outcome`, `generation`, versioned `report` JSON, counts, `stage` |
+| `RepairAttempt` | per attempt: `strategy`, `targets`, `plan`, `filesChanged`, before/after blocking counts, `outcome`, `rollbackReason`, checkpoint ids |
+| `Checkpoint` | `kind`, `label`, `manifest` (path → sha256), counts, `generation`; contents in `.checkpoints/blobs/` |
+| `Run` | persisted run: `kind`, `status` (running, completed, failed, cancelled, interrupted), `stage`, `steps` JSON, `generation` |
+| `Usage` | **dead** (from removed billing) |
+
+New columns: `Project.appSpec`, `Project.generation`, `Project.knownGoodCheckpointId`, `Settings.localOnly`. Applied with `prisma db push` after backing up `dev.db`; verified on the existing DB (data intact) and on a fresh one.
+
+Change the schema with `npx prisma db push --skip-generate && npx prisma generate`.
+
+---
+
+## 9. API surface
+
+**tRPC** (`src/trpc/routers/_app.ts`, all `protectedProcedure` unless noted):
+- `projects`: getOne, getMany, create (`mode`, `repoUrl`, `baseBranch`, `deferRun`), rename, remove, liveFiles, activity, critiqueRounds, cancel, restorePreview, resume, deploy, updateTaste, getTaste
+- `messages`: getMany, create (starts a run)
+- `settings`: get (secrets are redacted to booleans and counts), test, update (an omitted field keeps the stored value; `""` clears it)
+- `components`: list, source, setPinned, remove
+- `taste`: listStyles (`baseProcedure`, public)
+- `quality`:
+  - latest, runs, checkpoints, diff, spec: reads. Owner-checked; recover interrupted runs.
+  - start (`verify` | `repair` | `export-check`, refused while a run is active), restore, updateSpec (server-validated).
+- `settings.capabilities`: per-role capability assessment. `settings.update` also takes `localOnly`.
+
+**REST routes** (`src/app/api/`): `trpc/[trpc]`, `uploads` (POST, **now auth + size check**), `uploads/[name]` (GET), `documents` (POST, auth + ownership), `critiques/[name]` (GET, auth + ownership), `quality/[name]` (GET, auth + ownership, verification screenshots), `projects/[projectId]/download` (GET, auth + ownership + **verification gate**), `connectors/fetch` (POST, **now auth + size check**).
+
+**Pages:**
+- `/`: the landing page, with an intro splash, a shader hero, and a composer with a mode row, attachments and history.
+- `/projects/[projectId]`: the chat sidebar plus the preview, files and critique panels.
+- `/settings`, `/components`, `/sign-in`, `/sign-up`.
+
+---
+
+## 10. Configuration reference
+
+| Variable | Code default | `.env` now | Notes |
+|---|---|---|---|
+| `DATABASE_URL` | — | `file:D:/pixe/prisma/dev.db` | ⚠ must be **absolute**, or the CLI and the runtime use different DBs |
+| `MODEL_PROVIDER` | `ollama` | `ollama` | which provider the env model values describe |
+| `REASONING_MODEL` / `CODING_MODEL` / `UTILITY_MODEL` | provider default | `pixe-qwen3:4b` | must support tool calling |
+| `VISION_MODEL` | auto-detect | `qwen2.5vl:7b` | only applied when the provider is ollama (see §7.8) |
+| `MODEL_BASE_URL` / `OLLAMA_BASE_URL` | provider default | unset | |
+| `OPENROUTER_API_KEY` / `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` | — | unset | used only when Settings has no keys |
+| `AGENT_MAX_ITER` | **website 12, repo 20** | 40 | network turn budget |
+| `AGENT_MAX_TOKENS` | 8192 | 8192 | per-call cap; ≤ 4096 switches to the compact website prompt |
+| `ENABLE_PLAN_PASS` | true | true | ⚠ breaks small local models (coder wrote 6 files without a planner, 0 with one). Set false on Ollama |
+| `ENABLE_DESIGN_PASS` | true | true | roughly doubles LLM calls |
+| `ENABLE_TASTE_ENGINE` | true | unset | gates only the LLM refinement; the deterministic path always runs |
+| `ENABLE_VISUAL_CRITIQUE` | true | unset | |
+| `VISUAL_CRITIQUE_ROUNDS` | 2 (clamped 0–3) | unset | |
+| `VISUAL_REFINEMENT_MAX_ITER` | 6 | unset | |
+| `VISION_TIMEOUT_MS` / `VISION_MAX_TOKENS` | 120000 / 3072 | unset | |
+| `PROVIDER_MIN_INTERVAL_MS` | **4500** | 250 | spacing for non-local providers; 4500 suits about 15 rpm |
+| `PROVIDER_MAX_RETRIES` | 4 | unset | |
+| `SANDBOX_PROVIDER` | ⚠ **`e2b`** | `local` | read at module load (trap T12) |
+| `SANDBOX_PORT` | 3100 | 3100 | base preview port |
+| `MAX_LIVE_PREVIEWS` | 3 | unset | |
+| `PIXE_BASH` | `C:/Program Files/Git/bin/bash.exe` | unset | |
+| `NEXT_PUBLIC_APP_URL` | — | `http://localhost:3001` | server-side tRPC calls |
+| `TWENTYFIRST_API_KEY` | — | set | enables the 21st.dev tools |
+| `UNSPLASH_ACCESS_KEY` | — | unset | Openverse is used instead |
+| `MAX_SCOUTED_ASSETS` | 6 | unset | |
+| `GITHUB_TOKEN` / `VERCEL_TOKEN` | — | unset | fallbacks for the per-user Settings tokens |
+| Clerk keys | — | commented out | keyless dev mode |
+| `INNGEST_DEV`, `FREE_CREDITS`, `PRO_CREDITS` | — | set | **dead**: read nowhere |
+| `ENABLE_REPAIR` | true | unset | the repair loop at the end of a build (verification always runs) |
+| `REPAIR_MAX_ATTEMPTS` / `REPAIR_TIMEOUT_MS` / `REPAIR_AGENT_MAX_ITER` | 3 / 20 min / 10 | unset | repair budget |
+| `OLLAMA_CONTEXT_LENGTH` | 4096 | unset | what the capability check assumes when a model has no `num_ctx` |
+| `PIXE_CHECKPOINT_DIR` | `.checkpoints` | unset | blob store location (tests use a temp dir) |
+| `E2E_AGENT` / `E2E_KEEP` | — | unset | end-to-end suite: run the model-driven repair step / keep the export directory |
+
+---
+
+## 11. Codebase conventions (match these)
+
+- **Comments explain *why*, usually by naming the failure that motivated the code.** This is the strongest convention in the repo, and the main reason it is navigable. When you fix something non-obvious, write down the failure.
+- **Feature slices:** `src/modules/<feature>/{server/procedures.ts, ui/}`. Register each router in `src/trpc/routers/_app.ts`.
+- **Writes are scoped by owner in the same statement:** `updateMany`/`deleteMany` with `where: { id, userId }`. There is no check-then-write.
+- **Secrets never reach the client.** Report `hasXToken` or a key count, never the value. Keys are never put inside a pipeline "step" result.
+- **Tool schemas always go through `toolParams()`.** Use `.nullable()`, never `.optional()` (trap T5).
+- **Quality features never fail a build:** try/catch, a warning in the log, a safe default, and a reason in the activity feed.
+- **Paths are validated before use:** `resolveLocalPath`, `resolveInRepo`, `workspaceSlug`, and strict filename regexes in the routes. Resolve the path, then check it stays inside its root.
+- **Runtime files go in dot-directories** (`.uploads/`, `.critiques/`), are served through an API route with a strict name regex, and are gitignored. Never put them in `public/`.
+- **Tests cover pure logic**, and they assert the property that matters, not the bound (trap T6).
+- **Commit messages** are plain-English outcomes ("Make a generated site actually load its stylesheet").
+
+---
+
+## 12. Traps (read before debugging)
+
+| # | Trap |
+|---|---|
+| T1 | **A feature can be implemented, logging, and never run.** "Never fail the build" hides outages. For example, the critique loop was dead for weeks because no model matched the vision regex. Check the activity log for its phase, and check its preconditions. |
+| T2 | **Never delete a file a dev server is watching.** Deleting `app/layout.tsx` under Turbopack makes every request 500, permanently, even after the file is back. Overwrite in place. |
+| T3 | **An unstyled site passes tsc + HTTP.** A layout that drops `import "./globals.css"` still compiles and serves 200. And a missing `tw-animate-css` makes Turbopack *panic* ("…leaves the filesystem root") instead of reporting a missing module. It is guarded at write time, at restore time, in verification, and by healing. |
+| T4 | **agent-kit orders conversations backwards** (`prompt.concat(history)`), so the model answers the *previous* message. Use `conversationMessages()` + `run(CONVERSATION_INPUT, {state})`. Test with **≥ 3 turns**. |
+| T5 | **OpenAI strict function calling forbids optional fields.** `toolParams()` throws on `.optional()` at construction time. |
+| T6 | **Bound tests pass on truncated output.** Assert `!brief.endsWith("…")`, not just `length ≤ BUDGET`. |
+| T7 | **Composed prompts can contradict themselves.** The anti-patterns once banned violet gradients while the default style's accent was violet. |
+| T8 | **Ollama silently truncates prompts to 4,096 tokens.** The tool instructions fall off and the agent writes nothing. Always create local models from a Modelfile with `num_ctx`, and check with `ollama ps`. |
+| T9 | **Strict parsing of small-model output throws away usable results.** For example, a verdict of `"cat"` arrived alongside good issues. Derive the field leniently, but still don't treat `{}` as approval. |
+| T10 | **"Already exists" means success.** Idempotent operations need their success-on-repeat path tested, and that path must still push. |
+| T11 | **Pre-existing failures get blamed on the agent.** Repo mode compares checks against a baseline. |
+| T12 | **Env loading order.** `sandbox.ts` reads `SANDBOX_PROVIDER` at import time, and its code default is `e2b`. ESM hoists imports above `dotenv.config()`, so scripts and tests must pass env **on the command line**. Vitest does **not** load `.env`, so DB tests need `DATABASE_URL` passed explicitly. |
+| T13 | **Prisma:** `db push`, not `migrate dev`. Never edit `src/generated/`. |
+| T14 | **qwen3 with `reasoning_effort:"none"`** stops emitting tool calls (0/3 vs 3/3). Budget tokens for thinking instead. |
+| T15 | **A stale `tsconfig.tsbuildinfo` can hide type errors.** Use `--incremental false` when in doubt. |
+| T16 | **The dev process itself:** batch-save patch scripts can discard earlier edits, and shell heredocs mangle escape sequences. Use a real edit tool. |
+| T17 | **Child processes inherit the parent's environment.** A generated app's `prisma db push --accept-data-loss` read Pixe's `DATABASE_URL` from the environment (it takes precedence over `.env`) and dropped Pixe's tables - caught by the e2e suite on its throwaway DB. Every spawn now uses `childEnv()`, which strips Pixe's database URL, keys and tokens. |
+| T18 | **webpack cannot resolve `node_modules` through a junction to another drive** ("Can't resolve './D:/...'"). Workspaces, build copies and export checks all live under `.local-sandbox/` on the template's drive. |
+| T19 | **Cold compiles are slow on this machine** - a fresh workspace took 76-316 s to compile its first page. Verification timeouts are sized for that (90 s per browser navigation, 10 min for `next build`). |
+| T20 | **A JSON-with-comments parser must know about strings.** tsconfig's `"@/*"` contains `/*`; a regex stripper reported valid config as broken. |
+| T21 | **`agent.run(input, { maxIter })` drops tool results between iterations** (agent-kit keeps only the model's output as history). The model never sees what a tool returned, and an OpenAI-compatible provider rejects the next request ("Provider returned error"). Multi-step single agents run through `runAgentToCompletion` (`src/agent/agent-loop.ts`), a one-agent network with a deterministic router. `agent-loop.test.ts` fails on the bare pattern. |
+| T23 | **Windows can run out of room to create processes** (`0xC0000142`, STATUS_DLL_INIT_FAILED, typically desktop-heap exhaustion after many console processes). Seen mid-e2e: every `bash` spawn failed for minutes. Three fixes:<br>- every spawn sets `windowsHide: true`;<br>- a process that failed to *start* is retried (`failedToStart`, `SPAWN_RETRY_DELAYS_MS`);<br>- a check whose command never ran reports `error`, never `passed`. Before this fix the type check read the empty output as clean.<br>A workspace listing that fails throws instead of returning an empty snapshot, because an empty "before" would make a rollback delete the project's files. |
+| T24 | **Under Git Bash, killing the shell does not kill what it started.** MSYS bash breaks the Windows parent chain (a forked shell reports a parent pid that no longer exists), so `taskkill /T` on the `bash.exe` launcher stops only its direct children. The export check left `next start` serving after every run. `src/lib/process-tree.ts` lists the whole tree before killing anything and also kills whatever listens on the server's port. The export check and the isolated build run in the native shell, where the links hold. Repo-mode commands still run under `bash -lc` and are stopped by tree walk only (`process-tree.test.ts` covers both shapes).<br>**The reverse danger is pid reuse.** Windows recycles pids fast, and an orphan keeps naming its dead parent's pid. A first version walked from a pid that had already exited and could match an unrelated orphan, such as a dev server whose terminal was closed. A Pixe dev server on this machine did stop during that session; the cause was not established. The walk now starts only from live processes, follows a link only when the child started after the parent, and does not use `taskkill /T`, whose own walk is unchecked. |
+| T22 | **Tools resolve upward into Pixe's own tree.** Anything run under `D:/pixe/...` (workspaces, build copies) finds Pixe's `eslint.config.mjs` and `node_modules` when walking up. That makes `next build` fail on Pixe's lint rules, and an undeclared package resolves when it would not in a download. The verification build uses `next build --no-lint` (a downloaded project has no ESLint setup), and the export check runs in the OS temp directory. |
+
+---
+
+## 13. Testing
+
+- **Unit and integration suite** (`npx vitest run`, which is `npm test`): 221 tests in 28 files. It covers:
+  - the earlier pure-logic tests (taste, spec-detect, routes, component memory, deploy, archive, model, capabilities, vision);
+  - verification aggregation, classification and JSONC parsing;
+  - checkpoints on disk, with a temp DB, including rollback and conflict refusal;
+  - the repair loop (applied, reverted, conflict, deterministic, generation takeover, incapable model);
+  - the capability policy and local-only rules;
+  - the export gate, run recovery and ownership through the real tRPC router (`guards.test.ts`);
+  - local-first dispatch with no cloud credentials (`dispatch.test.ts`);
+  - the scrubbed child environment, and stopping a server several processes deep (by pid through npm, by port under Git Bash);
+  - the generator: specs, merging, consistency, and **generated apps compiled with `tsc` against the real template**;
+  - the generated SSRF-guarded HTTP module against a local server;
+  - archive exclusions and setup docs, and the repo check mapping.
+- **Integration-test databases:** `src/test/helpers.ts` gives each one a fresh SQLite DB (`useTempDatabase`) and a directory-backed sandbox. Modules that touch Prisma are imported after it, because Vitest does not load `.env`.
+- **End-to-end** (`npx vitest run --config vitest.e2e.config.mts`, tens of minutes, needs the network for npm):
+  - `src/e2e/fullstack.e2e.test.ts` generates a customer manager with sign-in into a real workspace and runs the full verification.
+  - It then breaks it and repairs it deterministically, rolls back a deliberately bad repair, optionally runs the model-driven repair (`E2E_AGENT=1`), restores the known-good version, and runs the export check (clean `npm install`, build, start, `npm test`, browser acceptance).
+  - It uses its own DB under `.local-sandbox/e2e/`.
+  - **What the runs showed (2026-10-23):**
+    - Generation, full verification (57 checks), the deterministic stylesheet repair, rollback of a bad repair, restore and the export check pass. The export check (clean install, `prisma db push`, production build, start, 5 routes, the app's own 5 `node:test` tests, browser checks, all 9 acceptance flows) passed in runs 5 and 7.
+    - The model-driven repair, on free OpenRouter models (nemotron, qwen), has not fixed the broken import in any run. Run 5: no change, then a provider error. Run 7: it rewrote the form, fixed two routes and introduced type errors, and was kept under the old keep rule - the reason for the rule change above. The test accepts any honest, recorded outcome; it does not require the model to succeed.
+    - Run 8 (final, after the keep-rule change): 6/6. Every model attempt that added type errors was rolled back with the new reason ("It broke typescript (new: …)"), and the deliberately bad repair now names the error it introduced.
+    - Runs 7 and 8's re-verification before export each failed one step on a 45 s timeout on the dev server (`customers:create` at the redirect, `customers:update` at the fill), after the agent's broken versions had been recompiled and restored. The same flows passed against the production build in the export check. Run 8 overlapped a CPU-heavy game on the machine. `update` now gets the same single, labelled retry as the other side-effect-free steps; create does not, since it can fail after submitting. That retry has not been through an e2e run yet.
+    - Run 6 died mid-run ("Worker exited unexpectedly"), with no crash logged. Not explained.
+- **Harnesses excluded from the default run:**
+  - `src/lib/_build.test.ts` is a real-build harness with a hardcoded Clerk user id; it needs env on the command line (T12).
+  - `src/lib/_watch.test.ts` prints that build's progress.
+  - Both, and `*.e2e.test.ts`, are excluded by `vitest.config.mts`.
+- `vitest.config.mts` sets `css.postcss.plugins = []`. Without it, Vite trips over Tailwind v4's PostCSS config.
+
+---
+
+## 14. Known issues and loose ends
+
+**Fixed on 2026-10-23** (they were found while writing the first version of this file):
+- The critique "revert" was in memory only; it now restores on disk through a checkpoint (§7.12).
+- Issue selection now really takes the five most severe issues.
+- The website prompts named `readFiles`; they now name `readFile({ files: [...] })`.
+- `POST /api/uploads` and `POST /api/connectors/fetch` now require sign-in and bound the body size.
+- The stale schema comments are corrected.
+- `@modelcontextprotocol/sdk` is now declared in `package.json` (^1.21.1, the version agent-kit already installed).
+- The export check no longer leaves `next start` running after it finishes (T24).
+- `step.run` was a pass-through stub. It now records stages, and interrupted runs are detected (§7.15) - still not replay.
+
+**Still open:**
+1. **Taste editing has no UI.** `projects.updateTaste`/`getTaste` and `taste.listStyles` exist, but no component calls them.
+2. **The repair agent has not been shown to fix anything with the models available here** (free OpenRouter models; no local Ollama model installed). The deterministic repairs and the keep/rollback machinery are what is verified.
+3. **Code defaults disagree with `.env`:**
+   - `AGENT_MAX_ITER`: 12/20 in code against 40 in `.env`.
+   - `PROVIDER_MIN_INTERVAL_MS`: 4500 against 250.
+   - `SANDBOX_PROVIDER`: `e2b` against `local`.
+4. **A website run reads the owner's Settings row several times.** Harmless.
+5. **Repo mode's router re-selects `edit-agent` whenever `checksPassed === false`, ignoring `EDIT_ATTEMPT_LIMIT`.**
+6. **No local models are installed on this machine** (`ollama list` is empty as of 2026-10-22), so the local LLM path has only been exercised up to the capability preflight, which correctly refuses with the install command.
+7. **The project UI panels (Checks, History, Spec, the export dialogs, the Settings additions) have been type-checked and lint-checked, but not visually verified.** Every project page sits behind Clerk sign-in, which is not available to an automated session here.
+8. **The generic form smoke test can misjudge** a `noValidate` form that shows its errors without `role="alert"` or `aria-invalid`. It is warning-level only.
+9. **No quality evaluation exists:** no ablation, no baseline, no human rating. See `docs/PIXE-RESEARCH-CONTEXT.md` §17.
+
+**Dead code and housekeeping**
+- **Dead code:**
+  - the `inngest` package (never imported; only `@inngest/agent-kit` is used)
+  - `rate-limiter-flexible`
+  - the `Usage` model
+  - `INNGEST_DEV`, `FREE_CREDITS`, `PRO_CREDITS`
+  - `resolveVisionModel()` in `vision-client.ts`, superseded by `resolveVisionModelDetailed`
+- **Repo clutter:**
+  - `README.md` is still the create-next-app default.
+  - `_tmp_latest.mts` is an untracked debug script with a hardcoded DB path and a Clerk user id.
+  - `r.txt` is a saved OpenRouter 402 error body that includes an account user id.
+  - `.backup-prepivot/` holds pre-pivot `.bak` files.
+  - `.local-sandbox/app`, `.local-sandbox/workspace-owner` and the root-level `.local-sandbox/*.log` files are orphaned by the per-project workspace refactor.
+
+---
+
+## 15. Recipes
+
+- **Add a design style:**
+  - Add a `StyleDefinition` in `src/lib/taste/style-library.ts`, and **include `signatureComponents` + `motionSpec`**. Without them the style describes a feeling and produces an ordinary page.
+  - Add a pairing in `typography-pairings.ts`.
+  - Check it doesn't contradict `GLOBAL_ANTI_PATTERNS` (T7).
+  - Per-style `avoid` entries are hyphenated keys; the global ones are prose.
+  - `docs/taste-engine.md` has the full walkthrough.
+- **Add a cliché detector:** add a `code`, `description`, `severity` and regex in `anti-cliche.ts`, plus a test case. It is picked up automatically by the design prompt, `critiqueDesign` and the vision call.
+- **Add a provider:**
+  - Add it to `PROVIDERS` and `PROVIDER_INFO` in `providers.ts`.
+  - If it isn't OpenAI-compatible, add an adapter branch in `model.ts` and in `vision-client.ts`.
+  - If it publishes a capability catalogue, add it to `HAS_CATALOGUE` in `model-capabilities.ts`.
+- **Add a website agent:**
+  - Use `createAgent` in `run-website-task.ts`, add a state flag and a router branch, and add a prompt in `prompt-website.ts` plus a composer in `taste-prompt.ts`.
+  - First ask whether it could run **outside** the network, where it costs no turns.
+- **Add a tRPC procedure:** use a `protectedProcedure` with zod input, scope writes by `ctx.auth.userId` in the same statement, and register the router.
+- **Add a Prisma model:** edit the schema, then `npx prisma db push --skip-generate && npx prisma generate`.
+
+**Debugging**
+- **A build wrote no files:**
+  1. Check which provider and model are active. The Settings row wins over `.env`.
+  2. Check `ENABLE_PLAN_PASS` if the model is small or local.
+  3. Check `num_ctx` (T8).
+  4. Check whether the OpenRouter daily quota is used up.
+  5. Read the project's `ActivityEvent` rows.
+- **The preview is 500 or blank:** read `.local-sandbox/projects/<slug>/dev-server.log`, look for the T3 panic, and check the globals.css import. A server answering 500 forever is wedged (T2).
+- **The critique never runs:** the activity log says "Skipped the visual review" plus the reason. Check `CritiqueRound` rows.
+- **Chat replies are one turn behind:** T4.
+- **The provider rejects a tool:** T5.
+- **Which port is a project on:** `.local-sandbox/ports.json`, keyed by slug.
+- **Inspect the DB:**
+```bash
+npx prisma studio
+```
+
+---
+
+## 16. Other documents in the repo
+
+- `docs/PIXE-CONTEXT.md` (2026-10-17): the longer operational handoff. Its broad content is still right, but parts are stale:
+  - It says the asset scout needs Unsplash.
+  - It says the active model is `pixe-qwen3:4b`.
+  - It has 94 tests.
+  - It leaves out the browser runtime check, spec coverage and catalogue-based vision detection.
+- `docs/PIXE-RESEARCH-CONTEXT.md`: the academic framing (contributions, related work, failure taxonomy, evaluation plan). Use it when writing about the system.
+- `docs/taste-engine.md`: the Taste Engine's design doc and how-to guides.

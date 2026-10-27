@@ -12,6 +12,7 @@ import {
     FileTextIcon,
     LinkIcon,
     Loader2Icon,
+    MicIcon,
     PaperclipIcon,
     BookOpenIcon,
     XIcon,
@@ -19,7 +20,9 @@ import {
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 
 import { cn } from "@/lib/utils";
+import { MAX_PROMPT_CHARS } from "@/lib/limits";
 import { useTRPC } from "@/trpc/client";
+import { useSpeechToText } from "@/hooks/use-speech-to-text";
 import { Button } from "@/components/ui/button";
 import { Form, FormField } from "@/components/ui/form"
 import {
@@ -40,7 +43,7 @@ interface Props {
 const formSchema = z.object({
     value: z.string()
         .min(1, { message: "Value is required" })
-        .max(10000, { message: "Value is too long" }),
+        .max(MAX_PROMPT_CHARS, { message: "Value is too long" }),
 
 });
 
@@ -54,6 +57,11 @@ export const MessageForm = ({ projectId, mode, isRunning }: Props) => {
             value: "",
         }
     })
+
+    const speech = useSpeechToText({
+        onChange: (text) =>
+            form.setValue("value", text, { shouldValidate: true, shouldDirty: true }),
+    });
 
     const {
         attachments,
@@ -385,6 +393,23 @@ export const MessageForm = ({ projectId, mode, isRunning }: Props) => {
                                 onChange={(e) => pickFiles(e.target.files)}
                             />
                         </div>
+
+                        {speech.supported && (
+                            <button
+                                type="button"
+                                aria-label={speech.listening ? "Stop voice input" : "Speak your prompt"}
+                                aria-pressed={speech.listening}
+                                title={speech.listening ? "Stop voice input" : "Speak your prompt"}
+                                disabled={isPending}
+                                onClick={() => speech.toggle(form.getValues("value"))}
+                                className={cn(
+                                    "grid size-7 place-items-center rounded-lg border text-muted-foreground transition-colors hover:text-foreground disabled:opacity-50",
+                                    speech.listening && "border-primary text-primary animate-pulse",
+                                )}
+                            >
+                                <MicIcon className="size-3.5" />
+                            </button>
+                        )}
 
                         <div className="text-[10px] text-muted-foreground font-mono">
                             <kbd className="ml-auto pointer-events-none inline-flex h-5 select-none items-center gap-1 rounded border bg-muted px-1.5 font-mono text-[10px] font-medium text-muted-foreground">

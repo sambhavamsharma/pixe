@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { useClerk, SignedIn } from "@clerk/nextjs";
@@ -8,7 +9,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import TextareaAutosize from "react-textarea-autosize";
 
 import { useTRPC } from "@/trpc/client";
-import { SettingsDialog } from "@/modules/settings/ui/settings-dialog";
+import { useSpeechToText } from "@/hooks/use-speech-to-text";
 import {
   useAttachments,
   withAttachments,
@@ -56,6 +57,20 @@ export const HeroComposer = () => {
   const [mode, setMode] = useState<Mode>("chat");
   const [value, setValue] = useState("");
   const [repoUrl, setRepoUrl] = useState("");
+
+  const speech = useSpeechToText({ onChange: setValue });
+
+  /*
+   * This page is prerendered with no session cookie, so the server cannot
+   * resolve <SignedIn> either way and emits nothing here. Rendering it
+   * immediately on the client - which does know the session - made that
+   * first client pass disagree with the server's empty output, and React
+   * threw a hydration mismatch on the settings link. Held back a frame, like
+   * HeroNavActions does for the same reason, so the first client render
+   * matches the server's before the real markup appears.
+   */
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => setMounted(true), []);
 
   const [menuOpen, setMenuOpen] = useState(false);
   const [linkDraft, setLinkDraft] = useState("");
@@ -179,6 +194,9 @@ export const HeroComposer = () => {
       value: withAttachments(value, attachments, window.location.origin),
       // Held documents have to be uploaded before the agent reads the question.
       deferRun: hasPendingDocuments,
+      // No style picker here on purpose - the Taste Engine decides the
+      // visual direction itself from the prompt (see computeDesignDirection
+      // in src/agent/taste-agent.ts). taste stays undefined so it always does.
     });
   };
 
@@ -337,18 +355,43 @@ export const HeroComposer = () => {
         )}
 
         <div className="right">
-          <SignedIn>
-            <SettingsDialog
-              trigger={
-                <button type="button" className="model" title="Change model">
-                  {activeModel ?? "Model"}
-                  <svg viewBox="0 0 10 6" fill="currentColor" aria-hidden="true">
-                    <path d="M.9.3a.9.9 0 0 1 1.25 0L5 3.02 7.85.3A.9.9 0 1 1 9.1 1.6L5.63 4.93a.9.9 0 0 1-1.26 0L.9 1.6A.9.9 0 0 1 .9.3Z" />
-                  </svg>
-                </button>
-              }
-            />
-          </SignedIn>
+          {mounted && (
+            <SignedIn>
+              <Link href="/settings" className="model" title="Change model">
+                {activeModel ?? "Model"}
+                <svg viewBox="0 0 10 6" fill="currentColor" aria-hidden="true">
+                  <path d="M.9.3a.9.9 0 0 1 1.25 0L5 3.02 7.85.3A.9.9 0 1 1 9.1 1.6L5.63 4.93a.9.9 0 0 1-1.26 0L.9 1.6A.9.9 0 0 1 .9.3Z" />
+                </svg>
+              </Link>
+            </SignedIn>
+          )}
+
+          {speech.supported && (
+            <button
+              type="button"
+              className={`mic${speech.listening ? " mic-on" : ""}`}
+              aria-label={speech.listening ? "Stop voice input" : "Speak your prompt"}
+              aria-pressed={speech.listening}
+              title={speech.listening ? "Stop voice input" : "Speak your prompt"}
+              disabled={isPending}
+              onClick={() => speech.toggle(value)}
+            >
+              <svg
+                viewBox="0 0 20 20"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <rect x="7" y="2.5" width="6" height="10" rx="3" />
+                <path d="M4.5 9.5a5.5 5.5 0 0 0 11 0" />
+                <path d="M10 15v2.5" />
+                <path d="M7 17.5h6" />
+              </svg>
+            </button>
+          )}
 
           <div className="attach-wrap">
             <button
@@ -479,6 +522,7 @@ export const HeroComposer = () => {
           </button>
         </div>
       </div>
+
     </form>
 
     {lightbox && (

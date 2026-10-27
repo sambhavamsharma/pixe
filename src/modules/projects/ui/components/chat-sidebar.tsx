@@ -91,8 +91,8 @@ const writeSkipConfirm = () => {
 };
 
 interface Props {
-  /** The conversation currently open, highlighted in the list. */
-  projectId: string;
+  /** The conversation currently open, highlighted in the list. None on the home page. */
+  projectId?: string;
 }
 
 export const ChatSidebar = ({ projectId }: Props) => {
@@ -133,9 +133,11 @@ export const ChatSidebar = ({ projectId }: Props) => {
       onSuccess: () => {
         queryClient.invalidateQueries(trpc.projects.getMany.queryOptions());
         // The header reads its name from this query, so it has to refetch too.
-        queryClient.invalidateQueries(
-          trpc.projects.getOne.queryOptions({ id: projectId }),
-        );
+        if (projectId) {
+          queryClient.invalidateQueries(
+            trpc.projects.getOne.queryOptions({ id: projectId }),
+          );
+        }
       },
       onError: (error) => toast.error(error.message),
       onSettled: () => setRenamingId(null),
@@ -166,7 +168,7 @@ export const ChatSidebar = ({ projectId }: Props) => {
     <aside className="flex h-full min-w-0 flex-col bg-sidebar">
       <div className="flex items-center gap-2 px-3 py-3">
         <Link href="/" className="flex items-center gap-2" aria-label="Pixe home">
-          <Image src="/logo.svg" alt="" width={18} height={18} />
+          <Image src="/logo.png" alt="" width={18} height={18} />
           <span className="text-sm font-semibold tracking-tight">Pixe</span>
         </Link>
       </div>

@@ -2,11 +2,13 @@
 
 import Link from "next/link";
 import Image from "next/image";
-import { SignedIn, SignedOut, SignInButton, SignOutButton, SignUpButton } from "@clerk/nextjs";
+import { SignedIn, SignedOut, SignInButton, SignUpButton } from "@clerk/nextjs";
+
+import { SettingsIcon } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { Hint } from "@/components/ui/hint";
 import { UserControl } from "@/components/user-components";
-import { SettingsDialog } from "@/modules/settings/ui/settings-dialog";
 import { useScroll } from "@/hooks/use-scroll";
 import { cn } from "@/lib/utils";
 
@@ -21,7 +23,7 @@ export const Navbar = () => {
         >
             <div className="max-w-5xl mx-auto w-full flex justify-between items-center">
                 <Link href="/" className="flex items-center gap-2">
-                    <Image src="logo.svg" alt="Pixe" width={24} height={24}/>
+                    <Image src="logo.png" alt="Pixe" width={24} height={24}/>
                     <span className="font-semibold text-lg">Pixe</span>
                 </Link>
                 <SignedOut>
@@ -40,7 +42,13 @@ export const Navbar = () => {
                 </SignedOut>
                 <SignedIn>
                     <div className="flex items-center gap-2">
-                        <SettingsDialog />
+                        <Hint text="Model settings" side="bottom">
+                            <Button variant="ghost" size="icon" aria-label="Model settings" asChild>
+                                <Link href="/settings">
+                                    <SettingsIcon className="size-4" />
+                                </Link>
+                            </Button>
+                        </Hint>
                         <UserControl showName/>
                     </div>
                 </SignedIn>

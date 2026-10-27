@@ -5,8 +5,10 @@ import {
   markKeyFailed,
   markKeyOk,
 } from "@/lib/key-pool";
+import { assessForMode, explainAssessments, localOnlyViolation } from "@/lib/model-policy";
 import { resolveProviderConfig } from "@/lib/providers";
 import { installProviderThrottle } from "@/lib/provider-throttle";
+import { finishRun, startRun, type RunStatus } from "@/lib/run-records";
 import {
   clearCancel,
   clearProgress,
@@ -78,12 +80,58 @@ export async function runProjectTask(input: {
   const settings = project
     ? await prisma.settings.findUnique({ where: { userId: project.userId } })
     : null;
-  const { apiKeys } = resolveProviderConfig(settings, process.env);
+  const resolved = resolveProviderConfig(settings, process.env);
+  const { apiKeys } = resolved;
 
   const maxAttempts = Math.max(1, apiKeys.length);
   let lastResult: unknown;
 
+  // A persisted record of this run, so a restart that kills it is reported as
+  // an interruption rather than left spinning (see src/lib/run-records.ts).
+  const mode = project?.mode ?? "chat";
+  const { runId } = await startRun(input.projectId, mode);
+  let runStatus: RunStatus = "completed";
+  let runError: string | undefined;
+
+  /** Ends the run before any model is called, with one clear message. */
+  const refuse = async (content: string, reason: string) => {
+    await prisma.message.create({
+      data: { projectId: input.projectId, role: "ASSISTANT", type: "ERROR", content },
+    });
+    await prisma.activityEvent
+      .create({ data: { projectId: input.projectId, phase: "done", label: "Not started", detail: reason } })
+      .catch(() => {});
+    runStatus = "failed";
+    runError = content;
+    return { ok: false, reason };
+  };
+
   try {
+  /*
+   * Local-only mode refuses a cloud provider outright. It never falls back to
+   * a local model instead: the user chose this provider, and quietly changing
+   * it is as wrong as quietly sending their project somewhere.
+   */
+  const localOnly = localOnlyViolation(Boolean(settings?.localOnly), resolved);
+  if (localOnly) return await refuse(localOnly, "local-only");
+
+  /*
+   * Can the configured models do this at all? One cheap request per model
+   * instead of forty turns of a model that was never going to manage - an
+   * Ollama model that is not installed, served at a 4096-token context, or
+   * unable to call tools. Only a definitive answer from the provider stops the
+   * run; an unreachable catalogue or an unknown provider does not.
+   */
+  const assessments = await assessForMode(resolved, mode).catch(() => []);
+  const blocking = assessments.filter((a) => !a.ok && a.definitive);
+  if (blocking.length) {
+    return await refuse(
+      `The configured model cannot run this ${mode === "chat" ? "conversation" : "build"} yet:\n\n` +
+        explainAssessments(blocking),
+      "capability",
+    );
+  }
+
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
     // Stopped between key retries, which is where a rate-limited run spends
     // most of its time and where the button is most likely to be pressed.
@@ -103,10 +151,15 @@ export async function runProjectTask(input: {
     // retry against the right project. The runners return different shapes, so
     // the union is collapsed here - the caller treats it as unknown anyway.
     const run = runner as (i: typeof input) => Promise<unknown>;
-    lastResult = await withRunContext(input.projectId, () => run(input));
+    lastResult = await withRunContext(input.projectId, () => run(input), runId);
 
     if (!isProviderRejection(lastResult)) {
       if (apiKey) markKeyOk(apiKey);
+      const r = lastResult as RunnerResult | undefined;
+      if (r?.ok === false) {
+        runStatus = r.reason === "cancelled" ? "cancelled" : "failed";
+        runError = r.reason;
+      }
       return lastResult;
     }
 
@@ -120,11 +173,22 @@ export async function runProjectTask(input: {
     }
   }
 
+  if (isCancelled(input.projectId)) {
+    runStatus = "cancelled";
+  } else {
+    runStatus = "failed";
+    runError = (lastResult as RunnerResult | undefined)?.status ?? "provider rejected every key";
+  }
   return lastResult;
+  } catch (e) {
+    runStatus = "failed";
+    runError = (e as Error)?.message ?? String(e);
+    throw e;
   } finally {
     // However this ended - finished, failed, stopped, threw - it is no longer
     // running, and the UI must stop showing a spinner for it.
     markRunFinished(input.projectId);
+    await finishRun(runId, runStatus, runError);
   }
 }
 

@@ -15,7 +15,7 @@ type OpenAiParams = NonNullable<Parameters<typeof openai>[0]["defaultParameters"
  * Model families that "think" before answering, spending part of the response
  * budget on reasoning tokens that never appear in the final content.
  */
-const THINKING_MODELS = /(^|\/)(qwen3|deepseek-r1|gpt-oss|magistral)/i;
+const THINKING_MODELS = /(^|\/)(qwen3|deepseek-r1|gpt-oss|magistral|nemotron)/i;
 
 /**
  * Smallest response budget a thinking model gets.
@@ -76,6 +76,27 @@ const FIXED_TEMPERATURE = /(^|\/)(o[1-9]|gpt-5)/i;
 const allowsTemperature = (baseUrl: string, modelId: string): boolean =>
   !(usesCompletionTokens(baseUrl) && FIXED_TEMPERATURE.test(modelId));
 
+/**
+ * A model setting may name several models, comma-separated, first choice first.
+ *
+ * Free hosted models are often overloaded or rate-limited at any given moment -
+ * one run died on "Upstream error from Nvidia: Service temporarily overloaded"
+ * a minute in, with two other free models answering fine. OpenRouter can fall
+ * through a list natively, inside the one request, so a list there becomes its
+ * `models` fallback chain. Other providers have no such thing and use the first.
+ */
+export const modelIds = (setting: string): string[] =>
+  setting.split(",").map((id) => id.trim()).filter(Boolean);
+
+export const primaryModel = (setting: string): string => modelIds(setting)[0] ?? setting.trim();
+
+/** The request-body fields that select the model(s) for this provider. */
+export function modelFields(provider: string, setting: string): { model: string; models?: string[] } {
+  const ids = modelIds(setting);
+  const model = ids[0] ?? setting.trim();
+  return provider === "openrouter" && ids.length > 1 ? { model, models: ids } : { model };
+}
+
 const budgetFor = (modelId: string, maxTokens: number): number => {
   const wanted = THINKING_MODELS.test(modelId)
     ? Math.max(maxTokens, THINKING_MIN_TOKENS)
@@ -96,10 +117,11 @@ export const makeModelFactory = (
   const thinking = opts.thinking ?? true;
 
   return (
-    modelId: string = config.codingModel,
+    modelSetting: string = config.codingModel,
     temperature = 0.1,
     maxTokens = 8192,
   ) => {
+    const { model: modelId, models } = modelFields(config.provider, modelSetting);
     const isThinker = THINKING_MODELS.test(modelId);
     const noThink =
       !thinking && isThinker && SUPPORTS_EFFORT.has(config.provider);
@@ -122,6 +144,7 @@ export const makeModelFactory = (
       // particular does NOT accept OpenAI's newer max_completion_tokens, which
       // is all the SDK types expose — hence the cast.
       defaultParameters: {
+        ...(models ? { models } : {}),
         ...(allowsTemperature(config.baseUrl, modelId) ? { temperature } : {}),
         ...(usesCompletionTokens(config.baseUrl)
           ? { max_completion_tokens: max_tokens }
@@ -150,3 +173,16 @@ export const makeModel = (
     temperature,
     maxTokens,
   );
+
+/**
+ * Curated allowlist of model families known to accept image input. Used by
+ * the Visual Critique Loop (src/agent/visual-critique-loop.ts) to decide
+ * whether a screenshot review is even possible before spending a screenshot +
+ * a provider call on it — most local models (qwen3, llama3.1, etc.) do not
+ * support vision, and sending one an image just wastes the round.
+ */
+const VISION_CAPABLE_MODEL_RE =
+  /gpt-4o|gpt-4\.1|gpt-5|claude-3-[5-9]|claude-sonnet-4|claude-sonnet-5|claude-opus-4|gemini-1\.5|gemini-2\.|llava|qwen2-vl|qwen2\.5-?vl/i;
+
+export const isVisionCapableModel = (modelId: string): boolean =>
+  VISION_CAPABLE_MODEL_RE.test(modelId);

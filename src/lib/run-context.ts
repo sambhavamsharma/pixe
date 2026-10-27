@@ -11,14 +11,19 @@ import prisma from "./db";
  * a module-level "current project" would report one run's retries against the
  * other.
  */
-const store = new AsyncLocalStorage<{ projectId: string }>();
+const store = new AsyncLocalStorage<{ projectId: string; runId?: string | null }>();
 
-export function withRunContext<T>(projectId: string, fn: () => Promise<T>) {
-  return store.run({ projectId }, fn);
+export function withRunContext<T>(projectId: string, fn: () => Promise<T>, runId?: string | null) {
+  return store.run({ projectId, runId }, fn);
 }
 
 export function currentProjectId(): string | undefined {
   return store.getStore()?.projectId;
+}
+
+/** The persisted Run this call belongs to, for recording its stages. */
+export function currentRunId(): string | null {
+  return store.getStore()?.runId ?? null;
 }
 
 /**
@@ -265,4 +270,32 @@ export function markRunFinished(projectId: string): void {
 
 export function isRunActive(projectId: string): boolean {
   return activeStore.__pixeActive!.has(projectId);
+}
+
+/**
+ * Record several files at once - the backend builder writes a dozen in one go,
+ * and one read-modify-write per file would be a dozen racing updates.
+ */
+export async function recordLiveFiles(
+  projectId: string,
+  written: Record<string, string>,
+): Promise<void> {
+  try {
+    const project = await prisma.project.findUnique({
+      where: { id: projectId },
+      select: { liveFiles: true },
+    });
+    let files: Record<string, string> = {};
+    try {
+      files = project?.liveFiles ? (JSON.parse(project.liveFiles) as Record<string, string>) : {};
+    } catch {
+      files = {};
+    }
+    await prisma.project.update({
+      where: { id: projectId },
+      data: { liveFiles: JSON.stringify({ ...files, ...written }) },
+    });
+  } catch (e) {
+    console.warn("[run-context] write failed:", (e as Error)?.message);
+  }
 }

@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import {
     ResizableHandle,
     ResizablePanel,
@@ -7,24 +8,34 @@ import {
 } from "@/components/ui/resizable";
 
 import { MessagesContainer } from "../components/messages-container";
-import { Suspense, useEffect, useRef, useState } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { Fragment } from "@/generated/client";
 import { ProjectHeader } from "../components/project-header";
 import { ChangeView } from "../components/change-view";
 import { ChatSidebar } from "../components/chat-sidebar";
 import { PreviewView } from "../components/preview-view";
+import { CritiquePanel } from "../components/critique-panel";
+import { QualityPanel } from "@/modules/quality/ui/quality-panel";
+import { HistoryPanel } from "@/modules/quality/ui/history-panel";
+import { SpecPanel } from "@/modules/quality/ui/spec-panel";
+import { routesFromFiles } from "@/lib/routes";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
     Code2Icon,
+    DatabaseIcon,
     EyeIcon,
     GitPullRequestIcon,
+    HistoryIcon,
+    ShieldCheckIcon,
     Loader2Icon,
     PanelLeftIcon,
+    LibraryIcon,
+    SettingsIcon,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Hint } from "@/components/ui/hint";
 import { FileExplorer } from "@/components/file-explorer"
 import { UserControl } from "@/components/user-components";
-import { SettingsDialog } from "@/modules/settings/ui/settings-dialog";
 import { useMediaQuery } from "@/hooks/use-media-query";
 import {
   useMutation,
@@ -47,6 +58,27 @@ const TAB_CLASS =
     "data-[state=active]:bg-accent data-[state=active]:text-foreground " +
     "data-[state=active]:shadow-none data-[state=active]:border-0";
 
+const SettingsLink = () => (
+    <Hint text="Model settings" side="bottom">
+        <Button variant="ghost" size="icon" aria-label="Model settings" asChild>
+            <Link href="/settings">
+                <SettingsIcon className="size-4" />
+            </Link>
+        </Button>
+    </Hint>
+);
+
+/** Only on website projects - the memory is only fed by website builds. */
+const ComponentsLink = () => (
+    <Hint text="Saved components" side="bottom">
+        <Button variant="ghost" size="icon" aria-label="Saved components" asChild>
+            <Link href="/components">
+                <LibraryIcon className="size-4" />
+            </Link>
+        </Button>
+    </Hint>
+);
+
 export const ProjectView = ({ projectId }: Props) => {
     const trpc = useTRPC();
     const { data: project } = useSuspenseQuery(
@@ -56,7 +88,9 @@ export const ProjectView = ({ projectId }: Props) => {
     const isChat = project.mode === "chat";
 
     const [activeFragment, setActiveFragment] = useState<Fragment | null>(null);
-    const [tabState, setTabState] = useState<"diff" | "code">("diff");
+    const [tabState, setTabState] = useState<"diff" | "code" | "checks" | "history" | "spec">("diff");
+    // Set when a repair attempt's "Diff" opens the history on a specific version.
+    const [historyFocus, setHistoryFocus] = useState<{ checkpointId: string; against: string } | null>(null);
     /*
      * Closed by default in every mode. Chat then opens at its wide width and
      * the build modes get the full 35/65 split; the list is one click away from
@@ -97,6 +131,14 @@ export const ProjectView = ({ projectId }: Props) => {
     const previewUrl = activeFragment?.sandboxUrl ?? live?.sandboxUrl ?? null;
 
     /*
+     * Derived from the files rather than stored, so it needs no migration and
+     * works for projects built before the switcher existed. Uses the same
+     * files the Files tab shows, so a page appears in the menu as soon as the
+     * run writes it.
+     */
+    const routes = useMemo(() => routesFromFiles(filesToShow), [filesToShow]);
+
+    /*
      * Put this project's site back in the shared workspace when returning to
      * it later.
      *
@@ -108,18 +150,28 @@ export const ProjectView = ({ projectId }: Props) => {
      * run is in flight, so it is safe to fire on arrival.
      */
     const restored = useRef(false);
+    const [previewKey, setPreviewKey] = useState(0);
     const restorePreview = useMutation(
-        trpc.projects.restorePreview.mutationOptions({}),
+        trpc.projects.restorePreview.mutationOptions({
+            // The frame loaded while the server was down, or before the files
+            // went back; it does not recover on its own.
+            onSuccess: (result) => {
+                if (result.sandboxUrl) setPreviewKey((key) => key + 1);
+            },
+        }),
     );
 
+    /*
+     * On arrival at any website project, not only a finished one: the project
+     * already in the workspace can still be behind a dead dev server, and the
+     * procedure is what brings it back. It decides what, if anything, to do.
+     */
     useEffect(() => {
-        if (restored.current || isChat || !activeFragment) return;
+        if (restored.current || !isWebsite) return;
         restored.current = true;
         restorePreview.mutate({ projectId });
-        // Only on arrival at a finished project; a rebuild claims the
-        // workspace itself.
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [projectId, isChat, Boolean(activeFragment)]);
+    }, [projectId, isWebsite]);
 
     /**
      * The collapse toggle belongs at the top-left corner of the window, next to
@@ -147,7 +199,7 @@ export const ProjectView = ({ projectId }: Props) => {
                 </div>
                 {isChat && (
                     <div className="flex flex-none items-center gap-x-1">
-                        <SettingsDialog />
+                        <SettingsLink />
                         <UserControl />
                     </div>
                 )}
@@ -214,7 +266,7 @@ export const ProjectView = ({ projectId }: Props) => {
                     className="h-full gap-y-0"
                     defaultValue="diff"
                     value={tabState}
-                    onValueChange={(value) => setTabState(value as "diff" | "code")}
+                    onValueChange={(value) => setTabState(value as typeof tabState)}
                 >
                     <div className="flex w-full items-center gap-x-2 border-b p-2">
                         <TabsList className="h-8 gap-1 border-0 bg-transparent p-0 shadow-none">
@@ -225,25 +277,72 @@ export const ProjectView = ({ projectId }: Props) => {
                             <TabsTrigger value="code" className={TAB_CLASS}>
                                 <Code2Icon /> <span>Files</span>
                             </TabsTrigger>
+                            <TabsTrigger value="checks" className={TAB_CLASS}>
+                                <ShieldCheckIcon /> <span>Checks</span>
+                            </TabsTrigger>
+                            {isWebsite && (
+                                <>
+                                    <TabsTrigger value="history" className={TAB_CLASS}>
+                                        <HistoryIcon /> <span>History</span>
+                                    </TabsTrigger>
+                                    <TabsTrigger value="spec" className={TAB_CLASS}>
+                                        <DatabaseIcon /> <span>Spec</span>
+                                    </TabsTrigger>
+                                </>
+                            )}
                         </TabsList>
                         <div className="ml-auto flex items-center gap-x-2">
-                            <SettingsDialog />
+                            {isWebsite && <ComponentsLink />}
+                            <SettingsLink />
                             <UserControl />
                         </div>
                     </div>
-                    <TabsContent value="diff" className="min-h-0 flex-1">
+                    <TabsContent value="diff" className="flex min-h-0 flex-1 flex-col">
                         {isWebsite ? (
                             previewUrl ? (
-                                <PreviewView sandboxUrl={previewUrl} />
+                                <>
+                                    <div className="min-h-0 flex-1">
+                                        <PreviewView
+                                            key={previewKey}
+                                            projectId={projectId}
+                                            sandboxUrl={previewUrl}
+                                            canDownload={Object.keys(filesToShow).length > 0}
+                                            routes={routes}
+                                        />
+                                    </div>
+                                    {/* Renders nothing until a review has run. */}
+                                    <CritiquePanel projectId={projectId} live={!activeFragment} />
+                                </>
                             ) : (
                                 <p className="p-4 text-sm text-muted-foreground">
                                     The preview appears once the sandbox is serving.
                                 </p>
                             )
+
                         ) : (
                             !!activeFragment && <ChangeView data={activeFragment} />
                         )}
                     </TabsContent>
+                    <TabsContent value="checks" className="min-h-0 flex-1">
+                        <QualityPanel
+                            projectId={projectId}
+                            actions={isWebsite}
+                            onShowDiff={(checkpointId, against) => {
+                                setHistoryFocus({ checkpointId, against });
+                                setTabState("history");
+                            }}
+                        />
+                    </TabsContent>
+                    {isWebsite && (
+                        <>
+                            <TabsContent value="history" className="min-h-0 flex-1">
+                                <HistoryPanel projectId={projectId} focus={historyFocus} />
+                            </TabsContent>
+                            <TabsContent value="spec" className="min-h-0 flex-1">
+                                <SpecPanel projectId={projectId} />
+                            </TabsContent>
+                        </>
+                    )}
                     <TabsContent value="code" className="min-h-0 flex-1">
                         {Object.keys(filesToShow).length > 0 ? (
                             <div className="flex h-full flex-col">

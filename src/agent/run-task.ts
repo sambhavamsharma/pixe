@@ -17,6 +17,7 @@ import {
   commitsAhead,
   openRepoWorkspace,
   detectCheckCommands,
+  detectPackageManager,
   ensureBaseline,
   readBaseline,
   readRepoFile,
@@ -25,6 +26,7 @@ import {
   pushBranch,
   run,
   runIntegrationChecks,
+  sh,
   truncate,
   writeRepoFile,
   type RepoWorkspace,
@@ -45,6 +47,11 @@ import {
 } from "@/lib/conversation";
 import { toolParams } from "@/lib/tool-schema";
 import { clearCancel, isCancelled, recordProgress } from "@/lib/run-context";
+import { currentGeneration } from "@/lib/checkpoints";
+import { completeQualityRun, startQualityRun } from "@/lib/quality-store";
+import { repoChecksToResults } from "@/lib/repo-quality";
+import { recordingSteps } from "@/lib/run-records";
+import { buildReport } from "@/lib/verification/aggregate";
 import {
   resolveProviderConfig,
 } from "@/lib/providers";
@@ -246,10 +253,9 @@ export async function runAgentTask(input: {
   projectId: string;
   value: string;
 }) {
-  // Stand-in for Inngest's step API so the pipeline body is unchanged.
-  const step = {
-    run: async <T>(_id: string, fn: () => Promise<T>): Promise<T> => fn(),
-  };
+  // Stand-in for Inngest's step API: runs each step directly and records it
+  // against the run, so an interrupted run says where it stopped.
+  const step = recordingSteps();
   const event = { data: input };
 
     const projectId: string = event.data.projectId;
@@ -394,7 +400,7 @@ export async function runAgentTask(input: {
       handler: async ({ path: sub }, { step }) => {
         return await withStep(step, "listFiles", async () => {
           const ws = await getWs();
-          const target = sub ? ` -- ${JSON.stringify(sub)}` : "";
+          const target = sub ? ` -- ${sh(sub)}` : "";
           await logActivity(projectId, "explore", "Listing files", sub || "repo root");
           const res = await run(ws, `git ls-files${target} | head -400`);
           return res.stdout.trim() || "(no tracked files found)";
@@ -417,10 +423,10 @@ export async function runAgentTask(input: {
         return await withStep(step, "searchRepo", async () => {
           const ws = await getWs();
           await logActivity(projectId, "explore", "Searching", brief(pattern));
-          const filter = glob ? ` -- ${JSON.stringify(glob)}` : "";
+          const filter = glob ? ` -- ${sh(glob)}` : "";
           const res = await run(
             ws,
-            `git grep -n -I --untracked -e ${JSON.stringify(pattern)}${filter} | head -120`
+            `git grep -n -I --untracked -e ${sh(pattern)}${filter} | head -120`
           );
           return res.stdout.trim() || `No matches for ${pattern}`;
         });
@@ -1047,6 +1053,41 @@ export async function runAgentTask(input: {
     });
 
     const repoOps = result.state.data.repoOps ?? 0;
+
+    /*
+     * The same structured, persisted report the website pipeline produces -
+     * from the repository's own checks, re-run here rather than taken from
+     * the agent's last call, with its own package manager, and with checks
+     * that were failing before the change reported but not blamed on it.
+     */
+    await step.run("record-verification", async () => {
+      try {
+        const ws = await getWs();
+        const startedAt = new Date();
+        const qualityRunId = await startQualityRun(projectId, "build", await currentGeneration(projectId));
+        const commands = await detectCheckCommands(ws);
+        const outcomes = commands.length ? await runCheckCommands(ws, commands) : [];
+        const { fallback } = await detectPackageManager(ws);
+        const report = buildReport({
+          runId: qualityRunId ?? "repo",
+          projectId,
+          mode: "full",
+          startedAt,
+          checks: repoChecksToResults({
+            outcomes,
+            baseline: (await readBaseline(ws)) ?? {},
+            integration,
+            changed: { files: change.fileCount, repoOps },
+            packageManagerNote: fallback,
+          }),
+        });
+        await completeQualityRun(qualityRunId, report);
+        await logActivity(projectId, "verify", `Verification: ${report.outcome.replace(/_/g, " ")}`, `${report.summary.passed} passed, ${report.summary.failed} failed`);
+      } catch (e) {
+        console.warn("[repo] could not record verification:", (e as Error)?.message);
+      }
+      return true;
+    });
 
     const isError =
       !summary ||

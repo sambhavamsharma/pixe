@@ -29,6 +29,15 @@ export interface ProviderInfo {
   hint: string;
   /** Curated model ids known to support tool calling. */
   recommended: string[];
+  /**
+   * Model ids known to accept image input, for the Visual Critique Loop.
+   *
+   * Suggestions for the Settings field only - capability is decided at
+   * runtime by src/lib/model-capabilities.ts, which asks the provider where
+   * it can. A list here is never treated as the allowlist, which is the
+   * mistake that left the whole loop dead on OpenRouter accounts.
+   */
+  recommendedVision?: string[];
   defaults: {
     reasoning: string;
     coding: string;
@@ -46,6 +55,7 @@ export const PROVIDER_INFO: Record<ProviderId, ProviderInfo> = {
     defaultBaseUrl: "http://localhost:11434/v1",
     hint: 'Build it with "ollama create pixe-qwen3:4b -f ollama/pixe-qwen3-4b.Modelfile". The Modelfile sets the context window — on the Ollama 4096 default the build prompt is silently truncated and the agent writes nothing. The model must also emit structured tool calls: the qwen3 family and llama3.1 do, qwen2.5-coder does NOT (it prints them as text).',
     recommended: ["pixe-qwen3:4b", "qwen3:8b", "llama3.1:8b"],
+    recommendedVision: ["qwen2.5vl:7b", "llava:7b"],
     defaults: {
       reasoning: "pixe-qwen3:4b",
       coding: "pixe-qwen3:4b",
@@ -59,13 +69,20 @@ export const PROVIDER_INFO: Record<ProviderId, ProviderInfo> = {
     local: false,
     needsApiKey: true,
     defaultBaseUrl: "https://openrouter.ai/api/v1",
-    hint: "Get a key at openrouter.ai/keys. All listed models support tool calling.",
+    hint: "Get a key at openrouter.ai/keys. All listed models support tool calling. You can list several model ids separated by commas - when the first is rate-limited or overloaded, OpenRouter falls through to the next in the same request.",
     recommended: [
       "google/gemini-2.5-flash-lite",
       "openai/gpt-4.1-nano",
       "deepseek/deepseek-v4-flash",
       "mistralai/mistral-small-3.2-24b-instruct",
       "anthropic/claude-sonnet-4.5",
+    ],
+    // Free and image-capable per OpenRouter's own /models catalogue. The
+    // runtime check asks that catalogue rather than trusting this list.
+    recommendedVision: [
+      "nvidia/nemotron-3.5-super-vl:free",
+      "google/gemma-4-31b-it:free",
+      "google/gemini-2.5-flash-lite",
     ],
     defaults: {
       reasoning: "google/gemini-2.5-flash-lite",
@@ -82,6 +99,7 @@ export const PROVIDER_INFO: Record<ProviderId, ProviderInfo> = {
     defaultBaseUrl: "https://api.openai.com/v1",
     hint: "Get a key at platform.openai.com/api-keys. Newer models take max_completion_tokens rather than max_tokens; Pixe sends the right one for this endpoint automatically.",
     recommended: ["gpt-4.1-mini", "gpt-4.1", "gpt-4o-mini", "o4-mini"],
+    recommendedVision: ["gpt-4.1-mini", "gpt-4o-mini"],
     defaults: {
       reasoning: "gpt-4.1-mini",
       coding: "gpt-4.1-mini",
@@ -115,6 +133,7 @@ export const PROVIDER_INFO: Record<ProviderId, ProviderInfo> = {
     defaultBaseUrl: "https://api.anthropic.com/v1/",
     hint: "Get a key at console.anthropic.com. Highest quality, but each run is billed.",
     recommended: ["claude-sonnet-5", "claude-opus-4-8", "claude-haiku-4-5-20251001"],
+    recommendedVision: ["claude-sonnet-5", "claude-haiku-4-5-20251001"],
     defaults: {
       reasoning: "claude-opus-4-8",
       coding: "claude-sonnet-5",
@@ -153,6 +172,8 @@ export interface ResolvedProviderConfig {
   reasoningModel: string;
   codingModel: string;
   utilityModel: string;
+  /** Explicit override for the Visual Critique Loop, if the user set one. Blank means auto-detect. */
+  visionModel: string;
 }
 
 /**
@@ -169,6 +190,7 @@ export function resolveProviderConfig(
     reasoningModel?: string | null;
     codingModel?: string | null;
     utilityModel?: string | null;
+    visionModel?: string | null;
   } | null,
   env: Record<string, string | undefined> = {}
 ): ResolvedProviderConfig {
@@ -235,5 +257,9 @@ export function resolveProviderConfig(
       fromEnv(env.UTILITY_MODEL),
       info.defaults.utility
     ),
+    // No provider default here on purpose - see isVisionCapableModel in
+    // src/lib/model.ts, which auto-detects from codingModel/reasoningModel
+    // when this is blank.
+    visionModel: pick(settings?.visionModel, fromEnv(env.VISION_MODEL)),
   };
 }

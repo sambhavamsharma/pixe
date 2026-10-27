@@ -20,8 +20,18 @@ export type ProjectModel = runtime.Types.Result.DefaultSelection<Prisma.$Project
 
 export type AggregateProject = {
   _count: ProjectCountAggregateOutputType | null
+  _avg: ProjectAvgAggregateOutputType | null
+  _sum: ProjectSumAggregateOutputType | null
   _min: ProjectMinAggregateOutputType | null
   _max: ProjectMaxAggregateOutputType | null
+}
+
+export type ProjectAvgAggregateOutputType = {
+  generation: number | null
+}
+
+export type ProjectSumAggregateOutputType = {
+  generation: number | null
 }
 
 export type ProjectMinAggregateOutputType = {
@@ -36,6 +46,12 @@ export type ProjectMinAggregateOutputType = {
   liveFiles: string | null
   liveProgress: string | null
   liveSandboxUrl: string | null
+  tasteInput: string | null
+  designDirection: string | null
+  designDirectionHash: string | null
+  appSpec: string | null
+  generation: number | null
+  knownGoodCheckpointId: string | null
 }
 
 export type ProjectMaxAggregateOutputType = {
@@ -50,6 +66,12 @@ export type ProjectMaxAggregateOutputType = {
   liveFiles: string | null
   liveProgress: string | null
   liveSandboxUrl: string | null
+  tasteInput: string | null
+  designDirection: string | null
+  designDirectionHash: string | null
+  appSpec: string | null
+  generation: number | null
+  knownGoodCheckpointId: string | null
 }
 
 export type ProjectCountAggregateOutputType = {
@@ -64,9 +86,23 @@ export type ProjectCountAggregateOutputType = {
   liveFiles: number
   liveProgress: number
   liveSandboxUrl: number
+  tasteInput: number
+  designDirection: number
+  designDirectionHash: number
+  appSpec: number
+  generation: number
+  knownGoodCheckpointId: number
   _all: number
 }
 
+
+export type ProjectAvgAggregateInputType = {
+  generation?: true
+}
+
+export type ProjectSumAggregateInputType = {
+  generation?: true
+}
 
 export type ProjectMinAggregateInputType = {
   id?: true
@@ -80,6 +116,12 @@ export type ProjectMinAggregateInputType = {
   liveFiles?: true
   liveProgress?: true
   liveSandboxUrl?: true
+  tasteInput?: true
+  designDirection?: true
+  designDirectionHash?: true
+  appSpec?: true
+  generation?: true
+  knownGoodCheckpointId?: true
 }
 
 export type ProjectMaxAggregateInputType = {
@@ -94,6 +136,12 @@ export type ProjectMaxAggregateInputType = {
   liveFiles?: true
   liveProgress?: true
   liveSandboxUrl?: true
+  tasteInput?: true
+  designDirection?: true
+  designDirectionHash?: true
+  appSpec?: true
+  generation?: true
+  knownGoodCheckpointId?: true
 }
 
 export type ProjectCountAggregateInputType = {
@@ -108,6 +156,12 @@ export type ProjectCountAggregateInputType = {
   liveFiles?: true
   liveProgress?: true
   liveSandboxUrl?: true
+  tasteInput?: true
+  designDirection?: true
+  designDirectionHash?: true
+  appSpec?: true
+  generation?: true
+  knownGoodCheckpointId?: true
   _all?: true
 }
 
@@ -149,6 +203,18 @@ export type ProjectAggregateArgs<ExtArgs extends runtime.Types.Extensions.Intern
   /**
    * {@link https://www.prisma.io/docs/concepts/components/prisma-client/aggregations Aggregation Docs}
    * 
+   * Select which fields to average
+  **/
+  _avg?: ProjectAvgAggregateInputType
+  /**
+   * {@link https://www.prisma.io/docs/concepts/components/prisma-client/aggregations Aggregation Docs}
+   * 
+   * Select which fields to sum
+  **/
+  _sum?: ProjectSumAggregateInputType
+  /**
+   * {@link https://www.prisma.io/docs/concepts/components/prisma-client/aggregations Aggregation Docs}
+   * 
    * Select which fields to find the minimum value
   **/
   _min?: ProjectMinAggregateInputType
@@ -179,6 +245,8 @@ export type ProjectGroupByArgs<ExtArgs extends runtime.Types.Extensions.Internal
   take?: number
   skip?: number
   _count?: ProjectCountAggregateInputType | true
+  _avg?: ProjectAvgAggregateInputType
+  _sum?: ProjectSumAggregateInputType
   _min?: ProjectMinAggregateInputType
   _max?: ProjectMaxAggregateInputType
 }
@@ -195,7 +263,15 @@ export type ProjectGroupByOutputType = {
   liveFiles: string | null
   liveProgress: string | null
   liveSandboxUrl: string | null
+  tasteInput: string | null
+  designDirection: string | null
+  designDirectionHash: string | null
+  appSpec: string | null
+  generation: number
+  knownGoodCheckpointId: string | null
   _count: ProjectCountAggregateOutputType | null
+  _avg: ProjectAvgAggregateOutputType | null
+  _sum: ProjectSumAggregateOutputType | null
   _min: ProjectMinAggregateOutputType | null
   _max: ProjectMaxAggregateOutputType | null
 }
@@ -230,7 +306,14 @@ export type ProjectWhereInput = {
   liveFiles?: Prisma.StringNullableFilter<"Project"> | string | null
   liveProgress?: Prisma.StringNullableFilter<"Project"> | string | null
   liveSandboxUrl?: Prisma.StringNullableFilter<"Project"> | string | null
+  tasteInput?: Prisma.StringNullableFilter<"Project"> | string | null
+  designDirection?: Prisma.StringNullableFilter<"Project"> | string | null
+  designDirectionHash?: Prisma.StringNullableFilter<"Project"> | string | null
+  appSpec?: Prisma.StringNullableFilter<"Project"> | string | null
+  generation?: Prisma.IntFilter<"Project"> | number
+  knownGoodCheckpointId?: Prisma.StringNullableFilter<"Project"> | string | null
   messages?: Prisma.MessageListRelationFilter
+  documents?: Prisma.DocumentListRelationFilter
 }
 
 export type ProjectOrderByWithRelationInput = {
@@ -245,7 +328,14 @@ export type ProjectOrderByWithRelationInput = {
   liveFiles?: Prisma.SortOrderInput | Prisma.SortOrder
   liveProgress?: Prisma.SortOrderInput | Prisma.SortOrder
   liveSandboxUrl?: Prisma.SortOrderInput | Prisma.SortOrder
+  tasteInput?: Prisma.SortOrderInput | Prisma.SortOrder
+  designDirection?: Prisma.SortOrderInput | Prisma.SortOrder
+  designDirectionHash?: Prisma.SortOrderInput | Prisma.SortOrder
+  appSpec?: Prisma.SortOrderInput | Prisma.SortOrder
+  generation?: Prisma.SortOrder
+  knownGoodCheckpointId?: Prisma.SortOrderInput | Prisma.SortOrder
   messages?: Prisma.MessageOrderByRelationAggregateInput
+  documents?: Prisma.DocumentOrderByRelationAggregateInput
 }
 
 export type ProjectWhereUniqueInput = Prisma.AtLeast<{
@@ -263,7 +353,14 @@ export type ProjectWhereUniqueInput = Prisma.AtLeast<{
   liveFiles?: Prisma.StringNullableFilter<"Project"> | string | null
   liveProgress?: Prisma.StringNullableFilter<"Project"> | string | null
   liveSandboxUrl?: Prisma.StringNullableFilter<"Project"> | string | null
+  tasteInput?: Prisma.StringNullableFilter<"Project"> | string | null
+  designDirection?: Prisma.StringNullableFilter<"Project"> | string | null
+  designDirectionHash?: Prisma.StringNullableFilter<"Project"> | string | null
+  appSpec?: Prisma.StringNullableFilter<"Project"> | string | null
+  generation?: Prisma.IntFilter<"Project"> | number
+  knownGoodCheckpointId?: Prisma.StringNullableFilter<"Project"> | string | null
   messages?: Prisma.MessageListRelationFilter
+  documents?: Prisma.DocumentListRelationFilter
 }, "id">
 
 export type ProjectOrderByWithAggregationInput = {
@@ -278,9 +375,17 @@ export type ProjectOrderByWithAggregationInput = {
   liveFiles?: Prisma.SortOrderInput | Prisma.SortOrder
   liveProgress?: Prisma.SortOrderInput | Prisma.SortOrder
   liveSandboxUrl?: Prisma.SortOrderInput | Prisma.SortOrder
+  tasteInput?: Prisma.SortOrderInput | Prisma.SortOrder
+  designDirection?: Prisma.SortOrderInput | Prisma.SortOrder
+  designDirectionHash?: Prisma.SortOrderInput | Prisma.SortOrder
+  appSpec?: Prisma.SortOrderInput | Prisma.SortOrder
+  generation?: Prisma.SortOrder
+  knownGoodCheckpointId?: Prisma.SortOrderInput | Prisma.SortOrder
   _count?: Prisma.ProjectCountOrderByAggregateInput
+  _avg?: Prisma.ProjectAvgOrderByAggregateInput
   _max?: Prisma.ProjectMaxOrderByAggregateInput
   _min?: Prisma.ProjectMinOrderByAggregateInput
+  _sum?: Prisma.ProjectSumOrderByAggregateInput
 }
 
 export type ProjectScalarWhereWithAggregatesInput = {
@@ -298,6 +403,12 @@ export type ProjectScalarWhereWithAggregatesInput = {
   liveFiles?: Prisma.StringNullableWithAggregatesFilter<"Project"> | string | null
   liveProgress?: Prisma.StringNullableWithAggregatesFilter<"Project"> | string | null
   liveSandboxUrl?: Prisma.StringNullableWithAggregatesFilter<"Project"> | string | null
+  tasteInput?: Prisma.StringNullableWithAggregatesFilter<"Project"> | string | null
+  designDirection?: Prisma.StringNullableWithAggregatesFilter<"Project"> | string | null
+  designDirectionHash?: Prisma.StringNullableWithAggregatesFilter<"Project"> | string | null
+  appSpec?: Prisma.StringNullableWithAggregatesFilter<"Project"> | string | null
+  generation?: Prisma.IntWithAggregatesFilter<"Project"> | number
+  knownGoodCheckpointId?: Prisma.StringNullableWithAggregatesFilter<"Project"> | string | null
 }
 
 export type ProjectCreateInput = {
@@ -312,7 +423,14 @@ export type ProjectCreateInput = {
   liveFiles?: string | null
   liveProgress?: string | null
   liveSandboxUrl?: string | null
+  tasteInput?: string | null
+  designDirection?: string | null
+  designDirectionHash?: string | null
+  appSpec?: string | null
+  generation?: number
+  knownGoodCheckpointId?: string | null
   messages?: Prisma.MessageCreateNestedManyWithoutProjectInput
+  documents?: Prisma.DocumentCreateNestedManyWithoutProjectInput
 }
 
 export type ProjectUncheckedCreateInput = {
@@ -327,7 +445,14 @@ export type ProjectUncheckedCreateInput = {
   liveFiles?: string | null
   liveProgress?: string | null
   liveSandboxUrl?: string | null
+  tasteInput?: string | null
+  designDirection?: string | null
+  designDirectionHash?: string | null
+  appSpec?: string | null
+  generation?: number
+  knownGoodCheckpointId?: string | null
   messages?: Prisma.MessageUncheckedCreateNestedManyWithoutProjectInput
+  documents?: Prisma.DocumentUncheckedCreateNestedManyWithoutProjectInput
 }
 
 export type ProjectUpdateInput = {
@@ -342,7 +467,14 @@ export type ProjectUpdateInput = {
   liveFiles?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   liveProgress?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   liveSandboxUrl?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  tasteInput?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  designDirection?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  designDirectionHash?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  appSpec?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  generation?: Prisma.IntFieldUpdateOperationsInput | number
+  knownGoodCheckpointId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   messages?: Prisma.MessageUpdateManyWithoutProjectNestedInput
+  documents?: Prisma.DocumentUpdateManyWithoutProjectNestedInput
 }
 
 export type ProjectUncheckedUpdateInput = {
@@ -357,7 +489,14 @@ export type ProjectUncheckedUpdateInput = {
   liveFiles?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   liveProgress?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   liveSandboxUrl?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  tasteInput?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  designDirection?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  designDirectionHash?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  appSpec?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  generation?: Prisma.IntFieldUpdateOperationsInput | number
+  knownGoodCheckpointId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   messages?: Prisma.MessageUncheckedUpdateManyWithoutProjectNestedInput
+  documents?: Prisma.DocumentUncheckedUpdateManyWithoutProjectNestedInput
 }
 
 export type ProjectCreateManyInput = {
@@ -372,6 +511,12 @@ export type ProjectCreateManyInput = {
   liveFiles?: string | null
   liveProgress?: string | null
   liveSandboxUrl?: string | null
+  tasteInput?: string | null
+  designDirection?: string | null
+  designDirectionHash?: string | null
+  appSpec?: string | null
+  generation?: number
+  knownGoodCheckpointId?: string | null
 }
 
 export type ProjectUpdateManyMutationInput = {
@@ -386,6 +531,12 @@ export type ProjectUpdateManyMutationInput = {
   liveFiles?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   liveProgress?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   liveSandboxUrl?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  tasteInput?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  designDirection?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  designDirectionHash?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  appSpec?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  generation?: Prisma.IntFieldUpdateOperationsInput | number
+  knownGoodCheckpointId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
 }
 
 export type ProjectUncheckedUpdateManyInput = {
@@ -400,6 +551,12 @@ export type ProjectUncheckedUpdateManyInput = {
   liveFiles?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   liveProgress?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   liveSandboxUrl?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  tasteInput?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  designDirection?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  designDirectionHash?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  appSpec?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  generation?: Prisma.IntFieldUpdateOperationsInput | number
+  knownGoodCheckpointId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
 }
 
 export type ProjectCountOrderByAggregateInput = {
@@ -414,6 +571,16 @@ export type ProjectCountOrderByAggregateInput = {
   liveFiles?: Prisma.SortOrder
   liveProgress?: Prisma.SortOrder
   liveSandboxUrl?: Prisma.SortOrder
+  tasteInput?: Prisma.SortOrder
+  designDirection?: Prisma.SortOrder
+  designDirectionHash?: Prisma.SortOrder
+  appSpec?: Prisma.SortOrder
+  generation?: Prisma.SortOrder
+  knownGoodCheckpointId?: Prisma.SortOrder
+}
+
+export type ProjectAvgOrderByAggregateInput = {
+  generation?: Prisma.SortOrder
 }
 
 export type ProjectMaxOrderByAggregateInput = {
@@ -428,6 +595,12 @@ export type ProjectMaxOrderByAggregateInput = {
   liveFiles?: Prisma.SortOrder
   liveProgress?: Prisma.SortOrder
   liveSandboxUrl?: Prisma.SortOrder
+  tasteInput?: Prisma.SortOrder
+  designDirection?: Prisma.SortOrder
+  designDirectionHash?: Prisma.SortOrder
+  appSpec?: Prisma.SortOrder
+  generation?: Prisma.SortOrder
+  knownGoodCheckpointId?: Prisma.SortOrder
 }
 
 export type ProjectMinOrderByAggregateInput = {
@@ -442,6 +615,16 @@ export type ProjectMinOrderByAggregateInput = {
   liveFiles?: Prisma.SortOrder
   liveProgress?: Prisma.SortOrder
   liveSandboxUrl?: Prisma.SortOrder
+  tasteInput?: Prisma.SortOrder
+  designDirection?: Prisma.SortOrder
+  designDirectionHash?: Prisma.SortOrder
+  appSpec?: Prisma.SortOrder
+  generation?: Prisma.SortOrder
+  knownGoodCheckpointId?: Prisma.SortOrder
+}
+
+export type ProjectSumOrderByAggregateInput = {
+  generation?: Prisma.SortOrder
 }
 
 export type ProjectScalarRelationFilter = {
@@ -461,6 +644,14 @@ export type DateTimeFieldUpdateOperationsInput = {
   set?: Date | string
 }
 
+export type IntFieldUpdateOperationsInput = {
+  set?: number
+  increment?: number
+  decrement?: number
+  multiply?: number
+  divide?: number
+}
+
 export type ProjectCreateNestedOneWithoutMessagesInput = {
   create?: Prisma.XOR<Prisma.ProjectCreateWithoutMessagesInput, Prisma.ProjectUncheckedCreateWithoutMessagesInput>
   connectOrCreate?: Prisma.ProjectCreateOrConnectWithoutMessagesInput
@@ -475,6 +666,20 @@ export type ProjectUpdateOneRequiredWithoutMessagesNestedInput = {
   update?: Prisma.XOR<Prisma.XOR<Prisma.ProjectUpdateToOneWithWhereWithoutMessagesInput, Prisma.ProjectUpdateWithoutMessagesInput>, Prisma.ProjectUncheckedUpdateWithoutMessagesInput>
 }
 
+export type ProjectCreateNestedOneWithoutDocumentsInput = {
+  create?: Prisma.XOR<Prisma.ProjectCreateWithoutDocumentsInput, Prisma.ProjectUncheckedCreateWithoutDocumentsInput>
+  connectOrCreate?: Prisma.ProjectCreateOrConnectWithoutDocumentsInput
+  connect?: Prisma.ProjectWhereUniqueInput
+}
+
+export type ProjectUpdateOneRequiredWithoutDocumentsNestedInput = {
+  create?: Prisma.XOR<Prisma.ProjectCreateWithoutDocumentsInput, Prisma.ProjectUncheckedCreateWithoutDocumentsInput>
+  connectOrCreate?: Prisma.ProjectCreateOrConnectWithoutDocumentsInput
+  upsert?: Prisma.ProjectUpsertWithoutDocumentsInput
+  connect?: Prisma.ProjectWhereUniqueInput
+  update?: Prisma.XOR<Prisma.XOR<Prisma.ProjectUpdateToOneWithWhereWithoutDocumentsInput, Prisma.ProjectUpdateWithoutDocumentsInput>, Prisma.ProjectUncheckedUpdateWithoutDocumentsInput>
+}
+
 export type ProjectCreateWithoutMessagesInput = {
   id?: string
   name: string
@@ -487,6 +692,13 @@ export type ProjectCreateWithoutMessagesInput = {
   liveFiles?: string | null
   liveProgress?: string | null
   liveSandboxUrl?: string | null
+  tasteInput?: string | null
+  designDirection?: string | null
+  designDirectionHash?: string | null
+  appSpec?: string | null
+  generation?: number
+  knownGoodCheckpointId?: string | null
+  documents?: Prisma.DocumentCreateNestedManyWithoutProjectInput
 }
 
 export type ProjectUncheckedCreateWithoutMessagesInput = {
@@ -501,6 +713,13 @@ export type ProjectUncheckedCreateWithoutMessagesInput = {
   liveFiles?: string | null
   liveProgress?: string | null
   liveSandboxUrl?: string | null
+  tasteInput?: string | null
+  designDirection?: string | null
+  designDirectionHash?: string | null
+  appSpec?: string | null
+  generation?: number
+  knownGoodCheckpointId?: string | null
+  documents?: Prisma.DocumentUncheckedCreateNestedManyWithoutProjectInput
 }
 
 export type ProjectCreateOrConnectWithoutMessagesInput = {
@@ -531,6 +750,13 @@ export type ProjectUpdateWithoutMessagesInput = {
   liveFiles?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   liveProgress?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   liveSandboxUrl?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  tasteInput?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  designDirection?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  designDirectionHash?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  appSpec?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  generation?: Prisma.IntFieldUpdateOperationsInput | number
+  knownGoodCheckpointId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  documents?: Prisma.DocumentUpdateManyWithoutProjectNestedInput
 }
 
 export type ProjectUncheckedUpdateWithoutMessagesInput = {
@@ -545,6 +771,113 @@ export type ProjectUncheckedUpdateWithoutMessagesInput = {
   liveFiles?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   liveProgress?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   liveSandboxUrl?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  tasteInput?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  designDirection?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  designDirectionHash?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  appSpec?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  generation?: Prisma.IntFieldUpdateOperationsInput | number
+  knownGoodCheckpointId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  documents?: Prisma.DocumentUncheckedUpdateManyWithoutProjectNestedInput
+}
+
+export type ProjectCreateWithoutDocumentsInput = {
+  id?: string
+  name: string
+  userId: string
+  mode?: string
+  repoUrl?: string | null
+  baseBranch?: string
+  createdAt?: Date | string
+  updatedAt?: Date | string
+  liveFiles?: string | null
+  liveProgress?: string | null
+  liveSandboxUrl?: string | null
+  tasteInput?: string | null
+  designDirection?: string | null
+  designDirectionHash?: string | null
+  appSpec?: string | null
+  generation?: number
+  knownGoodCheckpointId?: string | null
+  messages?: Prisma.MessageCreateNestedManyWithoutProjectInput
+}
+
+export type ProjectUncheckedCreateWithoutDocumentsInput = {
+  id?: string
+  name: string
+  userId: string
+  mode?: string
+  repoUrl?: string | null
+  baseBranch?: string
+  createdAt?: Date | string
+  updatedAt?: Date | string
+  liveFiles?: string | null
+  liveProgress?: string | null
+  liveSandboxUrl?: string | null
+  tasteInput?: string | null
+  designDirection?: string | null
+  designDirectionHash?: string | null
+  appSpec?: string | null
+  generation?: number
+  knownGoodCheckpointId?: string | null
+  messages?: Prisma.MessageUncheckedCreateNestedManyWithoutProjectInput
+}
+
+export type ProjectCreateOrConnectWithoutDocumentsInput = {
+  where: Prisma.ProjectWhereUniqueInput
+  create: Prisma.XOR<Prisma.ProjectCreateWithoutDocumentsInput, Prisma.ProjectUncheckedCreateWithoutDocumentsInput>
+}
+
+export type ProjectUpsertWithoutDocumentsInput = {
+  update: Prisma.XOR<Prisma.ProjectUpdateWithoutDocumentsInput, Prisma.ProjectUncheckedUpdateWithoutDocumentsInput>
+  create: Prisma.XOR<Prisma.ProjectCreateWithoutDocumentsInput, Prisma.ProjectUncheckedCreateWithoutDocumentsInput>
+  where?: Prisma.ProjectWhereInput
+}
+
+export type ProjectUpdateToOneWithWhereWithoutDocumentsInput = {
+  where?: Prisma.ProjectWhereInput
+  data: Prisma.XOR<Prisma.ProjectUpdateWithoutDocumentsInput, Prisma.ProjectUncheckedUpdateWithoutDocumentsInput>
+}
+
+export type ProjectUpdateWithoutDocumentsInput = {
+  id?: Prisma.StringFieldUpdateOperationsInput | string
+  name?: Prisma.StringFieldUpdateOperationsInput | string
+  userId?: Prisma.StringFieldUpdateOperationsInput | string
+  mode?: Prisma.StringFieldUpdateOperationsInput | string
+  repoUrl?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  baseBranch?: Prisma.StringFieldUpdateOperationsInput | string
+  createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
+  updatedAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
+  liveFiles?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  liveProgress?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  liveSandboxUrl?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  tasteInput?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  designDirection?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  designDirectionHash?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  appSpec?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  generation?: Prisma.IntFieldUpdateOperationsInput | number
+  knownGoodCheckpointId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  messages?: Prisma.MessageUpdateManyWithoutProjectNestedInput
+}
+
+export type ProjectUncheckedUpdateWithoutDocumentsInput = {
+  id?: Prisma.StringFieldUpdateOperationsInput | string
+  name?: Prisma.StringFieldUpdateOperationsInput | string
+  userId?: Prisma.StringFieldUpdateOperationsInput | string
+  mode?: Prisma.StringFieldUpdateOperationsInput | string
+  repoUrl?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  baseBranch?: Prisma.StringFieldUpdateOperationsInput | string
+  createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
+  updatedAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
+  liveFiles?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  liveProgress?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  liveSandboxUrl?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  tasteInput?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  designDirection?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  designDirectionHash?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  appSpec?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  generation?: Prisma.IntFieldUpdateOperationsInput | number
+  knownGoodCheckpointId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  messages?: Prisma.MessageUncheckedUpdateManyWithoutProjectNestedInput
 }
 
 
@@ -554,10 +887,12 @@ export type ProjectUncheckedUpdateWithoutMessagesInput = {
 
 export type ProjectCountOutputType = {
   messages: number
+  documents: number
 }
 
 export type ProjectCountOutputTypeSelect<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = {
   messages?: boolean | ProjectCountOutputTypeCountMessagesArgs
+  documents?: boolean | ProjectCountOutputTypeCountDocumentsArgs
 }
 
 /**
@@ -577,6 +912,13 @@ export type ProjectCountOutputTypeCountMessagesArgs<ExtArgs extends runtime.Type
   where?: Prisma.MessageWhereInput
 }
 
+/**
+ * ProjectCountOutputType without action
+ */
+export type ProjectCountOutputTypeCountDocumentsArgs<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = {
+  where?: Prisma.DocumentWhereInput
+}
+
 
 export type ProjectSelect<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetSelect<{
   id?: boolean
@@ -590,7 +932,14 @@ export type ProjectSelect<ExtArgs extends runtime.Types.Extensions.InternalArgs 
   liveFiles?: boolean
   liveProgress?: boolean
   liveSandboxUrl?: boolean
+  tasteInput?: boolean
+  designDirection?: boolean
+  designDirectionHash?: boolean
+  appSpec?: boolean
+  generation?: boolean
+  knownGoodCheckpointId?: boolean
   messages?: boolean | Prisma.Project$messagesArgs<ExtArgs>
+  documents?: boolean | Prisma.Project$documentsArgs<ExtArgs>
   _count?: boolean | Prisma.ProjectCountOutputTypeDefaultArgs<ExtArgs>
 }, ExtArgs["result"]["project"]>
 
@@ -606,6 +955,12 @@ export type ProjectSelectCreateManyAndReturn<ExtArgs extends runtime.Types.Exten
   liveFiles?: boolean
   liveProgress?: boolean
   liveSandboxUrl?: boolean
+  tasteInput?: boolean
+  designDirection?: boolean
+  designDirectionHash?: boolean
+  appSpec?: boolean
+  generation?: boolean
+  knownGoodCheckpointId?: boolean
 }, ExtArgs["result"]["project"]>
 
 export type ProjectSelectUpdateManyAndReturn<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetSelect<{
@@ -620,6 +975,12 @@ export type ProjectSelectUpdateManyAndReturn<ExtArgs extends runtime.Types.Exten
   liveFiles?: boolean
   liveProgress?: boolean
   liveSandboxUrl?: boolean
+  tasteInput?: boolean
+  designDirection?: boolean
+  designDirectionHash?: boolean
+  appSpec?: boolean
+  generation?: boolean
+  knownGoodCheckpointId?: boolean
 }, ExtArgs["result"]["project"]>
 
 export type ProjectSelectScalar = {
@@ -634,11 +995,18 @@ export type ProjectSelectScalar = {
   liveFiles?: boolean
   liveProgress?: boolean
   liveSandboxUrl?: boolean
+  tasteInput?: boolean
+  designDirection?: boolean
+  designDirectionHash?: boolean
+  appSpec?: boolean
+  generation?: boolean
+  knownGoodCheckpointId?: boolean
 }
 
-export type ProjectOmit<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetOmit<"id" | "name" | "userId" | "mode" | "repoUrl" | "baseBranch" | "createdAt" | "updatedAt" | "liveFiles" | "liveProgress" | "liveSandboxUrl", ExtArgs["result"]["project"]>
+export type ProjectOmit<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetOmit<"id" | "name" | "userId" | "mode" | "repoUrl" | "baseBranch" | "createdAt" | "updatedAt" | "liveFiles" | "liveProgress" | "liveSandboxUrl" | "tasteInput" | "designDirection" | "designDirectionHash" | "appSpec" | "generation" | "knownGoodCheckpointId", ExtArgs["result"]["project"]>
 export type ProjectInclude<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = {
   messages?: boolean | Prisma.Project$messagesArgs<ExtArgs>
+  documents?: boolean | Prisma.Project$documentsArgs<ExtArgs>
   _count?: boolean | Prisma.ProjectCountOutputTypeDefaultArgs<ExtArgs>
 }
 export type ProjectIncludeCreateManyAndReturn<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = {}
@@ -648,6 +1016,7 @@ export type $ProjectPayload<ExtArgs extends runtime.Types.Extensions.InternalArg
   name: "Project"
   objects: {
     messages: Prisma.$MessagePayload<ExtArgs>[]
+    documents: Prisma.$DocumentPayload<ExtArgs>[]
   }
   scalars: runtime.Types.Extensions.GetPayloadResult<{
     id: string
@@ -661,6 +1030,12 @@ export type $ProjectPayload<ExtArgs extends runtime.Types.Extensions.InternalArg
     liveFiles: string | null
     liveProgress: string | null
     liveSandboxUrl: string | null
+    tasteInput: string | null
+    designDirection: string | null
+    designDirectionHash: string | null
+    appSpec: string | null
+    generation: number
+    knownGoodCheckpointId: string | null
   }, ExtArgs["result"]["project"]>
   composites: {}
 }
@@ -1056,6 +1431,7 @@ readonly fields: ProjectFieldRefs;
 export interface Prisma__ProjectClient<T, Null = never, ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs, GlobalOmitOptions = {}> extends Prisma.PrismaPromise<T> {
   readonly [Symbol.toStringTag]: "PrismaPromise"
   messages<T extends Prisma.Project$messagesArgs<ExtArgs> = {}>(args?: Prisma.Subset<T, Prisma.Project$messagesArgs<ExtArgs>>): Prisma.PrismaPromise<runtime.Types.Result.GetResult<Prisma.$MessagePayload<ExtArgs>, T, "findMany", GlobalOmitOptions> | Null>
+  documents<T extends Prisma.Project$documentsArgs<ExtArgs> = {}>(args?: Prisma.Subset<T, Prisma.Project$documentsArgs<ExtArgs>>): Prisma.PrismaPromise<runtime.Types.Result.GetResult<Prisma.$DocumentPayload<ExtArgs>, T, "findMany", GlobalOmitOptions> | Null>
   /**
    * Attaches callbacks for the resolution and/or rejection of the Promise.
    * @param onfulfilled The callback to execute when the Promise is resolved.
@@ -1096,6 +1472,12 @@ export interface ProjectFieldRefs {
   readonly liveFiles: Prisma.FieldRef<"Project", 'String'>
   readonly liveProgress: Prisma.FieldRef<"Project", 'String'>
   readonly liveSandboxUrl: Prisma.FieldRef<"Project", 'String'>
+  readonly tasteInput: Prisma.FieldRef<"Project", 'String'>
+  readonly designDirection: Prisma.FieldRef<"Project", 'String'>
+  readonly designDirectionHash: Prisma.FieldRef<"Project", 'String'>
+  readonly appSpec: Prisma.FieldRef<"Project", 'String'>
+  readonly generation: Prisma.FieldRef<"Project", 'Int'>
+  readonly knownGoodCheckpointId: Prisma.FieldRef<"Project", 'String'>
 }
     
 
@@ -1503,6 +1885,30 @@ export type Project$messagesArgs<ExtArgs extends runtime.Types.Extensions.Intern
   take?: number
   skip?: number
   distinct?: Prisma.MessageScalarFieldEnum | Prisma.MessageScalarFieldEnum[]
+}
+
+/**
+ * Project.documents
+ */
+export type Project$documentsArgs<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = {
+  /**
+   * Select specific fields to fetch from the Document
+   */
+  select?: Prisma.DocumentSelect<ExtArgs> | null
+  /**
+   * Omit specific fields from the Document
+   */
+  omit?: Prisma.DocumentOmit<ExtArgs> | null
+  /**
+   * Choose, which related nodes to fetch as well
+   */
+  include?: Prisma.DocumentInclude<ExtArgs> | null
+  where?: Prisma.DocumentWhereInput
+  orderBy?: Prisma.DocumentOrderByWithRelationInput | Prisma.DocumentOrderByWithRelationInput[]
+  cursor?: Prisma.DocumentWhereUniqueInput
+  take?: number
+  skip?: number
+  distinct?: Prisma.DocumentScalarFieldEnum | Prisma.DocumentScalarFieldEnum[]
 }
 
 /**

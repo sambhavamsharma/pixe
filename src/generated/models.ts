@@ -9,9 +9,16 @@
  * 🟢 You can import this file directly.
  */
 export type * from './models/Project'
+export type * from './models/QualityRun'
+export type * from './models/RepairAttempt'
+export type * from './models/Checkpoint'
+export type * from './models/Run'
 export type * from './models/Message'
 export type * from './models/Fragment'
 export type * from './models/ActivityEvent'
 export type * from './models/Usage'
+export type * from './models/SavedComponent'
+export type * from './models/CritiqueRound'
 export type * from './models/Settings'
+export type * from './models/Document'
 export type * from './commonInputTypes'
