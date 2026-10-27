@@ -67,7 +67,7 @@ export async function runQualityPipeline(args: QualityPipelineArgs): Promise<Qua
 
   try {
     const initial = withExtra(
-      await runVerification(await args.makeTarget(), { mode: "full", runId: qualityRunId ?? undefined, onStage }),
+      await runVerification(await args.makeTarget(), { mode: "full", runId: qualityRunId ?? undefined, onStage, isCancelled: args.isCancelled }),
       args.extraChecks,
     );
     await args.log(headline(initial));
@@ -80,7 +80,7 @@ export async function runQualityPipeline(args: QualityPipelineArgs): Promise<Qua
         generation: args.generation,
         sandbox: args.sandbox,
         verify: async (mode, only) =>
-          runVerification(await args.makeTarget(), { mode, only, runId: qualityRunId ?? undefined, onStage }),
+          runVerification(await args.makeTarget(), { mode, only, runId: qualityRunId ?? undefined, onStage, isCancelled: args.isCancelled }),
         agentRepair: args.agentRepair,
         appSpec: args.appSpec,
         qualityRunId,
@@ -101,6 +101,7 @@ export async function runQualityPipeline(args: QualityPipelineArgs): Promise<Qua
             runId: qualityRunId ?? undefined,
             onStage,
             repairAttempts: loop.attempts,
+            isCancelled: args.isCancelled,
           }),
           args.extraChecks,
         );

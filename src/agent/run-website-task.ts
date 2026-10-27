@@ -11,6 +11,7 @@ import {
   setSandboxOwner,
   readServerLog,
   getSandboxUrl,
+  whenServerReady,
   setBuildActivityProbe,
   localSandboxDirs,
 } from "@/inngest/sandbox";
@@ -30,11 +31,13 @@ import {
 } from "@/lib/conversation";
 import {
   clearCancel,
+  clearProgress,
   isCancelled,
   isRunActive,
   readLiveFiles,
   recordProgress,
   recordSandboxUrl,
+  runInBackground,
 } from "@/lib/run-context";
 import {
   applyPlan,
@@ -53,7 +56,7 @@ import { DEFAULT_BUDGET } from "@/lib/repair/policy";
 import { runVerification } from "@/lib/verification/run";
 import { agentGatePassed, formatForAgent, headline } from "@/lib/verification/format";
 import type { VerifyTarget } from "@/lib/verification/context";
-import type { CheckResult } from "@/lib/verification/types";
+import type { CheckResult, VerificationReport } from "@/lib/verification/types";
 import type { AppSpec } from "@/lib/app-spec/schema";
 import { deriveAppSpec } from "@/lib/app-spec/derive";
 import { mergeAppSpec, parseSpecFromText, readStoredSpec, specFingerprint, syncSpecWithCode } from "@/lib/app-spec/parse";
@@ -584,7 +587,7 @@ export async function runWebsiteTask(input: {
       tasteChanged,
       designBrief,
       assetNote,
-      assetManifest,
+      scoutPlan,
       styleKey: designStyleKey,
     } = await step.run(
       "resolve-taste",
@@ -595,7 +598,7 @@ export async function runWebsiteTask(input: {
             tasteChanged: false,
             designBrief: "",
             assetNote: "",
-            assetManifest: [] as AssetManifestEntry[],
+            scoutPlan: null as { assetPlan: AssetRole[]; seedWords: string[] } | null,
             styleKey: null as string | null,
           };
         }
@@ -644,42 +647,53 @@ export async function runWebsiteTask(input: {
           await logActivity(input.projectId, "taste", "Design direction set", direction.narrative.slice(0, 120));
         }
 
-        // Asset Scout - config-gated (UNSPLASH_ACCESS_KEY), never blocks the
-        // build. Skipped on an ordinary follow-up with no taste change, since
-        // the images already in the sandbox are still correct.
-        let manifest: AssetManifestEntry[] = [];
-        let note = composePicsumFallbackNote(seedWords);
-        if ((!isFollowUp || changed) && !localOnly) {
-          const sandbox = await getSandbox(sandboxId);
-          const scouted = await runAssetScout({
-            sandbox,
-            assetPlan,
-            prompt: promptValue,
-            namespace: input.projectId.slice(0, 8),
-          });
-          manifest = scouted.manifest;
-          note = composeAssetNote(manifest, seedWords);
-          if (manifest.length) {
-            await logActivity(
-              input.projectId,
-              "taste",
-              "Downloaded real photography",
-              `${manifest.length} image(s)`,
-            );
-          }
-        }
-
         return {
           tasteChanged: changed,
           designBrief: brief,
-          assetNote: note,
-          assetManifest: manifest,
+          // Placeholder photos until the scout below has real ones.
+          assetNote: composePicsumFallbackNote(seedWords),
+          // The Asset Scout is skipped on an ordinary follow-up with no taste
+          // change, since the images already in the sandbox are still correct.
+          scoutPlan: (!isFollowUp || changed) && !localOnly ? { assetPlan, seedWords } : null,
           // The dominant style, recorded on anything this build keeps, so a
           // later search can tell a cinematic card from an editorial one.
           styleKey: direction?.styleBlend?.[0]?.key ?? null,
         };
       },
     );
+
+    /*
+     * Asset Scout: real photographs for the roles in the asset plan. It never
+     * blocks the build, and it no longer holds it up either: it downloads
+     * while the backend is generated and the planner thinks, and the router
+     * waits for it only before handing over to the first agent that writes
+     * pages - the one that needs to know which photos exist.
+     */
+    const scouting: Promise<{ note: string; manifest: AssetManifestEntry[] } | null> = scoutPlan
+      ? (async () => {
+          const sandbox = await getSandbox(sandboxId);
+          const scouted = await runAssetScout({
+            sandbox,
+            assetPlan: scoutPlan.assetPlan,
+            prompt: promptValue,
+            namespace: input.projectId.slice(0, 8),
+          });
+          if (scouted.manifest.length) {
+            await logActivity(input.projectId, "taste", "Downloaded real photography", `${scouted.manifest.length} image(s)`);
+          }
+          return { note: composeAssetNote(scouted.manifest, scoutPlan.seedWords), manifest: scouted.manifest };
+        })().catch((e) => {
+          console.warn("[asset-scout] failed:", (e as Error)?.message);
+          return null;
+        })
+      : Promise.resolve(null);
+    let scoutApplied = false;
+    const applyScoutedAssets = async (data: AgentState) => {
+      if (scoutApplied) return;
+      scoutApplied = true;
+      const scouted = await scouting;
+      if (scouted) data.assetNote = scouted.note;
+    };
 
     /*
      * The backend, generated before any agent writes a page: the database, the
@@ -764,6 +778,8 @@ export async function runWebsiteTask(input: {
 
     /** What verification looks at, rebuilt each time so it sees the newest files. */
     const verificationTarget = async (): Promise<VerifyTarget> => {
+      // Every check talks to the preview server, which is started in the background.
+      await whenServerReady(input.projectId);
       const sandbox = await getSandbox(sandboxId);
       return {
         projectId: input.projectId,
@@ -1024,6 +1040,9 @@ export async function runWebsiteTask(input: {
           return planningAgent;
         }
 
+        // Every agent from here on writes pages, so it needs the real photos.
+        await applyScoutedAssets(data);
+
         /*
          * 2. The shell, before anything imports it. Skipped on a follow-up,
          *    where it already exists, and bounded so a model that never emits
@@ -1136,27 +1155,21 @@ export async function runWebsiteTask(input: {
     }
 
     /*
-     * Visual Critique Loop: screenshot -> vision model -> targeted refinement,
-     * 0-3 rounds. Runs OUTSIDE the network (like the title/response generators
-     * below), so it costs zero turns from AGENT_MAX_ITER. Every failure mode -
-     * no vision model configured, screenshot capture failing, the vision call
-     * failing, a refinement round breaking the build - returns the current
-     * files unchanged; the build proceeds exactly as if this never ran.
+     * What happens once the agents are done, in the order the person waiting
+     * cares about.
+     *
+     * The site is shown as soon as it passes the quick checks the agents run
+     * themselves - the compiler, every route, a browser load of each page. The
+     * visual review, the full suite (production build, links, forms,
+     * accessibility, the app's acceptance tests) and any repair then carry on
+     * in the background. On a generated app those took six minutes and more,
+     * all of it spent with a finished site hidden behind a spinner. Download
+     * and deploy are gated on the full result server-side (export-gate.ts), so
+     * nothing leaves Pixe before it is in.
+     *
+     * A build that fails the quick checks is not shown early: the full pipeline
+     * with repair runs first, as it always did, because repair may rescue it.
      */
-    /*
-     * The visual review's result, as a check in the verification report. Info
-     * severity: an optional model's opinion never blocks a build, but whether
-     * it ran - and why not - is part of an honest report.
-     */
-    let visualCheck: CheckResult = visualReviewSkipped(
-      !ENABLE_VISUAL_CRITIQUE
-        ? "Visual review is turned off (ENABLE_VISUAL_CRITIQUE=false)"
-        : specMode
-          ? "Not run for a prescriptive spec"
-          : isFollowUp && !tasteChanged
-            ? "Not re-run for a follow-up change"
-            : "No design brief to review against",
-    );
 
     /*
      * A real snapshot before each visual refinement, so one that breaks the
@@ -1189,7 +1202,30 @@ export async function runWebsiteTask(input: {
       },
     };
 
-    if (ENABLE_VISUAL_CRITIQUE && !specMode && (!isFollowUp || tasteChanged) && designBrief) {
+    /*
+     * Visual Critique Loop: screenshot -> vision model -> targeted refinement,
+     * 0-3 rounds. Runs OUTSIDE the network, so it costs zero turns from
+     * AGENT_MAX_ITER. Every failure mode - no vision model configured,
+     * screenshot capture failing, the vision call failing, a refinement round
+     * breaking the build - leaves the files as they were.
+     *
+     * Returns the review's result as a check in the verification report. Info
+     * severity: an optional model's opinion never blocks a build, but whether
+     * it ran - and why not - is part of an honest report.
+     */
+    const runVisualReview = async (isStopped: () => boolean): Promise<CheckResult> => {
+      if (!(ENABLE_VISUAL_CRITIQUE && !specMode && (!isFollowUp || tasteChanged) && designBrief)) {
+        return visualReviewSkipped(
+          !ENABLE_VISUAL_CRITIQUE
+            ? "Visual review is turned off (ENABLE_VISUAL_CRITIQUE=false)"
+            : specMode
+              ? "Not run for a prescriptive spec"
+              : isFollowUp && !tasteChanged
+                ? "Not re-run for a follow-up change"
+                : "No design brief to review against",
+        );
+      }
+
       const critiqueSandboxUrl = await step.run("get-sandbox-url-for-critique", async () => {
         const sandbox = await getSandbox(sandboxId);
         return getSandboxUrl(sandbox);
@@ -1215,10 +1251,11 @@ export async function runWebsiteTask(input: {
         },
         maxRounds: VISUAL_CRITIQUE_ROUNDS,
         refinementMaxIter: VISUAL_REFINEMENT_MAX_ITER,
+        isCancelled: isStopped,
       });
       result.state.data.files = critique.files;
-      visualCheck = visualReviewCheck(critique.roundsRun, critique.skippedReason);
-    }
+      return visualReviewCheck(critique.roundsRun, critique.skippedReason);
+    };
 
     const fragmentTitleGenerator = createAgent({
       name: "fragment-title-generator",
@@ -1240,6 +1277,7 @@ export async function runWebsiteTask(input: {
      * model answering with nothing but thoughts - and that used to throw out of
      * the run after the work was finished, so nothing was saved and a site
      * that had passed verification never appeared. Now they fall back instead.
+     * Independent of each other, so they run together rather than in turn.
      */
     const describe = async (agent: typeof fragmentTitleGenerator): Promise<string> => {
       try {
@@ -1250,12 +1288,15 @@ export async function runWebsiteTask(input: {
         return "";
       }
     };
-    const fragmentTitle = (await describe(fragmentTitleGenerator)) || "Fragment";
+    const [titleText, describedReply] = await Promise.all([
+      describe(fragmentTitleGenerator),
+      describe(responseGenerator),
+    ]);
+    const fragmentTitle = titleText || "Fragment";
     const summaryText = (result.state.data.summary || "")
       .replace(/<\/?task_summary>/g, "")
       .trim();
-    const replyText =
-      (await describe(responseGenerator)) || summaryText || "Your site is built.";
+    const replyText = describedReply || summaryText || "Your site is built.";
 
     /*
      * The agents may have changed the data model while working. If the schema
@@ -1276,48 +1317,206 @@ export async function runWebsiteTask(input: {
     }
 
     /*
-     * Final gate: the full verification suite, then bounded repair of what it
-     * found, then the full suite again if anything was changed - see
+     * The full verification suite, then bounded repair of what it found, then
+     * the full suite again if anything was changed - see
      * src/agent/quality-pipeline.ts. The agent can claim success without ever
      * calling verifyApp (or after breaking the build), so the real thing is
      * checked here, and recorded: the report is what the project page, the
      * download and the deploy all read.
      */
-    const quality = await step.run("verify-and-repair", async () => {
-      try {
-        const sandbox = await getSandbox(sandboxId);
-        // The repair agent only when the coding model can actually call tools.
-        const canRepair = await assessRole({ ...publicConfig, apiKey }, codingModel, "tool-calling")
-          .then((a) => a.ok || !a.definitive)
-          .catch(() => true);
-        return await runQualityPipeline({
-          projectId: input.projectId,
-          trigger: isFollowUp ? "follow-up" : "build",
-          generation,
-          sandbox,
-          makeTarget: verificationTarget,
-          agentRepair: canRepair
-            ? makeAgentRepairer({
-                projectId: input.projectId,
-                sandboxId,
-                model,
-                codingModel,
-                maxIter: DEFAULT_BUDGET.agentMaxIter,
-                verify: verifyForAgent,
-                logActivity: (phase, label, detail) => logActivity(input.projectId, phase, label, detail),
-              })
-            : undefined,
-          repair: ENABLE_REPAIR && !isCancelled(input.projectId),
-          appSpec,
-          isCancelled: () => isCancelled(input.projectId),
-          log: (label, detail) => logActivity(input.projectId, "verify", label, detail),
-          extraChecks: [visualCheck],
-        });
-      } catch (e) {
-        console.warn("[website] verification pipeline failed:", (e as Error)?.message);
-        return null;
-      }
+    const runFullChecks = (isStopped: () => boolean, visualCheck: CheckResult) =>
+      step.run("verify-and-repair", async () => {
+        try {
+          const sandbox = await getSandbox(sandboxId);
+          // The repair agent only when the coding model can actually call tools.
+          const canRepair = await assessRole({ ...publicConfig, apiKey }, codingModel, "tool-calling")
+            .then((a) => a.ok || !a.definitive)
+            .catch(() => true);
+          return await runQualityPipeline({
+            projectId: input.projectId,
+            trigger: isFollowUp ? "follow-up" : "build",
+            generation,
+            sandbox,
+            makeTarget: verificationTarget,
+            agentRepair: canRepair
+              ? makeAgentRepairer({
+                  projectId: input.projectId,
+                  sandboxId,
+                  model,
+                  codingModel,
+                  maxIter: DEFAULT_BUDGET.agentMaxIter,
+                  verify: verifyForAgent,
+                  logActivity: (phase, label, detail) => logActivity(input.projectId, phase, label, detail),
+                })
+              : undefined,
+            repair: ENABLE_REPAIR && !isStopped(),
+            appSpec,
+            isCancelled: isStopped,
+            log: (label, detail) => logActivity(input.projectId, "verify", label, detail),
+            extraChecks: [visualCheck],
+          });
+        } catch (e) {
+          console.warn("[website] verification pipeline failed:", (e as Error)?.message);
+          return null;
+        }
+      });
+
+    // Said in the reply, so a build that is only partly verified is never presented as fully checked.
+    const verificationNote = (report: VerificationReport | null) =>
+      report
+        ? `\n\nVerification: ${headline(report)}.` +
+          (report.repairAttempts.length
+            ? ` Repair attempts: ${report.repairAttempts.map((a) => a.outcome).join(", ")}.`
+            : "")
+        : "";
+
+    // What the build is made of now, repairs and refinements included.
+    const currentFiles = async () => ({ ...(result.state.data.files ?? {}), ...(await readLiveFiles(input.projectId)) });
+
+    /*
+     * Keep the components this build produced, so later builds can start from
+     * them instead of re-deriving the same patterns - see
+     * src/lib/component-memory.ts.
+     *
+     * Only from a build that verified: harvesting from a failed one would fill
+     * the memory with components that do not compile and hand them to the
+     * next build as a good starting point. Never in spec mode: those
+     * components are transcriptions of a supplied spec, not this account's own
+     * design decisions.
+     */
+    const rememberComponents = async (files: Record<string, string>) => {
+      if (specMode || !ownerId) return;
+      await step.run("remember-components", async () => {
+        try {
+          const { saved } = await harvestComponents({
+            userId: ownerId,
+            projectId: input.projectId,
+            files,
+            styleKey: designStyleKey,
+          });
+          if (saved > 0) {
+            await logActivity(input.projectId, "done", "Saved components", `${saved} component(s) kept for later builds`);
+          }
+        } catch (e) {
+          // A memory that fails to record must not fail the build.
+          console.warn("[component-memory] harvest failed:", (e as Error)?.message);
+        }
+        return true;
+      });
+    };
+
+    const sandboxUrl = await step.run("get-sandbox-url", async () => {
+      const sandbox = await getSandbox(sandboxId);
+      return getSandboxUrl(sandbox);
     });
+
+    // Settled long ago unless no agent after the planner ever ran.
+    const assetManifest = (await scouting)?.manifest ?? [];
+
+    /*
+     * The quick gate. The network only ends cleanly once a verifyApp call has
+     * passed, but the design pass can write after that, so it is run once more
+     * on what is actually there now.
+     */
+    const quickPassed = result.state.data.summary
+      ? await step.run("quick-gate", async () => {
+          try {
+            const report = await runVerification(await verificationTarget(), { mode: "quick" });
+            if (!agentGatePassed(report)) await logActivity(input.projectId, "verify", "Quick checks failed", headline(report));
+            return agentGatePassed(report);
+          } catch (e) {
+            console.warn("[website] quick gate failed to run:", (e as Error)?.message);
+            return false;
+          }
+        })
+      : false;
+
+    if (quickPassed && Object.keys(await currentFiles()).length > 0) {
+      const files = await currentFiles();
+      const fullStack = appSpec?.kind === "fullstack";
+      const pendingNote =
+        "\n\nVerification: the quick checks passed. The full checks (production build, links, forms, " +
+        (fullStack ? "accessibility and the app's own tests" : "accessibility") +
+        (ENABLE_VISUAL_CRITIQUE && !specMode && (!isFollowUp || tasteChanged) && designBrief ? ", plus a visual review" : "") +
+        ") are running now; download and deploy unlock when they finish.";
+
+      // The turn counter belongs to the agents, who are done.
+      await clearProgress(input.projectId);
+      const saved = await step.run("save-result", async () =>
+        prisma.message.create({
+          data: {
+            projectId: input.projectId,
+            content: replyText + pendingNote,
+            role: "ASSISTANT",
+            type: "RESULT",
+            fragment: {
+              create: {
+                sandboxUrl,
+                title: fragmentTitle,
+                files,
+                // Prisma's Json input type doesn't structurally accept a typed
+                // array without help - assetManifest is genuinely an array.
+                assetManifest: assetManifest as object,
+              },
+            },
+          },
+          select: { id: true, fragment: { select: { id: true } } },
+        }),
+      );
+      await logActivity(input.projectId, "done", "Ready", `${Object.keys(files).length} file(s) - the full checks carry on in the background`);
+
+      runInBackground(input.projectId, async (isStopped) => {
+        const visualCheck = await runVisualReview(isStopped);
+        const quality = isStopped() ? null : await runFullChecks(isStopped, visualCheck);
+
+        if (isStopped()) {
+          await logActivity(input.projectId, "verify", "Full checks stopped before they finished");
+          await prisma.message
+            .update({
+              where: { id: saved.id },
+              data: { content: replyText + "\n\nVerification: the quick checks passed; the full checks were stopped before they finished." },
+            })
+            .catch(() => {});
+          // A Stop meant for this work must not cancel the next thing the user starts.
+          clearCancel(input.projectId);
+          return;
+        }
+
+        const report = quality?.report ?? null;
+        const finalFiles = await currentFiles();
+        // The reply and the Files tab describe the build as it ended up, refinements and repairs included.
+        await prisma.message.update({ where: { id: saved.id }, data: { content: replyText + verificationNote(report) } });
+        if (saved.fragment) {
+          await prisma.fragment.update({ where: { id: saved.fragment.id }, data: { files: finalFiles } });
+        }
+        const passed = report ? report.outcome !== "failed" : false;
+        await logActivity(
+          input.projectId,
+          "verify",
+          passed ? "Full checks finished" : "Full checks found problems",
+          report ? headline(report) : "The full checks could not run",
+        );
+        if (passed) await rememberComponents(finalFiles);
+      });
+
+      return {
+        url: sandboxUrl,
+        title: "Fragment",
+        files,
+        summary: result.state.data.summary,
+        verification: "pending",
+      };
+    }
+
+    /*
+     * Not ready to show: the agent never finished, or what it left fails the
+     * quick checks. The visual review is skipped - polishing a build that does
+     * not run is wasted - and the full pipeline gets its chance to repair it
+     * before anything is said.
+     */
+    const quality = result.state.data.summary
+      ? await runFullChecks(() => isCancelled(input.projectId), visualReviewSkipped("The build did not pass its quick checks"))
+      : null;
 
     // If the pipeline itself could not run, the quick suite is the gate.
     const finalReport = quality?.report ?? null;
@@ -1325,8 +1524,7 @@ export async function runWebsiteTask(input: {
     const finalPassed = finalReport ? finalReport.outcome !== "failed" : Boolean(fallback?.passed);
     const finalText = finalReport ? formatForAgent(finalReport) : fallback?.report ?? "";
 
-    // What the build is made of now, repairs included.
-    const builtFiles = { ...(result.state.data.files ?? {}), ...(await readLiveFiles(input.projectId)) };
+    const builtFiles = await currentFiles();
     const fileCount = Object.keys(builtFiles).length;
 
     const isError =
@@ -1347,19 +1545,6 @@ export async function runWebsiteTask(input: {
         : "The generated app did not pass verification:\n\n" +
           finalText.slice(0, 1500);
 
-    // Said in the reply, so a build that is only partly verified is never presented as fully checked.
-    const verificationNote = finalReport
-      ? `\n\nVerification: ${headline(finalReport)}.` +
-        (finalReport.repairAttempts.length
-          ? ` Repair attempts: ${finalReport.repairAttempts.map((a) => a.outcome).join(", ")}.`
-          : "")
-      : "";
-
-    const sandboxUrl = await step.run("get-sandbox-url", async () => {
-      const sandbox = await getSandbox(sandboxId);
-      return getSandboxUrl(sandbox);
-    });
-
     await step.run("finish-activity", async () => {
       await logActivity(
         input.projectId,
@@ -1370,43 +1555,7 @@ export async function runWebsiteTask(input: {
       return true;
     });
 
-    /*
-     * Keep the components this build produced, so later builds can start from
-     * them instead of re-deriving the same patterns - see
-     * src/lib/component-memory.ts.
-     *
-     * Only when the build verified. isError covers exactly that: the agent
-     * finished, wrote files, and every route answered 200. Harvesting from a
-     * failed build would fill the memory with components that do not compile
-     * and then hand them to the next build as a good starting point.
-     *
-     * Never in spec mode: those components are transcriptions of a supplied
-     * spec, not this account's own design decisions.
-     */
-    if (!isError && !specMode && ownerId) {
-      await step.run("remember-components", async () => {
-        try {
-          const { saved } = await harvestComponents({
-            userId: ownerId,
-            projectId: input.projectId,
-            files: builtFiles,
-            styleKey: designStyleKey,
-          });
-          if (saved > 0) {
-            await logActivity(
-              input.projectId,
-              "done",
-              "Saved components",
-              `${saved} component(s) kept for later builds`
-            );
-          }
-        } catch (e) {
-          // A memory that fails to record must not fail the build.
-          console.warn("[component-memory] harvest failed:", (e as Error)?.message);
-        }
-        return true;
-      });
-    }
+    if (!isError) await rememberComponents(builtFiles);
 
     await step.run("save-result", async () => {
       if (isError) {
@@ -1423,7 +1572,7 @@ export async function runWebsiteTask(input: {
       return await prisma.message.create({
         data: {
           projectId: input.projectId,
-          content: replyText + verificationNote,
+          content: replyText + verificationNote(finalReport),
           role: "ASSISTANT",
           type: "RESULT",
           fragment: {
@@ -1431,8 +1580,6 @@ export async function runWebsiteTask(input: {
               sandboxUrl: sandboxUrl,
               title: fragmentTitle,
               files: builtFiles,
-              // Prisma's Json input type doesn't structurally accept a typed
-              // array without help - assetManifest is genuinely an array.
               assetManifest: assetManifest as object,
             }
           }

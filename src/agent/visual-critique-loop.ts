@@ -65,6 +65,11 @@ export interface VisualCritiqueLoopArgs {
     take: (label: string) => Promise<unknown>;
     rollback: (token: unknown) => Promise<{ restored: boolean; reason?: string }>;
   };
+  /**
+   * Checked before each round. The review runs after the result is shown, so
+   * a follow-up message has to be able to end it rather than wait it out.
+   */
+  isCancelled?: () => boolean;
 }
 
 export interface VisualCritiqueLoopResult {
@@ -118,6 +123,7 @@ export async function runVisualCritiqueLoop(args: VisualCritiqueLoopArgs): Promi
   await args.store?.clear();
 
   for (let round = 0; round < maxRounds; round++) {
+    if (args.isCancelled?.()) return { files: currentFiles, roundsRun: round, skippedReason: "cancelled" };
     await args.logActivity(`Visual review, round ${round + 1}`);
 
     const screenshot = await captureScreenshot(args.sandboxUrl);

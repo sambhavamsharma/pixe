@@ -1,6 +1,6 @@
 import { runProjectTask } from "@/agent";
 import { prisma } from "@/lib/db"
-import { isRunActive } from "@/lib/run-context";
+import { claimFromBackground, isRunActive, markRunActive } from "@/lib/run-context";
 import { createTRPCRouter, protectedProcedure } from "@/trpc/init"
 import { TRPCError } from "@trpc/server";
 
@@ -60,7 +60,14 @@ export const messagesRouter = createTRPCRouter({
              * in local-sandbox mode both builds share the one workspace on
              * disk, so a second run corrupts the first one's files.
              */
-            if (isRunActive(input.projectId)) {
+            /*
+             * The one exception: the last build's result is already shown and
+             * only its background checks are still going. Those are about a
+             * version the user has moved past, so the new message stops them
+             * and runs once they have - instead of refusing for minutes.
+             */
+            const takeover = claimFromBackground(input.projectId);
+            if (!takeover && isRunActive(input.projectId)) {
                 throw new TRPCError({ code: "CONFLICT", message: "This project is already running." });
             }
 
@@ -75,10 +82,18 @@ export const messagesRouter = createTRPCRouter({
 
             // Run the agent in the background; the client follows progress via
             // the activity feed and the messages list, so we do not await it.
-            void runProjectTask({
-                projectId: input.projectId,
-                value: input.value,
-            }).catch((e) => console.error("agent task failed", e));
+            void (async () => {
+                if (takeover) {
+                    await takeover;
+                    // Claimed before runProjectTask's first await, so nothing
+                    // slips in between the background work ending and this run.
+                    markRunActive(input.projectId);
+                }
+                await runProjectTask({
+                    projectId: input.projectId,
+                    value: input.value,
+                });
+            })().catch((e) => console.error("agent task failed", e));
 
             return createdMessage;
         }),

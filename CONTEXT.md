@@ -237,22 +237,21 @@ D:\pixe
 2. Pick the prompt size. The long `WEBSITE_BUILD_PROMPT` (~3.3k tokens) is replaced by `..._COMPACT` (~360 tokens) when the provider is local **or** `AGENT_MAX_TOKENS ≤ 4096`.
 3. **Spec detection** (§7.5), on the current message *or* the project's first message. Spec mode turns off the taste brief, scaffold, design pass, critique, component tools and harvest.
 4. Attach component tools: 21st.dev and Componentry (§7.3), and component memory if it is non-empty.
-5. Create the sandbox and **record `liveSandboxUrl` immediately**, so the preview shows the build in progress.
+5. Create the sandbox and **record `liveSandboxUrl` immediately**, so the preview shows the build in progress. The dev server is **started, not awaited** (`createSandbox`); anything that talks to it first calls `whenServerReady(projectId)` (the verification target, the agents' `terminal` tool, manual verification). `ensureServer` allows one start per project at a time.
 6. Load the previous 5 messages.
 7. **Carry previous files:** write `liveFiles` back into the sandbox, because creating a sandbox resets `app/` to the template.
 8. `isFollowUp` = a Fragment exists **and** files were carried over. A follow-up skips plan, scaffold and design (unless the taste changed) and is told to make the smallest change.
 9. Stage attachments: copy `.uploads/*` into the sandbox's `public/uploads/` and rewrite the URLs in the prompt and history.
-10. **Taste:** resolve or reuse the Design Direction (cached on `Project.designDirection`, keyed by `designDirectionHash`). Run the asset scout on a fresh build or after a taste change.
+10. **Taste:** resolve or reuse the Design Direction (cached on `Project.designDirection`, keyed by `designDirectionHash`). The asset scout (fresh build or taste change) is **started here but not awaited**: it downloads while the backend is generated and the planner runs. The router awaits it (`applyScoutedAssets`) before the first agent after the planner, and swaps `state.data.assetNote` from the picsum fallback to the real photos.
 11. Build the initial conversation: history, then a sandbox/asset note, then **the request last**.
 12. Run the network (router below), within the `AGENT_MAX_ITER` turn budget.
 13. On a provider error, save a readable ERROR message and return `{ok:false,status}`. `index.ts` may then retry with the next key.
 14. If stopped, save a CANCELLED message. The files stay in place.
-15. **Visual Critique Loop** (§7.2): runs outside the network, only when the run is not in spec mode, is not a plain follow-up, and has a brief.
-16. Title and reply generators (utility model, 1,024 tokens each). If either fails, a fallback text is used.
-17. **Final verification gate** (`runVerification()`, rerun server-side).
-18. `isError` = no `<task_summary>` **or** 0 files **or** the final check failed.
-19. On success and not spec mode, harvest components (§7.3).
-20. Save the Message. On success it gets a Fragment (files, sandboxUrl, assetManifest).
+15. Title and reply generators (utility model, 1,024 tokens each), **in parallel**. If either fails, a fallback text is used.
+16. Sync the data layer for a full-stack app, then the **quick gate**: one `quick` verification of what is on disk now (the design pass can write after the agents' last `verifyApp`).
+17. **Quick gate passed:** save the RESULT Message and Fragment at once, with a note that the full checks are running. Then, via `runInBackground` (§7.9): the Visual Critique Loop (§7.2), the full quality pipeline (§7.12), updating the message's verification note and the Fragment's files, and harvesting components (§7.3) if it passed. Download and deploy stay gated on that result (§7.17).
+18. **Quick gate failed** (or no `<task_summary>`): the critique is skipped and the full pipeline with repair runs in the foreground, as before; `isError` = no `<task_summary>` **or** 0 files **or** the final check failed.
+19. Measured without a model (`src/e2e/timing.e2e.test.ts`, the generated customer manager): the full suite took 328-742 s across three runs, the quick gate 40-50 s. That difference is what a user no longer waits for.
 
 **Router**, around `run-website-task.ts:1316`:
 ```ts
@@ -453,6 +452,7 @@ TasteInput (styleKeys, blend, 4 sliders 0–100, free text, industry, audience)
 - **`ActivityEvent`:** an append-only feed, with consecutive duplicates collapsed. The client polls it. `liveFiles` is polled every 1.5 s and critique rounds every 3 s.
 - **Cancel:** an in-memory `Set` on `globalThis`, checked by the router every turn and between key retries. It produces a `CANCELLED` message.
 - **Run-active set:** `messages.create` and `projects.resume` refuse with CONFLICT while a run is active. After a server restart, this is also how stale `liveProgress` is detected.
+- **Background work** (`runInBackground`): a website build's full checks after its result is shown. `isRunActive` stays true for it (restore, verify and resume are refused), but `messages.create` may take over: `claimFromBackground` stops it (between verification stages, critique rounds and repair attempts, via `VerifyOptions.isCancelled`), waits, and then starts the new run. The Stop button also stops it.
 - **Resume:** sends the latest user message again. The runners pick up what is already on disk.
 
 ### 7.10 Export and deploy
@@ -486,7 +486,7 @@ TasteInput (styleKeys, blend, 4 sliders 0–100, free text, industry, audience)
 - **Modes** (`run.ts`):
   - `quick` is what the build agents' `verifyApp` calls: page invariants, `tsc`, local imports, app-spec consistency, server, every route, and a browser load of each route (runtime errors, console errors, failed requests).
   - `targeted` re-runs the failing checks plus that regression subset.
-  - `full` adds dependency, config and env checks, links, a generic form smoke test, axe accessibility, a screenshot, an isolated `next build` (in `.local-sandbox/verify/`, never in the live workspace) and spec-derived acceptance tests.
+  - `full` adds dependency, config and env checks, links, a generic form smoke test, axe accessibility, a screenshot, an isolated `next build` (in `.local-sandbox/verify/`, never in the live workspace) and spec-derived acceptance tests. The build starts right after the type check and runs **alongside** the page, browser and acceptance checks. Whether that saves time is not yet shown: the build took 35 s in two timing runs and 273 s in a third, and the browser checks slowed under the contention.
 - **Classification** (`classify.ts`) is deterministic: `tsc` lines, dev-server and build logs, and browser evidence become findings (`invalid-import`, `missing-dependency`, `runtime-exception`, `bundle-failure`, `missing-asset`, `broken-link`, `auth`, `database`, …). A model never decides what was observed.
 - **Repair loop** (`engine.ts`, `policy.ts`):
   - Each attempt: snapshot → fix → targeted re-check → keep only if strictly better with nothing new broken (`compareChecks`) → otherwise roll back exactly the files the attempt touched.

@@ -1,6 +1,7 @@
 import { createTool, type Tool } from "@inngest/agent-kit";
 import { z } from "zod";
 
+import { whenServerReady } from "@/inngest/sandbox";
 import { getSandbox } from "@/inngest/utils";
 import {
   checkFileContent,
@@ -106,6 +107,9 @@ export function createWebsiteTools<S extends WebsiteToolState>(deps: WebsiteTool
         const buffers = { stdout: "", stderr: "" };
 
         try {
+          // An agent's curl against a server still compiling its first page
+          // would read as the site being down.
+          await whenServerReady(projectId);
           const sandbox = await getSandbox(sandboxId);
           const result = await sandbox.commands.run(command, {
             onStdout: (data: string) => {

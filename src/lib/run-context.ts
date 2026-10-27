@@ -269,7 +269,70 @@ export function markRunFinished(projectId: string): void {
 }
 
 export function isRunActive(projectId: string): boolean {
-  return activeStore.__pixeActive!.has(projectId);
+  return activeStore.__pixeActive!.has(projectId) || backgroundStore.__pixeBackground!.has(projectId);
+}
+
+/**
+ * Work a run carries on with after its result is already shown: the full
+ * verification, the visual review and repair, which took six minutes or more
+ * and used to stand between a finished site and the person who asked for it.
+ *
+ * The project still counts as running while it goes on - a restore or a
+ * second verification would race it over the same files - but a new message
+ * is allowed to take over: it asks the work to stop, waits for it, and starts
+ * its own run. `superseded` is claimed synchronously, so a double-submit
+ * cannot queue two runs behind the same background job.
+ */
+interface BackgroundWork {
+  stopRequested: boolean;
+  superseded: boolean;
+  done: Promise<void>;
+}
+
+const backgroundStore = globalThis as unknown as { __pixeBackground?: Map<string, BackgroundWork> };
+backgroundStore.__pixeBackground ??= new Map<string, BackgroundWork>();
+
+export function runInBackground(
+  projectId: string,
+  work: (isStopped: () => boolean) => Promise<void>,
+): void {
+  const entry: BackgroundWork = { stopRequested: false, superseded: false, done: Promise.resolve() };
+  // The Stop button reaches it through the same flag as a foreground run.
+  const isStopped = () => entry.stopRequested || isCancelled(projectId);
+  entry.done = (async () => {
+    try {
+      await work(isStopped);
+    } catch (e) {
+      console.warn(`[background] work for ${projectId} failed:`, (e as Error)?.message);
+    } finally {
+      backgroundStore.__pixeBackground!.delete(projectId);
+    }
+  })();
+  backgroundStore.__pixeBackground!.set(projectId, entry);
+}
+
+/** Whether the project is busy only with background work nobody has claimed yet. */
+export function hasClaimableBackgroundWork(projectId: string): boolean {
+  const entry = backgroundStore.__pixeBackground!.get(projectId);
+  return Boolean(entry && !entry.superseded && !activeStore.__pixeActive!.has(projectId));
+}
+
+/**
+ * Claims the project from its background work: asks it to stop and returns
+ * when it has. Returns false when there was nothing to claim, or someone else
+ * claimed it first.
+ */
+export function claimFromBackground(projectId: string): Promise<boolean> | false {
+  if (!hasClaimableBackgroundWork(projectId)) return false;
+  const entry = backgroundStore.__pixeBackground!.get(projectId)!;
+  entry.superseded = true;
+  entry.stopRequested = true;
+  return entry.done.then(() => true);
+}
+
+/** Resolves once any background work for the project has finished. */
+export function backgroundSettled(projectId: string): Promise<void> {
+  return backgroundStore.__pixeBackground!.get(projectId)?.done ?? Promise.resolve();
 }
 
 /**

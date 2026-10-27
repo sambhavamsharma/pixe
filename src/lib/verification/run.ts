@@ -45,6 +45,16 @@ export interface VerifyOptions {
   /** Reported as each stage starts, for the activity feed. */
   onStage?: (label: string) => void | Promise<void>;
   repairAttempts?: RepairAttemptSummary[];
+  /** Checked between stages; a stopped run throws VerificationCancelled. */
+  isCancelled?: () => boolean;
+}
+
+/** Thrown when a verification was asked to stop - its partial result describes nothing. */
+export class VerificationCancelled extends Error {
+  constructor() {
+    super("Verification stopped");
+    this.name = "VerificationCancelled";
+  }
 }
 
 /** Which optional groups a targeted run needs, from the ids it was asked about. */
@@ -81,6 +91,7 @@ export async function runVerification(
       : { extendedBrowser: false, build: false, acceptance: false, dependencies: false, config: false, env: false };
 
   const stage = async (label: string) => {
+    if (opts.isCancelled?.()) throw new VerificationCancelled();
     try {
       await opts.onStage?.(label);
     } catch {
@@ -104,6 +115,25 @@ export async function runVerification(
 
   await stage("Type-checking");
   checks.push(await checkTypescript(target));
+
+  /*
+   * The production build runs in its own copy of the project (see
+   * checks-build.ts), so nothing below can disturb it, and it only needs the
+   * static checks to be clean. Started here and collected at the end, it
+   * overlaps the page, browser and acceptance checks instead of adding its
+   * 70-100 s after them.
+   */
+  const staticBlockedEarly = () =>
+    checks.some(
+      (c) => c.severity === "blocking" && c.status === "failed" && (c.category === "static" || c.category === "spec"),
+    );
+  let build: Promise<CheckResult> | null = null;
+  if (groups.build && !staticBlockedEarly()) {
+    await stage("Starting the production build alongside the page checks");
+    build = checkProductionBuild(target, runId);
+    // Collected below; a stop in between must not leave an unhandled rejection.
+    build.catch(() => {});
+  }
 
   await stage("Checking every page renders");
   const server = await checkServer(target);
@@ -145,7 +175,10 @@ export async function runVerification(
   }
 
   if (groups.build) {
-    if (!staticBlocked) {
+    if (build) {
+      await stage("Waiting for the production build");
+      checks.push(await build);
+    } else if (!staticBlocked) {
       await stage("Running the production build");
       checks.push(await checkProductionBuild(target, runId));
     } else {

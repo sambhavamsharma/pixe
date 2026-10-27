@@ -172,8 +172,11 @@ const g = globalThis as unknown as {
     string,
     { started: boolean; ready: boolean; pid?: number; lastUsed: number }
   >;
+  /** A dev server being started or health-checked, per project - see ensureServer. */
+  __pixeServerStarts?: Record<string, Promise<void>>;
 };
 g.__pixeSandboxServers ??= {};
+g.__pixeServerStarts ??= {};
 
 function serverState(projectId: string) {
   const all = g.__pixeSandboxServers!;
@@ -599,6 +602,30 @@ export async function readServerLog(
  * 500" no matter what the agent wrote.
  */
 async function ensureServer(ws: LocalWorkspace, pristine = false): Promise<void> {
+  // One start at a time per project: two would race for the same port.
+  const pending = g.__pixeServerStarts![ws.projectId];
+  if (pending) return pending;
+  const start = ensureServerOnce(ws, pristine).finally(() => {
+    delete g.__pixeServerStarts![ws.projectId];
+  });
+  g.__pixeServerStarts![ws.projectId] = start;
+  return start;
+}
+
+/** Whether app/page.tsx is still the template's, so a non-200 can only be the server's fault. */
+async function pageIsTemplate(ws: LocalWorkspace): Promise<boolean> {
+  try {
+    const [mine, template] = await Promise.all([
+      fs.readFile(path.join(ws.dir, "app", "page.tsx"), "utf8"),
+      fs.readFile(path.join(LOCAL_TEMPLATE, "app", "page.tsx"), "utf8"),
+    ]);
+    return mine === template;
+  } catch {
+    return false;
+  }
+}
+
+async function ensureServerOnce(ws: LocalWorkspace, pristine: boolean): Promise<void> {
   serverState(ws.projectId).lastUsed = Date.now();
   let status = await probeServer(ws);
 
@@ -610,7 +637,13 @@ async function ensureServer(ws: LocalWorkspace, pristine = false): Promise<void>
     status = await waitForServer(ws);
   }
 
-  if (pristine && status !== 200) {
+  /*
+   * The server now comes up while the build is already writing files, so by
+   * the time it answers, the page may be the agent's and a 500 may be the
+   * agent's compile error. Only an untouched template page proves the server
+   * itself is wedged.
+   */
+  if (pristine && status !== 200 && (await pageIsTemplate(ws))) {
     console.warn(
       `[sandbox] dev server answered ${status ?? "nothing"} for the untouched ` +
         `template page - restarting it`
@@ -685,9 +718,17 @@ export async function createSandbox(projectId: string): Promise<PixeSandbox> {
     const ws = workspaceFor(projectId);
     await ensureWorkspace(ws);
     await resetAppDir(ws);
-    // The workspace is the pristine template right now, so the server can be
-    // health-checked against a page that is known to compile.
-    await ensureServer(ws, true);
+    /*
+     * Started, not awaited. A cold workspace took 43-132 s to compile its first
+     * page, and nothing before the first check needs the server: the design
+     * direction, the photos, the generated backend and the planner all work
+     * on files. Whatever needs it waits with whenServerReady. The workspace is
+     * the pristine template right now, so the server can be health-checked
+     * against a page that is known to compile.
+     */
+    void ensureServer(ws, true).catch((e) =>
+      console.warn(`[sandbox] dev server for ${projectId} failed to start:`, (e as Error)?.message),
+    );
     await setSandboxOwner(projectId);
     return new LocalSandbox(ws);
   }
@@ -727,13 +768,25 @@ export async function connectSandbox(
     }
     const ws = workspaceFor(id);
     await ensureWorkspace(ws);
-    await ensureServer(ws);
+    // A server already on its way up is left to it: waiting here would make
+    // every file write during the build wait for a compile it does not need.
+    if (!g.__pixeServerStarts![id]) await ensureServer(ws);
     return new LocalSandbox(ws);
   }
 
   const sandbox = await Sandbox.connect(sandboxId);
   await sandbox.setTimeout(SANDBOX_TIMEOUT);
   return withInternalPort(sandbox as unknown as PixeSandbox, 3000);
+}
+
+/**
+ * Resolves once the project's dev server is up, for anything that is about to
+ * talk to it: a check, a screenshot, an agent's curl. Immediate when no start
+ * is in progress, and for E2B, whose sandbox is serving when it is created.
+ */
+export function whenServerReady(projectId: string): Promise<void> {
+  if (!IS_LOCAL_SANDBOX) return Promise.resolve();
+  return (g.__pixeServerStarts![projectId] ?? Promise.resolve()).catch(() => {});
 }
 
 export function getSandboxUrl(sandbox: PixeSandbox): string {

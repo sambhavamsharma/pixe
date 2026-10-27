@@ -1,4 +1,4 @@
-import { connectSandbox, getSandboxUrl, IS_LOCAL_SANDBOX, localSandboxDirs, readServerLog, workspaceIsSeeded } from "@/inngest/sandbox";
+import { connectSandbox, getSandboxUrl, IS_LOCAL_SANDBOX, localSandboxDirs, readServerLog, whenServerReady, workspaceIsSeeded } from "@/inngest/sandbox";
 import { readStoredSpec } from "@/lib/app-spec/parse";
 import prisma from "@/lib/db";
 import { archiveVerification, exportGate } from "@/lib/export-gate";
@@ -69,6 +69,7 @@ export async function runQualityTask(input: { projectId: string; kind: QualityTa
       const settings = await prisma.settings.findUnique({ where: { userId: project.userId } });
       const config = resolveProviderConfig(settings, process.env);
       const sandbox = await connectSandbox(`local:${projectId}`, projectId);
+      await whenServerReady(projectId);
       const first = await prisma.message.findFirst({ where: { projectId, role: "USER" }, orderBy: { createdAt: "asc" }, select: { content: true } });
       const prescriptive = first && isPrescriptiveSpec(first.content) ? specRequirements(first.content) : null;
 
