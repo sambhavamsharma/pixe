@@ -11,7 +11,7 @@ import { installProviderThrottle } from "@/lib/provider-throttle";
 import { completeQualityRun, failQualityRun, startQualityRun } from "@/lib/quality-store";
 import { saveQualityScreenshot } from "@/lib/quality-artifacts";
 import { DEFAULT_BUDGET } from "@/lib/repair/policy";
-import { clearCancel, isCancelled, markRunActive, markRunFinished, readLiveFiles, withRunContext } from "@/lib/run-context";
+import { clearCancel, isCancelled, markRunActive, markRunFinished, readLiveFiles, runInBackground, withRunContext } from "@/lib/run-context";
 import { finishRun, startRun, type RunStatus } from "@/lib/run-records";
 import { isPrescriptiveSpec, specRequirements } from "@/lib/spec-detect";
 import type { AssetManifestEntry } from "@/lib/taste/types";
@@ -42,11 +42,24 @@ const log = async (projectId: string, label: string, detail?: string) => {
     .catch(() => {});
 };
 
-export async function runQualityTask(input: { projectId: string; kind: QualityTaskKind }): Promise<void> {
+export async function runQualityTask(input: {
+  projectId: string;
+  kind: QualityTaskKind;
+  /**
+   * Set when it runs as background work (see verifyInBackground): the
+   * run-active flag is then runInBackground's to manage, and a new message
+   * or edit stops it through this rather than the cancel flag.
+   */
+  isStopped?: () => boolean;
+}): Promise<void> {
   const { projectId, kind } = input;
+  const background = Boolean(input.isStopped);
+  const stopped = input.isStopped ?? (() => isCancelled(projectId));
   installProviderThrottle();
-  clearCancel(projectId);
-  markRunActive(projectId);
+  if (!background) {
+    clearCancel(projectId);
+    markRunActive(projectId);
+  }
   const { runId, generation } = await startRun(projectId, kind === "repair" ? "repair" : "verify");
   let status: RunStatus = "completed";
   let error: string | undefined;
@@ -59,7 +72,8 @@ export async function runQualityTask(input: { projectId: string; kind: QualityTa
       if (!(await workspaceIsSeeded(projectId))) throw new Error("Nothing has been built in this project yet.");
 
       const appSpec = readStoredSpec(project.appSpec);
-      await prisma.activityEvent.deleteMany({ where: { projectId } }).catch(() => {});
+      // A fresh feed for a check the user started; a background re-check keeps the build's.
+      if (!background) await prisma.activityEvent.deleteMany({ where: { projectId } }).catch(() => {});
 
       if (kind === "export-check") {
         await runExportCheck(projectId, project.name, appSpec, generation);
@@ -123,7 +137,7 @@ export async function runQualityTask(input: { projectId: string; kind: QualityTa
         agentRepair,
         repair: kind === "repair",
         appSpec,
-        isCancelled: () => isCancelled(projectId),
+        isCancelled: stopped,
         log: (label, detail) => log(projectId, label, detail),
       });
       await log(projectId, `Done - ${headline(result.report)}`);
@@ -133,8 +147,43 @@ export async function runQualityTask(input: { projectId: string; kind: QualityTa
     error = (e as Error)?.message ?? String(e);
     await log(projectId, "Could not verify", error);
   } finally {
-    markRunFinished(projectId);
-    await finishRun(runId, status, error);
+    if (!background) markRunFinished(projectId);
+    await finishRun(runId, stopped() && status === "failed" ? "cancelled" : status, error);
+  }
+}
+
+/**
+ * Re-verify after a change that did not come from a build - a text or image
+ * edit made on the preview - so download and deploy unlock again without the
+ * user having to ask. Runs as claimable background work: the next edit or
+ * message stops it and starts over.
+ */
+export function verifyInBackground(projectId: string): void {
+  runInBackground(projectId, async (isStopped) => {
+    await settlePreview(projectId, isStopped);
+    if (isStopped()) return;
+    await runQualityTask({ projectId, kind: "verify", isStopped });
+  });
+}
+
+/**
+ * Lets the dev server finish recompiling what was just written. Checked the
+ * moment an edit was saved, the browser loaded a half-rebuilt bundle and the
+ * page "threw in the browser: Invalid or unexpected token" - a failure the
+ * site does not have, which then locked the download behind it. A request for
+ * the page waits for the rebuild; the pause before it lets the file watcher
+ * notice the change first.
+ */
+async function settlePreview(projectId: string, isStopped: () => boolean): Promise<void> {
+  if (!IS_LOCAL_SANDBOX) return;
+  await new Promise((r) => setTimeout(r, 2500));
+  if (isStopped()) return;
+  try {
+    const sandbox = await connectSandbox(`local:${projectId}`, projectId);
+    await whenServerReady(projectId);
+    await fetch(getSandboxUrl(sandbox), { signal: AbortSignal.timeout(120_000) }).catch(() => null);
+  } catch {
+    // Verification reports a server that is not answering; this was only a courtesy wait.
   }
 }
 

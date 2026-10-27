@@ -82,6 +82,11 @@ model Project {
   // The newest checkpoint that passed full verification, if any.
   knownGoodCheckpointId String?
 
+  // "polished" | "fast" (website mode). Fast skips the design pass, runs at
+  // most one visual review round and only repairs that need no model - about
+  // half the model calls, for a free tier that allows 50 a day.
+  speed String @default("polished")
+
   messages Message[]
   documents Document[]
 }

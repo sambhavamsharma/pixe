@@ -17,7 +17,7 @@ import {
     BookOpenIcon,
     XIcon,
 } from "lucide-react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { cn } from "@/lib/utils";
 import { MAX_PROMPT_CHARS } from "@/lib/limits";
@@ -25,6 +25,7 @@ import { useTRPC } from "@/trpc/client";
 import { useSpeechToText } from "@/hooks/use-speech-to-text";
 import { Button } from "@/components/ui/button";
 import { Form, FormField } from "@/components/ui/form"
+import { QuotaBadge, SpeedToggle, useQuotaGuard, type RunKind, type Speed } from "@/components/quota-guard";
 import {
     useAttachments,
     withAttachments,
@@ -120,7 +121,24 @@ export const MessageForm = ({ projectId, mode, isRunning }: Props) => {
         if (!isRunning) setStopping(false);
     }, [isRunning]);
 
+    // Fast or polished, per project; only website builds have the choice.
+    const isWebsite = mode === "website";
+    const { data: project } = useQuery({ ...trpc.projects.getOne.queryOptions({ id: projectId }), enabled: isWebsite });
+    const speed: Speed = project?.speed === "fast" ? "fast" : "polished";
+    const setSpeed = useMutation(
+        trpc.projects.setSpeed.mutationOptions({
+            onSuccess: () => queryClient.invalidateQueries(trpc.projects.getOne.queryOptions({ id: projectId })),
+            onError: (error) => toast.error(error.message),
+        }),
+    );
+    const { guard, dialog: quotaDialog } = useQuotaGuard();
+
     const onSubmit = async (values: z.infer<typeof formSchema>) => {
+        // A run the day's free requests cannot finish is warned about first.
+        const kind: RunKind = mode === "website" || mode === "repo" ? mode : "chat";
+        const answer = await guard(kind, speed);
+        if (answer === "cancel") return;
+        if (answer === "fast") await setSpeed.mutateAsync({ projectId, speed: "fast" });
         await createMessage.mutateAsync({
             // Attachments ride along inside the prompt, so an image the agent
             // should copy or a file it should edit arrives with the ask.
@@ -411,7 +429,16 @@ export const MessageForm = ({ projectId, mode, isRunning }: Props) => {
                             </button>
                         )}
 
-                        <div className="text-[10px] text-muted-foreground font-mono">
+                        {isWebsite && (
+                            <SpeedToggle
+                                value={speed}
+                                disabled={setSpeed.isPending}
+                                onChange={(next) => setSpeed.mutate({ projectId, speed: next })}
+                            />
+                        )}
+                        <QuotaBadge />
+
+                        <div className="hidden text-[10px] text-muted-foreground font-mono xl:block">
                             <kbd className="ml-auto pointer-events-none inline-flex h-5 select-none items-center gap-1 rounded border bg-muted px-1.5 font-mono text-[10px] font-medium text-muted-foreground">
                                 Enter
                             </kbd>
@@ -455,6 +482,8 @@ export const MessageForm = ({ projectId, mode, isRunning }: Props) => {
                     )}
                 </div>
             </form>
+
+            {quotaDialog}
 
             {lightbox && (
                 <div

@@ -4,7 +4,7 @@ import { cn } from "@/lib/utils";
 // SQLite stores these as plain strings (no native enums):
 //   role: "USER" | "ASSISTANT"    type: "RESULT" | "ERROR" | "CANCELLED"
 import { format } from "date-fns";
-import { ChevronRightIcon, Code2Icon, Loader2Icon, PlayIcon } from "lucide-react";
+import { ChevronRightIcon, Code2Icon, Loader2Icon, PlayIcon, Undo2Icon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
 interface UserMessageProps {
@@ -74,6 +74,9 @@ interface AssistantMessageProps {
     /** Only a stopped run offers this. */
     onResume?: () => void;
     isResuming?: boolean;
+    /** Present when this reply's change can be undone. */
+    onUndo?: () => void;
+    isUndoing?: boolean;
 }
 
 const AssistantMessage = ({
@@ -85,6 +88,8 @@ const AssistantMessage = ({
     type,
     onResume,
     isResuming,
+    onUndo,
+    isUndoing,
 }: AssistantMessageProps) => {
     const stopped = type === "CANCELLED";
 
@@ -103,11 +108,27 @@ const AssistantMessage = ({
             <div className="flex flex-col gap-y-4 text-[15px] leading-7 whitespace-pre-wrap wrap-break-words">
                 <span>{content}</span>
                 {fragment && type === "RESULT" && (
-                    <FragmentCard
-                        fragment={fragment}
-                        isActiveFragment={isActiveFragment}
-                        onFragmentClick={onFragmentClick}
-                    />
+                    <div className="flex flex-wrap items-center gap-2">
+                        <FragmentCard
+                            fragment={fragment}
+                            isActiveFragment={isActiveFragment}
+                            onFragmentClick={onFragmentClick}
+                        />
+                        {onUndo && (
+                            <Button
+                                type="button"
+                                size="sm"
+                                variant="ghost"
+                                disabled={isUndoing}
+                                onClick={onUndo}
+                                className="gap-1.5 text-muted-foreground"
+                                title="Put the site back to how it was before this change"
+                            >
+                                {isUndoing ? <Loader2Icon className="size-3.5 animate-spin" /> : <Undo2Icon className="size-3.5" />}
+                                {isUndoing ? "Undoing…" : "Undo"}
+                            </Button>
+                        )}
+                    </div>
                 )}
                 {stopped && onResume && (
                     <div>
@@ -146,6 +167,8 @@ interface MessageCardProps {
     type: string;
     onResume?: () => void;
     isResuming?: boolean;
+    onUndo?: () => void;
+    isUndoing?: boolean;
 }
 
 export const MessageCard = ({
@@ -158,6 +181,8 @@ export const MessageCard = ({
     type,
     onResume,
     isResuming,
+    onUndo,
+    isUndoing,
 }: MessageCardProps) => {
     if (role === "ASSISTANT") {
         return (
@@ -170,6 +195,8 @@ export const MessageCard = ({
                 type={type}
                 onResume={onResume}
                 isResuming={isResuming}
+                onUndo={onUndo}
+                isUndoing={isUndoing}
             />
         )
     }

@@ -1,29 +1,17 @@
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 
-import { syncDatabase } from "@/agent/backend-builder";
 import { runQualityTask } from "@/agent/run-quality-task";
 import { connectSandbox, IS_LOCAL_SANDBOX } from "@/inngest/sandbox";
 import { readStoredSpec } from "@/lib/app-spec/parse";
 import { validateAppSpec } from "@/lib/app-spec/schema";
-import {
-  applyPlan,
-  createCheckpoint,
-  diffManifests,
-  loadCheckpoint,
-  manifestOf,
-  parseManifest,
-  planRestore,
-  readBlob,
-  readWorkspaceFiles,
-  syncLiveFilesAfterRestore,
-  unifiedDiff,
-} from "@/lib/checkpoints";
+import { diffManifests, manifestOf, parseManifest, readBlob, readWorkspaceFiles, unifiedDiff } from "@/lib/checkpoints";
 import prisma from "@/lib/db";
 import { exportGate } from "@/lib/export-gate";
 import { parseReport } from "@/lib/quality-store";
-import { isRunActive, markRunActive, markRunFinished, readLiveFiles } from "@/lib/run-context";
-import { finishRun, recoverInterruptedRuns, startRun } from "@/lib/run-records";
+import { isRunActive } from "@/lib/run-context";
+import { restoreCheckpoint } from "@/lib/restore";
+import { recoverInterruptedRuns } from "@/lib/run-records";
 import { createTRPCRouter, protectedProcedure } from "@/trpc/init";
 
 /**
@@ -217,59 +205,11 @@ export const qualityRouter = createTRPCRouter({
       if (isRunActive(project.id)) {
         throw new TRPCError({ code: "CONFLICT", message: "Wait for the current run to finish before restoring." });
       }
-      const loaded = await loadCheckpoint(input.checkpointId, project.id).catch((e) => {
-        throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: (e as Error).message });
-      });
-      if (!loaded) throw new TRPCError({ code: "NOT_FOUND", message: "Checkpoint not found" });
-
-      markRunActive(project.id);
-      const { runId, generation } = await startRun(project.id, "restore");
-      try {
-        const sandbox = await connectSandbox(`local:${project.id}`, project.id);
-        const current = await readWorkspaceFiles(sandbox);
-        const undo = await createCheckpoint({
-          projectId: project.id,
-          kind: "pre-restore",
-          label: `Before restoring "${loaded.row.label}"`,
-          files: current,
-          generation,
-          runId,
-        });
-
-        const repairs = await prisma.repairAttempt.findMany({
-          where: { qualityRun: { projectId: project.id } },
-          select: { filesChanged: true },
-        });
-        const pixeOwned = new Set<string>([
-          ...Object.keys(await readLiveFiles(project.id)),
-          ...repairs.flatMap((r) => parseJsonArray(r.filesChanged) as string[]),
-        ]);
-        const plan = planRestore({ target: loaded.manifest, current: manifestOf(current), pixeOwned });
-        const applied = await applyPlan(sandbox, plan);
-        await syncLiveFilesAfterRestore(project.id, applied.written, applied.deleted);
-        if ("prisma/schema.prisma" in applied.written) await syncDatabase(sandbox);
-
-        await prisma.activityEvent.create({
-          data: {
-            projectId: project.id,
-            phase: "done",
-            label: "Restored a previous version",
-            detail: `${loaded.row.label}: ${Object.keys(applied.written).length} written, ${applied.deleted.length} removed, ${plan.kept.length} kept`,
-          },
-        });
-        await finishRun(runId, "completed");
-        return {
-          written: Object.keys(applied.written),
-          deleted: applied.deleted,
-          kept: plan.kept,
-          undoCheckpointId: undo.id,
-        };
-      } catch (e) {
-        await finishRun(runId, "failed", (e as Error).message);
+      const result = await restoreCheckpoint(project.id, input.checkpointId).catch((e) => {
         throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: `Restore failed: ${(e as Error).message}` });
-      } finally {
-        markRunFinished(project.id);
-      }
+      });
+      if (!result) throw new TRPCError({ code: "NOT_FOUND", message: "Checkpoint not found" });
+      return { written: result.written, deleted: result.deleted, kept: result.kept, undoCheckpointId: result.undoCheckpointId };
     }),
 
   /** The app spec, with each acceptance criterion's latest result. */

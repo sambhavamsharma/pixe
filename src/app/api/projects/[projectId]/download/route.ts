@@ -4,7 +4,7 @@ import { NextResponse } from "next/server";
 import prisma from "@/lib/db";
 import { isRunActive, readLiveFiles } from "@/lib/run-context";
 import { buildProjectArchive } from "@/lib/project-archive";
-import { archiveVerification, exportGate, gateAllows, parseAcknowledgement } from "@/lib/export-gate";
+import { archiveVerification, CHECKS_RUNNING_MESSAGE, exportGate, gateAllows, parseAcknowledgement } from "@/lib/export-gate";
 import { localSandboxDirs, workspaceIsSeeded } from "@/inngest/sandbox";
 import type { AssetManifestEntry } from "@/lib/taste/types";
 
@@ -53,6 +53,10 @@ export async function GET(
   }
 
   const gate = await exportGate(projectId);
+  // Not something to accept: the result that decides this is minutes away.
+  if (gate.checking) {
+    return NextResponse.json({ error: CHECKS_RUNNING_MESSAGE, gate }, { status: 409 });
+  }
   const accepted = parseAcknowledgement(new URL(request.url).searchParams.get("accept"));
   if (!gateAllows(gate.requires, accepted)) {
     return NextResponse.json(

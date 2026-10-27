@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
     ResizableHandle,
     ResizablePanel,
@@ -30,8 +31,10 @@ import {
     Loader2Icon,
     PanelLeftIcon,
     LibraryIcon,
+    Minimize2Icon,
     SettingsIcon,
 } from "lucide-react";
+import { minimizeJob, takeRestoredTab } from "@/lib/minimized-jobs";
 import { Button } from "@/components/ui/button";
 import { Hint } from "@/components/ui/hint";
 import { FileExplorer } from "@/components/file-explorer"
@@ -81,6 +84,7 @@ const ComponentsLink = () => (
 
 export const ProjectView = ({ projectId }: Props) => {
     const trpc = useTRPC();
+    const router = useRouter();
     const { data: project } = useSuspenseQuery(
         trpc.projects.getOne.queryOptions({ id: projectId })
     );
@@ -89,6 +93,30 @@ export const ProjectView = ({ projectId }: Props) => {
 
     const [activeFragment, setActiveFragment] = useState<Fragment | null>(null);
     const [tabState, setTabState] = useState<"diff" | "code" | "checks" | "history" | "spec">("diff");
+
+    // Back from the dock: the tab it was minimised on. After mount, since the
+    // server render cannot know it.
+    useEffect(() => {
+        const tab = takeRestoredTab(projectId);
+        if (tab) setTabState(tab);
+    }, [projectId]);
+
+    /*
+     * Minimise: the run carries on on the server - it always did - and a card
+     * in the dock (src/components/job-dock.tsx) follows it while the user goes
+     * and does something else. Opening the card comes back here, on this tab.
+     */
+    const minimize = () => {
+        minimizeJob({ id: projectId, name: project.name, tab: tabState });
+        router.push("/");
+    };
+    const minimizeButton = (
+        <Hint text="Minimize - it keeps running" side="bottom">
+            <Button variant="ghost" size="icon" aria-label="Minimize this job" onClick={minimize}>
+                <Minimize2Icon className="size-4" />
+            </Button>
+        </Hint>
+    );
     // Set when a repair attempt's "Diff" opens the history on a specific version.
     const [historyFocus, setHistoryFocus] = useState<{ checkpointId: string; against: string } | null>(null);
     /*
@@ -128,7 +156,14 @@ export const ProjectView = ({ projectId }: Props) => {
      * reloads as each file lands - so the preview does not have to wait for the
      * fragment that only appears when the whole run finishes.
      */
-    const previewUrl = activeFragment?.sandboxUrl ?? live?.sandboxUrl ?? null;
+    /*
+     * Where the project is served now wins over where a finished build was
+     * served. Builds from before each project had its own port all recorded
+     * localhost:3100, which nothing answers any more - the preview was blank
+     * for every one of those projects even once its server was back.
+     */
+    const [servedAt, setServedAt] = useState<string | null>(null);
+    const previewUrl = servedAt ?? activeFragment?.sandboxUrl ?? live?.sandboxUrl ?? null;
 
     /*
      * Derived from the files rather than stored, so it needs no migration and
@@ -156,7 +191,9 @@ export const ProjectView = ({ projectId }: Props) => {
             // The frame loaded while the server was down, or before the files
             // went back; it does not recover on its own.
             onSuccess: (result) => {
-                if (result.sandboxUrl) setPreviewKey((key) => key + 1);
+                if (!result.sandboxUrl) return;
+                setServedAt(result.sandboxUrl);
+                setPreviewKey((key) => key + 1);
             },
         }),
     );
@@ -199,6 +236,7 @@ export const ProjectView = ({ projectId }: Props) => {
                 </div>
                 {isChat && (
                     <div className="flex flex-none items-center gap-x-1">
+                        {minimizeButton}
                         <SettingsLink />
                         <UserControl />
                     </div>
@@ -292,6 +330,7 @@ export const ProjectView = ({ projectId }: Props) => {
                             )}
                         </TabsList>
                         <div className="ml-auto flex items-center gap-x-2">
+                            {minimizeButton}
                             {isWebsite && <ComponentsLink />}
                             <SettingsLink />
                             <UserControl />

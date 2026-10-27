@@ -569,6 +569,11 @@ const CSS = `
 .chip-on, .chip-on:hover { color: #fff; background: rgba(255, 255, 255, .11) }
 .chip:disabled { opacity: .55; cursor: default }
 
+/* Fast / Polished: a second group, set apart from the modes by a hairline. */
+.chips.speed { padding-left: calc(12 * var(--u)); border-left: 1px solid rgba(255, 255, 255, .08) }
+.quota { font-size: calc(10.5 * var(--u)); color: #8B8C8E; white-space: nowrap }
+@media (max-width: 640px) { .quota { display: none } }
+
 .right {
   margin-left: auto;
   display: flex; align-items: center;

@@ -2,8 +2,8 @@
 
 // Live preview of a generated site (website mode). Repository mode shows a
 // diff instead - see change-view.tsx.
-import { useState } from "react";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useCallback, useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
@@ -12,7 +12,6 @@ import {
   Loader2Icon,
   MonitorIcon,
   RefreshCcwIcon,
-  RocketIcon,
   SmartphoneIcon,
   TabletIcon,
 } from "lucide-react";
@@ -38,17 +37,8 @@ import { useTRPC } from "@/trpc/client";
 import type { SiteRoute } from "@/lib/routes";
 import type { GateState } from "@/lib/export-gate";
 import { cn } from "@/lib/utils";
-
-/** What the server said about exporting this build, in words for the dialog. */
-function gateSummary(gate: GateState): string {
-  const counts = gate.summary
-    ? `${gate.summary.passed} checks passed, ${gate.summary.failed} failed, ${gate.summary.errored} could not run.`
-    : "";
-  if (gate.outcome === "unverified") return "This build has never been verified.";
-  if (gate.stale) return `The project changed after it was last verified. ${counts}`;
-  if (gate.requires === "warnings") return `It passed every required check, with warnings. ${counts}`;
-  return `It has known blocking problems or checks that could not run. ${counts}`;
-}
+import { gateSummary, PublishMenu } from "./publish-menu";
+import { usePreviewEditor } from "./preview-editor";
 
 interface Props {
   projectId: string;
@@ -87,20 +77,26 @@ export function PreviewView({ projectId, sandboxUrl, canDownload, routes }: Prop
   const [fragmentKey, setFragmentKey] = useState(0);
   const [device, setDevice] = useState<DeviceId>("desktop");
   const [route, setRoute] = useState("/");
-  // Deploying publishes the site to the public internet, so it is never one
-  // click - the dialog says what is about to happen and where it goes.
-  const [confirmDeploy, setConfirmDeploy] = useState(false);
   // Set when the server refused a download until the user accepts its verification state.
   const [downloadGate, setDownloadGate] = useState<{ message: string; gate: GateState } | null>(null);
   const [downloading, setDownloading] = useState(false);
+  const frame = useRef<HTMLIFrameElement>(null);
 
   const trpc = useTRPC();
-  // The verification state the deploy dialog shows - and the acknowledgement it sends.
+  /*
+   * While a build or its full checks are running, nothing leaves: the result
+   * that decides it is minutes away. Polled, so the buttons unlock by
+   * themselves when the checks finish.
+   */
   const { data: quality } = useQuery({
     ...trpc.quality.latest.queryOptions({ projectId }),
-    enabled: confirmDeploy,
+    refetchInterval: (query) => (query.state.data?.active ? 3000 : 20_000),
   });
-  const deployGate = quality?.gate ?? null;
+  const checking = Boolean(quality?.gate.checking);
+  const lockedReason = checking ? "Checks are still running - this unlocks when they finish" : undefined;
+
+  const reload = useCallback(() => setFragmentKey((prev) => prev + 1), []);
+  const editor = usePreviewEditor({ projectId, frame, reload });
 
   /*
    * The download is fetched rather than linked, so a 409 from the server's
@@ -113,6 +109,11 @@ export function PreviewView({ projectId, sandboxUrl, canDownload, routes }: Prop
       const res = await fetch(`/api/projects/${projectId}/download${accept ? `?accept=${accept}` : ""}`);
       if (res.status === 409) {
         const body = (await res.json()) as { error: string; gate: GateState };
+        // Nothing to accept while the checks run; just say when it will be ready.
+        if (body.gate?.checking) {
+          toast.info(body.error);
+          return;
+        }
         setDownloadGate({ message: body.error, gate: body.gate });
         return;
       }
@@ -135,22 +136,7 @@ export function PreviewView({ projectId, sandboxUrl, canDownload, routes }: Prop
       setDownloading(false);
     }
   };
-  const deploy = useMutation(
-    trpc.projects.deploy.mutationOptions({
-      onSuccess: (result) => {
-        toast.success("Deployed", {
-          description: "Vercel is building it now.",
-          action: { label: "Open", onClick: () => window.open(result.url, "_blank") },
-          duration: 10_000,
-        });
-      },
-      onError: (error) => toast.error(error.message),
-    }),
-  );
-
-  const onRefresh = () => {
-    setFragmentKey((prev) => prev + 1);
-  };
+  const onRefresh = reload;
 
   /*
    * The page currently shown. A rebuild can remove the route that was
@@ -190,6 +176,8 @@ export function PreviewView({ projectId, sandboxUrl, canDownload, routes }: Prop
           </Button>
         </Hint>
 
+        {editor.toolbar}
+
         <div className="flex items-center gap-0.5 rounded-lg border p-0.5">
           {DEVICES.map(({ id, label, icon: Icon }) => (
             <Hint key={id} text={label} side="bottom">
@@ -226,11 +214,11 @@ export function PreviewView({ projectId, sandboxUrl, canDownload, routes }: Prop
           </Select>
         )}
 
-        <Hint text="Download the code" side="bottom" align="start">
+        <Hint text={lockedReason ?? "Download the code"} side="bottom" align="start">
           <Button
             size="sm"
             variant="outline"
-            disabled={!canDownload || downloading}
+            disabled={!canDownload || downloading || checking}
             onClick={() => download()}
             aria-label="Download the code"
           >
@@ -270,50 +258,7 @@ export function PreviewView({ projectId, sandboxUrl, canDownload, routes }: Prop
           </AlertDialogContent>
         </AlertDialog>
 
-        <Hint text="Deploy to Vercel" side="bottom" align="start">
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={!canDownload || deploy.isPending}
-            onClick={() => setConfirmDeploy(true)}
-            aria-label="Deploy to Vercel"
-          >
-            {deploy.isPending ? (
-              <Loader2Icon className="animate-spin" />
-            ) : (
-              <RocketIcon />
-            )}
-          </Button>
-        </Hint>
-
-        <AlertDialog open={confirmDeploy} onOpenChange={setConfirmDeploy}>
-          <AlertDialogContent>
-            <AlertDialogHeader>
-              <AlertDialogTitle>Deploy this site?</AlertDialogTitle>
-              <AlertDialogDescription>
-                This uploads the code to your own Vercel account and publishes
-                it at a public URL that anyone with the link can open. You can
-                delete it again from your Vercel dashboard.
-                {deployGate && deployGate.requires !== "none" ? ` ${gateSummary(deployGate)}` : ""}
-              </AlertDialogDescription>
-            </AlertDialogHeader>
-            <AlertDialogFooter>
-              <AlertDialogCancel>Cancel</AlertDialogCancel>
-              <AlertDialogAction
-                disabled={!deployGate}
-                onClick={() => deploy.mutate({ projectId, acknowledge: deployGate?.requires ?? "none" })}
-              >
-                {!deployGate
-                  ? "Checking…"
-                  : deployGate.requires === "none"
-                    ? "Deploy"
-                    : deployGate.requires === "warnings"
-                      ? "Accept warnings and deploy"
-                      : "Deploy with known problems"}
-              </AlertDialogAction>
-            </AlertDialogFooter>
-          </AlertDialogContent>
-        </AlertDialog>
+        <PublishMenu projectId={projectId} disabled={!canDownload || checking} disabledReason={lockedReason} />
 
         <Hint text="Open in a new tab" side="bottom" align="start">
           <Button
@@ -337,11 +282,14 @@ export function PreviewView({ projectId, sandboxUrl, canDownload, routes }: Prop
         */}
       <div
         className={cn(
-          "min-h-0 flex-1",
+          "relative min-h-0 flex-1",
           active.width !== null && "flex justify-center overflow-auto bg-background p-4",
         )}
       >
+        {editor.overlay}
         <iframe
+          ref={frame}
+          onLoad={editor.onFrameLoad}
           key={fragmentKey}
           className={cn(
             "h-full border-0 bg-white",

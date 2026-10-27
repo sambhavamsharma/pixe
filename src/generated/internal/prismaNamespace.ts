@@ -1437,7 +1437,8 @@ export const ProjectScalarFieldEnum = {
   designDirectionHash: 'designDirectionHash',
   appSpec: 'appSpec',
   generation: 'generation',
-  knownGoodCheckpointId: 'knownGoodCheckpointId'
+  knownGoodCheckpointId: 'knownGoodCheckpointId',
+  speed: 'speed'
 } as const
 
 export type ProjectScalarFieldEnum = (typeof ProjectScalarFieldEnum)[keyof typeof ProjectScalarFieldEnum]

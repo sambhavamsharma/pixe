@@ -7,6 +7,7 @@ import { Sandbox } from "@e2b/code-interpreter";
 import { childEnv, failedToStart, SPAWN_RETRY_DELAYS_MS } from "@/lib/child-env";
 import { ensureLayoutStyles } from "@/lib/file-content";
 import { killProcessTree, listenersOnPort } from "@/lib/process-tree";
+import { INSPECTOR_FILENAME, INSPECTOR_SOURCE } from "@/lib/preview-inspector";
 import { SANDBOX_TIMEOUT } from "./types";
 
 /**
@@ -436,6 +437,23 @@ async function ensureWorkspace(ws: LocalWorkspace): Promise<void> {
   // node_modules that was complete once can stop being so.
   await healStylesheetPackages(ws);
   await healSharedLib(ws);
+  await installInspector(ws);
+}
+
+/**
+ * The preview editor's script (src/lib/preview-inspector.ts), at the workspace
+ * root where Next.js picks it up. Rewritten only when it differs, since every
+ * write makes the dev server rebuild the client.
+ */
+async function installInspector(ws: LocalWorkspace): Promise<void> {
+  const target = path.join(ws.dir, INSPECTOR_FILENAME);
+  try {
+    const current = await fs.readFile(target, "utf8").catch(() => null);
+    if (current !== INSPECTOR_SOURCE) await fs.writeFile(target, INSPECTOR_SOURCE, "utf8");
+  } catch (e) {
+    // Without it the preview cannot be edited by pointing, and nothing else changes.
+    console.warn("[sandbox] could not install the preview editor:", (e as Error)?.message);
+  }
 }
 
 /**
@@ -847,6 +865,8 @@ export async function ensurePreviewServer(projectId: string): Promise<string | n
   if (!IS_LOCAL_SANDBOX) return null;
   const ws = workspaceFor(projectId);
   if (!(await pathExists(ws.dir))) return null;
+  // A workspace from before the preview editor existed gets it on reopening.
+  await installInspector(ws);
   await ensureServer(ws, false);
   return `http://localhost:${ws.port}`;
 }

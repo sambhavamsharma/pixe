@@ -12,6 +12,7 @@
  */
 
 import { noteActivity } from "./run-context";
+import { noteModelRequest } from "./request-quota";
 
 const MIN_INTERVAL_MS = Number(process.env.PROVIDER_MIN_INTERVAL_MS ?? 4500);
 const MAX_RETRIES = Number(process.env.PROVIDER_MAX_RETRIES ?? 4);
@@ -194,6 +195,8 @@ export function installProviderThrottle(): void {
       let currentInit = init;
 
       for (;;) {
+        // Every attempt is a request against the day's allowance - see request-quota.ts.
+        noteModelRequest(url, currentInit?.body);
         const res = await original(input, currentInit);
 
         /*

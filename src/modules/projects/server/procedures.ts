@@ -8,7 +8,7 @@ import {
     workspaceIsSeeded,
 } from "@/inngest/sandbox";
 import { DeployError, deployToVercel } from "@/lib/deploy";
-import { archiveVerification, exportGate, gateAllows } from "@/lib/export-gate";
+import { archiveVerification, CHECKS_RUNNING_MESSAGE, exportGate, gateAllows } from "@/lib/export-gate";
 import { recoverInterruptedRuns } from "@/lib/run-records";
 import type { AssetManifestEntry } from "@/lib/taste/types";
 import { createTRPCRouter, protectedProcedure } from "@/trpc/init"
@@ -17,6 +17,7 @@ import { generateSlug } from "random-word-slugs"
 
 import { z } from "zod"
 import { MAX_PROMPT_CHARS } from "@/lib/limits";
+import { deriveAppSpec, finalizeEditedSpec, staticSpec } from "@/lib/app-spec/derive";
 
 /**
  * Taste Engine input, as chosen by the user (style pickers, sliders, free
@@ -413,7 +414,7 @@ export const projectsRouter = createTRPCRouter({
             if (isRunActive(input.projectId)) {
                 throw new TRPCError({
                     code: "CONFLICT",
-                    message: "Wait for the current build to finish before deploying.",
+                    message: CHECKS_RUNNING_MESSAGE,
                 });
             }
 
@@ -565,6 +566,20 @@ export const projectsRouter = createTRPCRouter({
                 deferRun: z.boolean().optional(),
                 /** Only meaningful in website mode; ignored otherwise. */
                 taste: tasteInputSchema.optional(),
+                /** Website mode: "fast" halves the model calls - see Project.speed. */
+                speed: z.enum(["polished", "fast"]).optional(),
+                /**
+                 * Website mode: what the user agreed to in "Here's what I'll
+                 * build". An app spec they confirmed (possibly edited), or
+                 * "static" for a plain website with no database. Absent, the
+                 * build derives one itself as before.
+                 */
+                plan: z
+                    .union([
+                        z.object({ kind: z.literal("app"), spec: z.unknown() }),
+                        z.object({ kind: z.literal("static") }),
+                    ])
+                    .optional(),
             }).refine(
                 (v) => {
                     if (v.mode !== "repo") return true;
@@ -578,15 +593,33 @@ export const projectsRouter = createTRPCRouter({
             ),
         )
         .mutation(async ({ input,ctx }) => {
+            const name =
+                (input.mode === "repo"
+                    ? repoName(input.repoUrl ?? "")
+                    : titleFromPrompt(input.value)) ??
+                generateSlug(2, { format: "kebab" });
+
+            // A plan the user confirmed is validated here, where a bad edit can still be answered.
+            let appSpec: string | null = null;
+            if (input.mode === "website" && input.plan) {
+                if (input.plan.kind === "static") {
+                    appSpec = JSON.stringify(staticSpec(name, input.value));
+                } else {
+                    const checked = finalizeEditedSpec(input.plan.spec);
+                    if (!checked.ok) {
+                        throw new TRPCError({ code: "BAD_REQUEST", message: checked.errors.slice(0, 6).join("; ") });
+                    }
+                    appSpec = JSON.stringify(checked.spec);
+                }
+            }
+
             const createdProject = await prisma.project.create({
                 data: {
                     userId: ctx.auth.userId,
-                    name:
-                        (input.mode === "repo"
-                            ? repoName(input.repoUrl ?? "")
-                            : titleFromPrompt(input.value)) ??
-                        generateSlug(2, { format: "kebab" }),
+                    name,
                     mode: input.mode,
+                    speed: input.mode === "website" ? input.speed ?? "polished" : "polished",
+                    appSpec,
                     repoUrl: input.mode === "repo" ? input.repoUrl?.trim() : null,
                     baseBranch: input.baseBranch?.trim() || "main",
                     tasteInput:
@@ -613,6 +646,30 @@ export const projectsRouter = createTRPCRouter({
             }
 
             return createdProject;
+        }),
+
+    /**
+     * "Here's what I'll build": the app a website request would get - its
+     * records, fields and sign-in - decided by the same rules the build uses,
+     * before anything is created. Null for a request that is a plain website.
+     * Pure and instant: no model, nothing stored.
+     */
+    planPreview: protectedProcedure
+        .input(z.object({ value: z.string().min(1).max(MAX_PROMPT_CHARS) }))
+        .query(({ input }) => {
+            return { spec: deriveAppSpec(input.value, titleFromPrompt(input.value) ?? "App") };
+        }),
+
+    /** Fast or polished, for this project's next builds. */
+    setSpeed: protectedProcedure
+        .input(z.object({ projectId: z.string().min(1), speed: z.enum(["polished", "fast"]) }))
+        .mutation(async ({ input, ctx }) => {
+            const updated = await prisma.project.updateMany({
+                where: { id: input.projectId, userId: ctx.auth.userId },
+                data: { speed: input.speed },
+            });
+            if (!updated.count) throw new TRPCError({ code: "NOT_FOUND", message: "Project not found" });
+            return { speed: input.speed };
         }),
 
     /**

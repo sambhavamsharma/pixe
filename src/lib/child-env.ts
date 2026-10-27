@@ -23,6 +23,17 @@ const STRIP = [
   /^NEXT_PUBLIC_/,
   /^NEXT_RUNTIME$/,
   /^__NEXT/,
+  /^NEXT_PRIVATE_/,
+  /*
+   * `next dev --turbopack` (how Pixe runs) sets TURBOPACK=1 for its own
+   * process, and every preview inherited it - so a generated site's plain
+   * `next dev` came up under Turbopack too. Turbopack does not follow the
+   * workspace's node_modules junction to the template and panics with "Next.js
+   * package not found" before serving anything; the same workspace under
+   * webpack is ready in seconds. The preview, the verification build and the
+   * export all use webpack, as the person downloading the site would.
+   */
+  /^TURBOPACK/,
   /^(MODEL|REASONING|CODING|UTILITY|VISION)_/,
   /^(OPENROUTER|OPENAI|ANTHROPIC|OLLAMA|FOUNDRY|E2B|INNGEST|CLERK|VERCEL|GITHUB|TWENTYFIRST|UNSPLASH)_/,
   /^(AGENT|ENABLE|SANDBOX|PROVIDER|VISUAL|REPAIR|MAX|PIXE|FREE|PRO)_/,

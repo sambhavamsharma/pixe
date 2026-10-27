@@ -1,4 +1,5 @@
 import {
+  appSpecSchema,
   cleanText,
   SPEC_VERSION,
   validateAppSpec,
@@ -269,4 +270,38 @@ export function deriveAppSpec(prompt: string, name = "App"): AppSpec | null {
   const checked = validateAppSpec({ ...raw, env });
   if (!checked.ok) return null;
   return { ...checked.spec, acceptance: defaultAcceptance(checked.spec) };
+}
+
+/**
+ * A plan the user edited before the build ("Here's what I'll build"): the
+ * records, fields and sign-in are theirs, and everything that follows from
+ * them - who owns a record, the env vars sign-in needs, the acceptance tests -
+ * is derived again, so an edit can never leave a test for a field that is
+ * gone. Returns the validation errors rather than a half-valid spec.
+ */
+export function finalizeEditedSpec(raw: unknown): { ok: true; spec: AppSpec } | { ok: false; errors: string[] } {
+  // Shape first; the cross-field rules are checked after ownership follows the sign-in choice.
+  const shaped = appSpecSchema.safeParse(raw);
+  if (!shaped.success) {
+    return { ok: false, errors: shaped.error.issues.map((i) => `${i.path.length ? i.path.join(".") : "spec"}: ${i.message}`) };
+  }
+  const parsed = { spec: shaped.data };
+  const auth = parsed.spec.auth.required
+    ? { required: true, strategy: "local-credentials" as const }
+    : { required: false, strategy: "none" as const };
+  const entities = parsed.spec.entities.map((e) => ({ ...e, ownedByUser: auth.required }));
+  const draft = { ...parsed.spec, auth, entities, env: defaultEnv({ auth, integrations: parsed.spec.integrations }) };
+  const checked = validateAppSpec(draft);
+  if (!checked.ok) return checked;
+  return { ok: true, spec: { ...checked.spec, acceptance: defaultAcceptance(checked.spec) } };
+}
+
+/** "Just a website": pages only, no generated database or API. */
+export function staticSpec(name: string, prompt: string): AppSpec {
+  return appSpecSchema.parse({
+    version: SPEC_VERSION,
+    name: cleanText(name, 80) || "Site",
+    purpose: cleanText(prompt.split(/\n/)[0] ?? "", 300),
+    kind: "static",
+  });
 }

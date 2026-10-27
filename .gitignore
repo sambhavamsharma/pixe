@@ -54,6 +54,7 @@ next-env.d.ts
 # local SQLite database (contains API keys — never commit)
 prisma/*.db
 prisma/*.db-journal
+prisma/*.db.bak*
 
 # prisma engine temp artifacts
 src/generated/*.tmp*

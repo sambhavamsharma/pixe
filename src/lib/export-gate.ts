@@ -1,4 +1,5 @@
 import prisma from "./db";
+import { isRunActive } from "./run-context";
 import { parseReport } from "./quality-store";
 import type { VerificationOutcome } from "./verification/types";
 
@@ -27,6 +28,13 @@ export interface GateState {
   summary: { passed: number; failed: number; skipped: number; errored: number; blocking: number; warnings: number } | null;
   blocking: string[];
   warnings: string[];
+  /**
+   * Something is running on the project right now - a build, or the full
+   * checks that carry on after a build's result is shown. Nothing can be
+   * accepted until it ends: the result it is about to record is the one
+   * that matters, and the files may still be changing under a repair.
+   */
+  checking: boolean;
 }
 
 export function requiredAcknowledgement(outcome: GateState["outcome"], stale: boolean): Acknowledgement {
@@ -47,13 +55,18 @@ export function parseAcknowledgement(raw: string | null | undefined): Acknowledg
   return raw === "warnings" || raw === "blocking" || raw === "none" ? raw : null;
 }
 
+/** What the download route and the deploy procedure say while the gate is closed for checks. */
+export const CHECKS_RUNNING_MESSAGE =
+  "The checks are still running on this project. Download and deploy unlock as soon as they finish.";
+
 export async function exportGate(projectId: string): Promise<GateState> {
+  const checking = isRunActive(projectId);
   const [project, run] = await Promise.all([
     prisma.project.findUnique({ where: { id: projectId }, select: { generation: true } }),
     prisma.qualityRun.findFirst({ where: { projectId, status: "completed", trigger: { not: "export" } }, orderBy: { startedAt: "desc" } }),
   ]);
   if (!run || !run.outcome) {
-    return { outcome: "unverified", stale: false, requires: "blocking", qualityRunId: null, completedAt: null, summary: null, blocking: [], warnings: [] };
+    return { outcome: "unverified", stale: false, requires: "blocking", qualityRunId: null, completedAt: null, summary: null, blocking: [], warnings: [], checking };
   }
   const outcome = run.outcome as VerificationOutcome;
   const stale = (project?.generation ?? 0) > run.generation;
@@ -67,6 +80,7 @@ export async function exportGate(projectId: string): Promise<GateState> {
     summary: { passed: run.passed, failed: run.failed, skipped: run.skipped, errored: run.errored, blocking: run.blocking, warnings: run.warnings },
     blocking: (report?.blocking ?? []).slice(0, 30),
     warnings: (report?.warnings ?? []).slice(0, 30),
+    checking,
   };
 }
 

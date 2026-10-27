@@ -6,6 +6,7 @@ import { MAX_KEYS, parseKeys, poolStatus } from "@/lib/key-pool";
 import { resolveVisionModelDetailed } from "@/lib/model-capabilities";
 import { modelFields } from "@/lib/model";
 import { assessRole, localOnlyViolation } from "@/lib/model-policy";
+import { quotaStatus } from "@/lib/request-quota";
 import { createTRPCRouter, protectedProcedure } from "@/trpc/init";
 
 const settingsInput = z.object({
@@ -311,6 +312,22 @@ export const settingsRouter = createTRPCRouter({
    * tool calling, context window, image input. Read-only - nothing is changed
    * or switched based on it.
    */
+  /**
+   * Requests left today on a free-model allowance, and what a run of each kind
+   * usually takes - for the warning before a build that cannot finish. Says
+   * `tracked: false` for a provider with no daily allowance to speak of.
+   */
+  quota: protectedProcedure.query(async ({ ctx }) => {
+    const settings = await prisma.settings.findUnique({ where: { userId: ctx.auth.userId } });
+    const resolved = resolveProviderConfig(settings, process.env);
+    return quotaStatus({
+      provider: resolved.provider,
+      baseUrl: resolved.baseUrl,
+      apiKeys: resolved.apiKeys,
+      models: [resolved.reasoningModel, resolved.codingModel, resolved.utilityModel],
+    });
+  }),
+
   capabilities: protectedProcedure.query(async ({ ctx }) => {
     const settings = await prisma.settings.findUnique({ where: { userId: ctx.auth.userId } });
     const resolved = resolveProviderConfig(settings, process.env);

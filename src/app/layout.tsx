@@ -3,6 +3,7 @@ import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 import { TRPCReactProvider } from "@/trpc/client";
 import { Toaster } from "@/components/ui/sonner";
+import { JobDock } from "@/components/job-dock";
 import { ThemeProvider } from "next-themes";
 import { ClerkProvider } from "@clerk/nextjs";
 import { dark } from "@clerk/themes";
@@ -54,6 +55,8 @@ export default function RootLayout({
           >
             <Toaster />
              {children}
+            {/* Running and minimised jobs follow the user across pages. */}
+            <JobDock />
             </ThemeProvider>
           </body>
         </html>

@@ -330,6 +330,16 @@ export function claimFromBackground(projectId: string): Promise<boolean> | false
   return entry.done.then(() => true);
 }
 
+/**
+ * Every project with something running in this process, and whether that is
+ * only the background checks after a shown result - for the dock of running
+ * jobs, which lists them across pages.
+ */
+export function runningProjects(): { projectId: string; background: boolean }[] {
+  const ids = new Set<string>([...activeStore.__pixeActive!, ...backgroundStore.__pixeBackground!.keys()]);
+  return [...ids].map((projectId) => ({ projectId, background: !activeStore.__pixeActive!.has(projectId) }));
+}
+
 /** Resolves once any background work for the project has finished. */
 export function backgroundSettled(projectId: string): Promise<void> {
   return backgroundStore.__pixeBackground!.get(projectId)?.done ?? Promise.resolve();

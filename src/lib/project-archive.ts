@@ -27,7 +27,7 @@ const CODE_FILE = /\.(tsx?|jsx?|mjs|cjs)$/;
  * machine it is installed on), and Pixe's own workspace bookkeeping.
  */
 export const NEVER_EXPORT =
-  /(^|\/)(\.env(?!\.example$)[^/]*|[^/]*\.db(-journal)?|dev-server\.log|\.pixe-built|tsconfig\.tsbuildinfo)$|^lib\/generated\//;
+  /(^|\/)(\.env(?!\.example$)[^/]*|[^/]*\.db(-journal)?|dev-server\.log|\.pixe-built|tsconfig\.tsbuildinfo)$|^lib\/generated\/|^instrumentation-client\.ts$/;
 
 /** Files under `dir`, as paths relative to it with forward slashes. */
 async function walk(dir: string, prefix = ""): Promise<string[]> {

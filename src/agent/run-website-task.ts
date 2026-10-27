@@ -290,14 +290,24 @@ export async function runWebsiteTask(input: {
     const owner = await step.run("get-owner", async () => {
       const project = await prisma.project.findUnique({
         where: { id: input.projectId },
-        select: { userId: true },
+        select: { userId: true, speed: true },
       });
       const settings = project
         ? await prisma.settings.findUnique({ where: { userId: project.userId }, select: { localOnly: true } })
         : null;
-      return { ownerId: project?.userId ?? null, localOnly: Boolean(settings?.localOnly) };
+      return { ownerId: project?.userId ?? null, localOnly: Boolean(settings?.localOnly), fast: project?.speed === "fast" };
     });
     const ownerId = owner.ownerId;
+    /*
+     * Fast mode, chosen per project in the composer. The design pass and the
+     * visual review both polish the look, and between them they roughly double
+     * a build's model calls; on a free tier of 50 requests a day that is the
+     * difference between one build and two. Fast skips the design pass, runs
+     * at most one review round, and repairs only what needs no model.
+     */
+    const fastMode = owner.fast;
+    const designPass = ENABLE_DESIGN_PASS && !fastMode;
+    const critiqueRounds = fastMode ? Math.min(1, VISUAL_CRITIQUE_ROUNDS) : VISUAL_CRITIQUE_ROUNDS;
     /*
      * Local-only mode: the model provider was already checked before this run
      * started (src/agent/index.ts). The optional online services - component
@@ -574,6 +584,28 @@ export async function runWebsiteTask(input: {
         `${carriedPaths.length} file${carriedPaths.length === 1 ? "" : "s"} already written`,
       );
     }
+
+    /*
+     * The site as it stood before this request touched it - what Undo on the
+     * reply puts back (projects.undo). Taken after the previous build's files
+     * are carried in and before any agent writes. Best effort: a project with
+     * no snapshot simply has no Undo for this change.
+     */
+    await step.run("checkpoint-before-run", async () => {
+      try {
+        const files = await readWorkspaceFiles(await getSandbox(sandboxId));
+        await createCheckpoint({
+          projectId: input.projectId,
+          kind: "pre-run",
+          label: `Before: ${promptValue.replace(/\s+/g, " ").slice(0, 120)}`,
+          files,
+          generation: await currentGeneration(input.projectId),
+        });
+      } catch (e) {
+        console.warn("[website] could not checkpoint before the run:", (e as Error)?.message);
+      }
+      return true;
+    });
 
     /*
      * Taste Engine: resolve the Design Direction once per project, cache it,
@@ -1084,7 +1116,7 @@ export async function runWebsiteTask(input: {
         // any follow-up re-runs design (and the visual critique loop below)
         // so the new look actually takes effect, without replanning or
         // rescaffolding the site's structure.
-        if (ENABLE_DESIGN_PASS && !specMode && (!isFollowUp || tasteChanged) && !data.designDone) {
+        if (designPass && !specMode && (!isFollowUp || tasteChanged) && !data.designDone) {
           await announce("design", "Refining the design");
           return designAgent;
         }
@@ -1249,7 +1281,7 @@ export async function runWebsiteTask(input: {
           record: (round) => recordCritiqueRound({ projectId: input.projectId, ...round }),
           markOutcome: markRoundOutcome,
         },
-        maxRounds: VISUAL_CRITIQUE_ROUNDS,
+        maxRounds: critiqueRounds,
         refinementMaxIter: VISUAL_REFINEMENT_MAX_ITER,
         isCancelled: isStopped,
       });
@@ -1329,7 +1361,7 @@ export async function runWebsiteTask(input: {
         try {
           const sandbox = await getSandbox(sandboxId);
           // The repair agent only when the coding model can actually call tools.
-          const canRepair = await assessRole({ ...publicConfig, apiKey }, codingModel, "tool-calling")
+          const canRepair = !fastMode && await assessRole({ ...publicConfig, apiKey }, codingModel, "tool-calling")
             .then((a) => a.ok || !a.definitive)
             .catch(() => true);
           return await runQualityPipeline({

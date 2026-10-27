@@ -16,6 +16,9 @@ import {
   type Attachment,
 } from "@/modules/attachments/use-attachments";
 import { PROMPTS, useTypewriter } from "./use-typewriter";
+import { PlanDialog } from "./plan-dialog";
+import { QuotaBadge, useQuotaGuard, type Speed } from "@/components/quota-guard";
+import type { AppSpec } from "@/lib/app-spec/schema";
 
 type Mode = "chat" | "website" | "repo";
 
@@ -181,13 +184,22 @@ export const HeroComposer = () => {
     return () => window.removeEventListener("keydown", onKey);
   }, [lightbox]);
 
-  const submit = () => {
-    if (!canSubmit) {
-      if (mode === "repo" && !repoOk) {
-        toast.error("Enter an https:// or git@ repository URL");
-      }
-      return;
-    }
+  /*
+   * Website builds: Fast or Polished, and - for a request that reads as an
+   * app - the plan, confirmed before anything is built.
+   */
+  const [speed, setSpeed] = useState<Speed>("polished");
+  const [planSpec, setPlanSpec] = useState<AppSpec | null>(null);
+  const [planning, setPlanning] = useState(false);
+  const { guard, dialog: quotaDialog } = useQuotaGuard();
+
+  const start = async (plan?: { kind: "app"; spec: AppSpec } | { kind: "static" }) => {
+    setPlanSpec(null);
+    // A build the day's free requests cannot finish is warned about first.
+    const answer = await guard(mode, speed);
+    if (answer === "cancel") return;
+    const chosenSpeed = answer === "fast" ? "fast" : speed;
+    if (answer === "fast") setSpeed("fast");
     createProject.mutate({
       mode,
       repoUrl: normalizeRepoUrl(repoUrl) || undefined,
@@ -197,7 +209,26 @@ export const HeroComposer = () => {
       // No style picker here on purpose - the Taste Engine decides the
       // visual direction itself from the prompt (see computeDesignDirection
       // in src/agent/taste-agent.ts). taste stays undefined so it always does.
+      ...(mode === "website" ? { speed: chosenSpeed, plan } : {}),
     });
+  };
+
+  const submit = async () => {
+    if (!canSubmit || planning) {
+      if (mode === "repo" && !repoOk) {
+        toast.error("Enter an https:// or git@ repository URL");
+      }
+      return;
+    }
+    if (mode !== "website") return void start();
+    // Decided by rule, instantly: does this request read as an app with records?
+    setPlanning(true);
+    const preview = await queryClient
+      .fetchQuery(trpc.projects.planPreview.queryOptions({ value }))
+      .catch(() => null);
+    setPlanning(false);
+    if (preview?.spec) setPlanSpec(preview.spec);
+    else void start();
   };
 
   const activeModel = settings?.reasoningModel || settings?.codingModel;
@@ -208,6 +239,13 @@ export const HeroComposer = () => {
 
   return (
     <>
+    {quotaDialog}
+    <PlanDialog
+      spec={planSpec}
+      onCancel={() => setPlanSpec(null)}
+      onStatic={() => void start({ kind: "static" })}
+      onConfirm={(spec) => void start({ kind: "app", spec })}
+    />
     <form
       className={`card${dragging ? " card-drop" : ""}`}
       onSubmit={(e) => {
@@ -354,7 +392,31 @@ export const HeroComposer = () => {
           </label>
         )}
 
+        {mode === "website" && (
+          <div className="chips speed" role="radiogroup" aria-label="Build speed">
+            {(["fast", "polished"] as const).map((s) => (
+              <button
+                key={s}
+                type="button"
+                role="radio"
+                aria-checked={speed === s}
+                disabled={isPending}
+                className={`chip${speed === s ? " chip-on" : ""}`}
+                title={
+                  s === "fast"
+                    ? "No design pass, one visual review, model-free repairs - about half the model calls"
+                    : "A design pass, up to two visual reviews and model repairs"
+                }
+                onClick={() => setSpeed(s)}
+              >
+                <span>{s === "fast" ? "Fast" : "Polished"}</span>
+              </button>
+            ))}
+          </div>
+        )}
+
         <div className="right">
+          {mounted && <SignedIn><QuotaBadge className="quota" /></SignedIn>}
           {mounted && (
             <SignedIn>
               <Link href="/settings" className="model" title="Change model">

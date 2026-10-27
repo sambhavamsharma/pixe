@@ -23,7 +23,7 @@ const MAX_STEPS = 200;
 export type RunStatus = "running" | "completed" | "failed" | "cancelled" | "interrupted";
 
 /** Pipeline kinds that write to the workspace, and so take a new generation. */
-const WRITERS = new Set(["website", "repo", "repair", "restore"]);
+const WRITERS = new Set(["website", "repo", "repair", "restore", "edit"]);
 
 export async function startRun(projectId: string, kind: string): Promise<{ runId: string | null; generation: number }> {
   try {

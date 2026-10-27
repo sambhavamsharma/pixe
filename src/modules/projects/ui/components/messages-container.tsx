@@ -4,6 +4,7 @@ import { cn } from "@/lib/utils";
 import { useTRPC } from "@/trpc/client";
 import {
   useMutation,
+  useQuery,
   useQueryClient,
   useSuspenseQuery,
 } from "@tanstack/react-query";
@@ -93,6 +94,51 @@ export const MessagesContainer = ({
     }),
   );
 
+  /*
+   * Undo on each change after the first build: back to the version saved just
+   * before that run wrote anything. The restore is checkpointed too, so the
+   * toast can offer to put the change back.
+   */
+  const { data: undoable } = useQuery({
+    ...trpc.edits.undoable.queryOptions({ projectId }),
+    enabled: mode === "website",
+  });
+  const undoableIds = new Set(undoable ?? []);
+  const restore = useMutation(trpc.quality.restore.mutationOptions({}));
+  const refreshAfterRestore = () => {
+    queryClient.invalidateQueries(trpc.messages.getMany.queryOptions({ projectId }));
+    queryClient.invalidateQueries(trpc.edits.undoable.queryOptions({ projectId }));
+    queryClient.invalidateQueries(trpc.projects.liveFiles.queryOptions({ projectId }));
+    queryClient.invalidateQueries(trpc.quality.latest.queryOptions({ projectId }));
+    queryClient.invalidateQueries(trpc.quality.checkpoints.queryOptions({ projectId }));
+  };
+  const undo = useMutation(
+    trpc.edits.undo.mutationOptions({
+      onSuccess: (result) => {
+        refreshAfterRestore();
+        toast.success("Change undone", {
+          description: `${result.written} file(s) put back. The checks are running again.`,
+          action: {
+            label: "Redo",
+            onClick: () =>
+              restore.mutate(
+                { projectId, checkpointId: result.undoCheckpointId },
+                {
+                  onSuccess: () => {
+                    refreshAfterRestore();
+                    toast.success("Change put back");
+                  },
+                  onError: (error) => toast.error(error.message),
+                },
+              ),
+          },
+          duration: 10_000,
+        });
+      },
+      onError: (error) => toast.error(error.message),
+    }),
+  );
+
   return (
     <div className="flex flex-col flex-1 min-h-0">
       <div className="flex-1 min-h-0 overflow-auto">
@@ -123,6 +169,12 @@ export const MessagesContainer = ({
                   : undefined
               }
               isResuming={resume.isPending}
+              onUndo={
+                undoableIds.has(message.id) && !isLastMessageUser
+                  ? () => undo.mutate({ projectId, messageId: message.id })
+                  : undefined
+              }
+              isUndoing={undo.isPending && undo.variables?.messageId === message.id}
             />
           ))}
           {isLastMessageUser &&

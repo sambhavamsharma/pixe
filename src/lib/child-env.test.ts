@@ -32,6 +32,13 @@ describe("childEnv", () => {
     expect(env.MY_TOOL_SETTING).toBe("/cache");
   });
 
+  it("does not pass Pixe's own Turbopack mode on to a preview", () => {
+    Object.assign(process.env, { TURBOPACK: "1", NEXT_PRIVATE_WORKER: "1" });
+    const env = childEnv();
+    expect(env.TURBOPACK).toBeUndefined();
+    expect(env.NEXT_PRIVATE_WORKER).toBeUndefined();
+  });
+
   it("adds what the caller passes, and removes what it unsets", () => {
     process.env.FOO = "1";
     expect(childEnv({ BAR: "2", FOO: undefined })).toMatchObject({ BAR: "2" });
