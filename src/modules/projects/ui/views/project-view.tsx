@@ -35,6 +35,7 @@ import {
     SettingsIcon,
 } from "lucide-react";
 import { minimizeJob, takeRestoredTab } from "@/lib/minimized-jobs";
+import { askToNotify } from "@/components/job-dock";
 import { Button } from "@/components/ui/button";
 import { Hint } from "@/components/ui/hint";
 import { FileExplorer } from "@/components/file-explorer"
@@ -107,6 +108,8 @@ export const ProjectView = ({ projectId }: Props) => {
      * and does something else. Opening the card comes back here, on this tab.
      */
     const minimize = () => {
+        // So a job that finishes while the person is in another tab can still say so.
+        askToNotify();
         minimizeJob({ id: projectId, name: project.name, tab: tabState });
         router.push("/");
     };

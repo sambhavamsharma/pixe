@@ -2,12 +2,8 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import {
-  SignedIn,
-  SignedOut,
-  SignInButton,
-  SignUpButton,
-} from "@clerk/nextjs";
+import { SignInButton, SignUpButton } from "@clerk/nextjs";
+import { WhenSignedIn, WhenSignedOut } from "@/lib/auth-client";
 
 import { UserControl } from "@/components/user-components";
 import { HistoryButton } from "./history-button";
@@ -43,7 +39,7 @@ export const HeroNavActions = () => {
 
       {mounted && (
         <>
-          <SignedOut>
+          <WhenSignedOut>
             <SignUpButton>
               <button type="button" className="ghost-btn">
                 <span>Sign up</span>
@@ -54,9 +50,9 @@ export const HeroNavActions = () => {
                 <span>Sign in</span>
               </button>
             </SignInButton>
-          </SignedOut>
+          </WhenSignedOut>
 
-          <SignedIn>
+          <WhenSignedIn>
             <HistoryButton />
             <Link
               href="/settings"
@@ -78,7 +74,7 @@ export const HeroNavActions = () => {
               </svg>
             </Link>
             <UserControl />
-          </SignedIn>
+          </WhenSignedIn>
         </>
       )}
     </div>

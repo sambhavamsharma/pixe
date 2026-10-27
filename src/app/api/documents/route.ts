@@ -1,4 +1,4 @@
-import { auth } from "@clerk/nextjs/server";
+import { currentUserId } from "@/lib/auth";
 import { NextResponse } from "next/server";
 
 import prisma from "@/lib/db";
@@ -55,7 +55,7 @@ async function extract(file: File): Promise<ExtractedDocument> {
 }
 
 export async function POST(request: Request) {
-  const { userId } = await auth();
+  const userId = await currentUserId();
   if (!userId) {
     return NextResponse.json({ error: "Not signed in." }, { status: 401 });
   }

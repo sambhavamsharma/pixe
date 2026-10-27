@@ -1,4 +1,4 @@
-import { auth } from "@clerk/nextjs/server";
+import { currentUserId } from "@/lib/auth";
 import { NextResponse } from "next/server";
 
 import { assertPublicUrl } from "@/lib/net-guard";
@@ -74,7 +74,7 @@ function extractText(html: string): { title: string | null; text: string } {
 export async function POST(request: Request) {
   // A server-side fetcher must not be usable by anyone who can reach the
   // server: /api is public in the middleware, so the check is made here.
-  const { userId } = await auth();
+  const userId = await currentUserId();
   if (!userId) {
     return NextResponse.json({ error: "Not signed in." }, { status: 401 });
   }

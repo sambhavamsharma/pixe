@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import prisma from "@/lib/db";
-import { runningProjects } from "@/lib/run-context";
+import { busyProjects, liveWorker } from "@/lib/jobs";
 import { createTRPCRouter, protectedProcedure } from "@/trpc/init";
 
 /**
@@ -36,7 +36,9 @@ export const jobsRouter = createTRPCRouter({
   dock: protectedProcedure
     .input(z.object({ minimized: z.array(z.string().min(1)).max(20).default([]) }))
     .query(async ({ input, ctx }) => {
-      const running = new Map(runningProjects().map((r) => [r.projectId, r.background]));
+      const busy = await busyProjects();
+      const running = new Map([...busy].map(([id, b]) => [id, b.background]));
+      const worker = await liveWorker();
       const ids = [...new Set([...running.keys(), ...input.minimized])];
       if (!ids.length) return [];
 
@@ -80,7 +82,9 @@ export const jobsRouter = createTRPCRouter({
           stage: activity?.label ?? null,
           detail: activity?.detail ?? null,
           progress: isRunning ? parseProgress(p.liveProgress) : null,
-          outcome: isRunning ? null : last ? (last.type as "RESULT" | "ERROR" | "CANCELLED") : null,
+          outcome: isRunning ? null : last ? (last.type as "RESULT" | "PARTIAL" | "ERROR" | "CANCELLED") : null,
+          /** Queued or interrupted with no worker alive to run it. */
+          waitingForWorker: isRunning && !worker,
           finishedAt: isRunning ? null : last?.createdAt ?? null,
         };
       });

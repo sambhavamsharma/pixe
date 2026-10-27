@@ -1,10 +1,11 @@
 import { initTRPC, TRPCError } from '@trpc/server';
 import { cache } from 'react';
 import superjson from 'superjson';
-import { auth } from '@clerk/nextjs/server';
-export const createTRPCContext = cache(async () => {
+import { currentUserId } from '@/lib/auth';
 
-  return { auth: await auth() };
+// Clerk's session, or the owner in local single-user mode - see src/lib/auth.ts.
+export const createTRPCContext = cache(async () => {
+  return { auth: { userId: await currentUserId() } };
 });
 export type Context = Awaited<ReturnType<typeof createTRPCContext>>;
 // Avoid exporting the entire t-object
@@ -19,7 +20,8 @@ const t = initTRPC.context<Context>().create({
 });
 
 const isAuthed = t.middleware(({ next, ctx }) => {
-  if (!ctx.auth.userId) {
+  const userId = ctx.auth.userId;
+  if (!userId) {
     throw new TRPCError({
       code: "UNAUTHORIZED",
       message: "Not authenticated"
@@ -28,7 +30,7 @@ const isAuthed = t.middleware(({ next, ctx }) => {
 
   return next({
     ctx: {
-      auth: ctx.auth,
+      auth: { userId },
     },
   });
 });

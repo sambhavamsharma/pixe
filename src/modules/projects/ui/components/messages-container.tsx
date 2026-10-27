@@ -74,7 +74,7 @@ export const MessagesContainer = ({
    * work the conversation has moved past.
    */
   const lastStoppedId =
-    lastMessage?.type === "CANCELLED" ? lastMessage.id : undefined;
+    lastMessage?.type === "CANCELLED" || lastMessage?.type === "PARTIAL" ? lastMessage.id : undefined;
 
   const queryClient = useQueryClient();
 

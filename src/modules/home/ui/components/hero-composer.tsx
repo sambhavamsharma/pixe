@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { useClerk, SignedIn } from "@clerk/nextjs";
+import { useOpenSignIn, WhenSignedIn } from "@/lib/auth-client";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import TextareaAutosize from "react-textarea-autosize";
 
@@ -54,7 +54,7 @@ const isRepoUrl = (value: string) => {
 export const HeroComposer = () => {
   const router = useRouter();
   const trpc = useTRPC();
-  const clerk = useClerk();
+  const openSignIn = useOpenSignIn();
   const queryClient = useQueryClient();
 
   const [mode, setMode] = useState<Mode>("chat");
@@ -122,7 +122,7 @@ export const HeroComposer = () => {
       },
       onError: (error) => {
         toast.error(error.message);
-        if (error.data?.code === "UNAUTHORIZED") clerk.openSignIn();
+        if (error.data?.code === "UNAUTHORIZED") openSignIn();
       },
     }),
   );
@@ -416,16 +416,16 @@ export const HeroComposer = () => {
         )}
 
         <div className="right">
-          {mounted && <SignedIn><QuotaBadge className="quota" /></SignedIn>}
+          {mounted && <WhenSignedIn><QuotaBadge className="quota" /></WhenSignedIn>}
           {mounted && (
-            <SignedIn>
+            <WhenSignedIn>
               <Link href="/settings" className="model" title="Change model">
                 {activeModel ?? "Model"}
                 <svg viewBox="0 0 10 6" fill="currentColor" aria-hidden="true">
                   <path d="M.9.3a.9.9 0 0 1 1.25 0L5 3.02 7.85.3A.9.9 0 1 1 9.1 1.6L5.63 4.93a.9.9 0 0 1-1.26 0L.9 1.6A.9.9 0 0 1 .9.3Z" />
                 </svg>
               </Link>
-            </SignedIn>
+            </WhenSignedIn>
           )}
 
           {speech.supported && (

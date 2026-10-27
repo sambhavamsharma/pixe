@@ -8,6 +8,7 @@ import { projectsRouter } from '@/modules/projects/server/procedures';
 import { publishRouter } from '@/modules/publish/server/procedures';
 import { qualityRouter } from '@/modules/quality/server/procedures';
 import { settingsRouter } from '@/modules/settings/server/procedures';
+import { statusRouter } from '@/modules/status/server/procedures';
 import { tasteRouter } from '@/modules/taste/server/procedures';
 
 export const appRouter = createTRPCRouter({
@@ -19,6 +20,7 @@ export const appRouter = createTRPCRouter({
   publish: publishRouter,
   quality: qualityRouter,
   settings: settingsRouter,
+  status: statusRouter,
   taste: tasteRouter,
 });
 // export type definition of API

@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import Image from "next/image";
-import { SignedIn, SignedOut, SignInButton, SignUpButton } from "@clerk/nextjs";
+import { SignInButton, SignUpButton } from "@clerk/nextjs";
+import { WhenSignedIn, WhenSignedOut } from "@/lib/auth-client";
 
 import { SettingsIcon } from "lucide-react";
 
@@ -26,7 +27,7 @@ export const Navbar = () => {
                     <Image src="logo.png" alt="Pixe" width={24} height={24}/>
                     <span className="font-semibold text-lg">Pixe</span>
                 </Link>
-                <SignedOut>
+                <WhenSignedOut>
                     <div className="flex gap-2">
                         <SignUpButton>  
                             <Button variant="outline" size="sm">
@@ -39,8 +40,8 @@ export const Navbar = () => {
                             </Button>
                         </SignInButton>
                     </div>
-                </SignedOut>
-                <SignedIn>
+                </WhenSignedOut>
+                <WhenSignedIn>
                     <div className="flex items-center gap-2">
                         <Hint text="Model settings" side="bottom">
                             <Button variant="ghost" size="icon" aria-label="Model settings" asChild>
@@ -51,7 +52,7 @@ export const Navbar = () => {
                         </Hint>
                         <UserControl showName/>
                     </div>
-                </SignedIn>
+                </WhenSignedIn>
             </div>
         </nav>
     )

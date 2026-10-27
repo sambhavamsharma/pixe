@@ -119,3 +119,18 @@ export type Settings = Prisma.SettingsModel
  *  * costs nothing to keep and needs no embedding service.
  */
 export type Document = Prisma.DocumentModel
+/**
+ * Model Job
+ * *
+ *  * Work for the worker process (src/worker/): a build, a verification, an edit
+ *  * on the preview, a restore. The web server only ever enqueues and reads
+ *  * these, so restarting it - or a code reload in development - no longer kills
+ *  * a build that is halfway through. One project runs one job at a time; the
+ *  * worker picks the oldest queued job whose project is free.
+ */
+export type Job = Prisma.JobModel
+/**
+ * Model WorkerHeartbeat
+ * * One row per worker process, refreshed every few seconds - how the status page knows one is alive.
+ */
+export type WorkerHeartbeat = Prisma.WorkerHeartbeatModel

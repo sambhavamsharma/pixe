@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 
-import { auth } from "@clerk/nextjs/server";
+import { currentUserId } from "@/lib/auth";
 import { NextResponse } from "next/server";
 
 /**
@@ -30,7 +30,7 @@ const ALLOWED: Record<string, string> = {
 
 export async function POST(request: Request) {
   // /api is public in the middleware, so uploads check the session themselves.
-  const { userId } = await auth();
+  const userId = await currentUserId();
   if (!userId) {
     return NextResponse.json({ error: "Not signed in." }, { status: 401 });
   }

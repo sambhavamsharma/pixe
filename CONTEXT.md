@@ -24,6 +24,7 @@
   - then a bounded repair loop that snapshots, repairs, re-verifies and **rolls back on disk** anything that did not help.
   - Download and deploy are gated on the result, on the server.
 - **Backend builder (§7.14).** A request for an app that stores records gets a validated **app spec** and a deterministically generated Prisma + SQLite data layer, validated API routes, CRUD pages, optional local email/password auth, SSRF-guarded REST integrations and its own test suite. The build agents design around it.
+- **Runs happen in a worker process** (§7.19): the web server only queues `Job` rows, so restarting it no longer kills a build, and a restarted worker picks interrupted jobs up again. The paragraph below describes the runners themselves.
 - **Runs are in-process async loops.** The Inngest *runtime* is not used, despite the `src/inngest/` folder name. Each run now has a persisted `Run` row with its stages; a run a restart killed is detected and reported as interrupted with a Resume (§7.15). This is recovery by detection, **not** crash-safe replay. Cancelling is cooperative.
 - **Child processes never get Pixe's environment** (`src/lib/child-env.ts`): sandbox commands, previews, repo scripts and export checks run without Pixe's `DATABASE_URL`, keys or tokens (T17).
 - ⚠ **Roughly half the system is uncommitted** (§1). Commit it before doing anything risky.
@@ -113,12 +114,21 @@ npx prisma db push
 - Use `db push`, **never `migrate dev`**. `migration_lock.toml` says `postgresql` while the schema says `sqlite`, so `migrate dev` fails with P3019.
 - `postinstall` runs `prisma generate`.
 
+Everyday use - a production build of the web server plus the worker process (§7.19):
+```bash
+npm run pixe
+```
+- `scripts/start-pixe.mjs` builds when the code is newer than `.next/BUILD_ID` (`-- --build` forces it), then runs `next start -H 127.0.0.1 -p 3001` with `PIXE_WORKER=external` and the worker (`npm run worker`), restarting either if it exits.
+- `start-pixe.bat` starts `ollama serve` if it is installed and not running, then `npm run pixe`, waits for the server to answer, and opens the browser.
+
+Working on Pixe itself:
 ```bash
 npm run dev -- -p 3001
 ```
-- Or run `start-pixe.bat`, which starts `ollama serve` if it isn't running, then the dev server on port 3001, then opens the browser.
-- `.claude/launch.json` defines a preview config named `pixe` (port 3001).
-- There is no other backend process. Ollama (localhost:11434) is the only external service, and it is only needed for local models.
+- With no separate worker, one starts inside the dev server (`src/instrumentation.ts`); it steps aside while `npm run worker` is running.
+- `.claude/launch.json` has `pixe` (dev, port 3001) and `pixe-prod` (the launcher).
+- Ollama (localhost:11434) is the only external service, and only for local models.
+- Health at a glance: `/status` (linked from Settings).
 
 Local models must be built from the Modelfiles in `ollama/` (they set `num_ctx 8192`; see trap T8):
 ```bash
@@ -561,6 +571,17 @@ TasteInput (styleKeys, blend, 4 sliders 0–100, free text, industry, audience)
 - **Publish** (`publish.*`, `src/lib/github-publish.ts`): push to a GitHub repo through the Git Data API, then deploy links for Netlify, Cloudflare Pages and Vercel. Gated like the download.
 - **Export lock**: `GateState.checking` (any run active, including background checks) refuses download, deploy and publish outright.
 
+### 7.19 Worker, job queue, sign-in, key checks, status (2026-10-28)
+- **Job queue** (`src/lib/jobs.ts`, `Job` and `WorkerHeartbeat` tables): the web server enqueues and reads; nothing in `src/modules` or `src/app` runs a runner directly. Kinds: `project-task`, `quality`, `verify-after-edit`, `edit-text`, `edit-image`, `undo`, `restore`, `restore-preview`. Edits, undo and restores are requests the web server waits on (`runJob` -> `awaitJob`); their logic is in `src/lib/edit-ops.ts`.
+- **"Is this project busy"** is `projectActivity`/`isProjectBusy` (a queued, running or background job), not the in-memory `isRunActive`, which only means anything inside the worker. A `background` job (full checks after a shown result, the re-check after an edit) is claimable: a new message, Continue or an edit sets `stopRequested` and queues behind it (`takeProjectFor`); a running build refuses with CONFLICT.
+- **Worker** (`src/worker/consumer.ts`, entry `src/worker/index.ts`): claims the oldest queued job of a free project, at most `PIXE_MAX_JOBS` (3) at once; relays `stopRequested` to the runners' cancel flag within a second; heartbeats every 5 s; recovers jobs of a dead worker (stale > 20 s): builds and checks are re-queued once (`attempts` < 2), an interrupted background check becomes a fresh `verify-after-edit`, waited-on requests fail, and stray `Run`/`QualityRun` rows are closed. Measured: killing the web server mid-verification left it running to "verified"; killing the worker mid-verification had the restarted worker finish it on attempt 2. Inline mode (`npm run dev` alone) uses the same queue and yields to a separate worker.
+- **SQLite runs in WAL mode** (set once on `prisma/dev.db`; `*.db-wal`/`*.db-shm` are git-ignored), since two processes now write.
+- **Local single-user sign-in** (`NEXT_PUBLIC_PIXE_AUTH=local`, `PIXE_LOCAL_USER_ID`; `src/lib/auth.ts`, `src/lib/auth-client.tsx`): no Clerk at all, every request is the owner. The middleware answers only localhost hosts, and `next start` binds 127.0.0.1. Clerk mode is unchanged when the variable is absent. Removes T26 and lets automated browser tests in; it also fixed the production build's `/_not-found` prerender failure without Clerk keys.
+- **Key checks** (`src/lib/key-health.ts`): one metadata request per key (OpenRouter `/key`, Anthropic `/v1/models`, others `/models`, Ollama `/api/tags`), cached 5 min. Run on save (Settings shows the result), polled by the warning card at the bottom right of every page, and by `runProjectTask` after the capability check: a rejected key or no key refuses the run at once (measured 0.57 s, against minutes before).
+- **Partial results**: a build that runs out of turns but passes the quick checks is saved as `PARTIAL` (shown like a result, with Continue = resume). Only `RESULT` fragments count as a finished build for follow-up detection, so Continue finishes the original request. *Not seen end to end - it needs a working model.*
+- **Notifications**: the dock notices a running job ending and shows a system notification when the page is not in front; permission is asked when a job is minimised. *The built-in browser pane denies notifications, so this has not been seen to fire.*
+- **/status** (`src/lib/system-status.ts`, `status.overview`): provider check, worker heartbeats and runtime mode, active and recently failed jobs, which preview ports answer, disk use of the runtime folders (never following the `node_modules` junctions).
+
 ## 8. Data model (`prisma/schema.prisma`, SQLite, so no enums: strings)
 
 | Model | Purpose / key fields |
@@ -691,8 +712,10 @@ Change the schema with `npx prisma db push --skip-generate && npx prisma generat
 | T24 | **Under Git Bash, killing the shell does not kill what it started.** MSYS bash breaks the Windows parent chain (a forked shell reports a parent pid that no longer exists), so `taskkill /T` on the `bash.exe` launcher stops only its direct children. The export check left `next start` serving after every run. `src/lib/process-tree.ts` lists the whole tree before killing anything and also kills whatever listens on the server's port. The export check and the isolated build run in the native shell, where the links hold. Repo-mode commands still run under `bash -lc` and are stopped by tree walk only (`process-tree.test.ts` covers both shapes).<br>**The reverse danger is pid reuse.** Windows recycles pids fast, and an orphan keeps naming its dead parent's pid. A first version walked from a pid that had already exited and could match an unrelated orphan, such as a dev server whose terminal was closed. A Pixe dev server on this machine did stop during that session; the cause was not established. The walk now starts only from live processes, follows a link only when the child started after the parent, and does not use `taskkill /T`, whose own walk is unchecked. |
 | T22 | **Tools resolve upward into Pixe's own tree.** Anything run under `D:/pixe/...` (workspaces, build copies) finds Pixe's `eslint.config.mjs` and `node_modules` when walking up. That makes `next build` fail on Pixe's lint rules, and an undeclared package resolves when it would not in a download. The verification build uses `next build --no-lint` (a downloaded project has no ESLint setup), and the export check runs in the OS temp directory. |
 | T25 | **Previews inherited Turbopack from Pixe.** `next dev --turbopack` sets `TURBOPACK=1`, and a preview's plain `next dev` then ran under Turbopack, which does not follow the workspace's `node_modules` junction and panics with "Next.js package not found" before serving anything. `childEnv()` strips `TURBOPACK*` and `NEXT_PRIVATE_*`; previews run on webpack. |
-| T26 | **Clerk keyless redirect loop on a full page load.** In the browser pane, loading a project URL directly bounced between localhost:3001 and `full-teal-10.accounts.dev` ("Refreshing the session token resulted in an infinite redirect loop"), while in-app navigation stayed signed in. The keys match and are valid and the clock is right; the cause was not established. |
+| T26 | **(Avoided by local sign-in mode, §7.19.) Clerk keyless redirect loop on a full page load.** In the browser pane, loading a project URL directly bounced between localhost:3001 and `full-teal-10.accounts.dev` ("Refreshing the session token resulted in an infinite redirect loop"), while in-app navigation stayed signed in. The keys match and are valid and the clock is right; the cause was not established. |
 | T27 | **A check right after a write can catch a half-rebuilt bundle** ("threw in the browser: Invalid or unexpected token"). `verifyInBackground` waits and requests the page first. |
+| T28 | **`instrumentation.ts` is also compiled for the edge runtime.** Only `if (process.env.NEXT_RUNTIME === "nodejs") { await import(...) }` lets webpack drop the Node-only import from the edge bundle; an early `return` did not, the whole agent pipeline landed in it, and the production build failed in the minifier with an error from its own error handler ("_webpack.WebpackError is not a constructor"). |
+| T29 | **Prisma queries are lazy.** `void prisma.x.update(...)` never runs - nothing called `.then`. Seen in a test that waited for an update that was never sent. |
 
 ---
 

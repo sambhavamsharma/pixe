@@ -110,9 +110,18 @@ export const SettingsView = () => {
 
   const update = useMutation(
     trpc.settings.update.mutationOptions({
-      onSuccess: () => {
+      onSuccess: (result) => {
         queryClient.invalidateQueries(trpc.settings.get.queryOptions());
-        toast.success("Settings saved");
+        queryClient.invalidateQueries(trpc.settings.keyHealth.queryOptions({ force: false }));
+        // The key is checked as it is saved, so a bad one is said here, not by a failed build.
+        const health = result.keyHealth;
+        if (health && (health.status === "rejected" || health.status === "no-key" || health.status === "unreachable")) {
+          toast.warning("Saved, but the key does not work", { description: health.message, duration: 10_000 });
+        } else if (health?.status === "ok" && health.rejectedKeys.length) {
+          toast.warning("Saved - some keys were rejected", { description: health.message, duration: 10_000 });
+        } else {
+          toast.success("Settings saved", health?.status === "ok" ? { description: health.message } : undefined);
+        }
       },
       onError: (error) => toast.error(error.message),
     })

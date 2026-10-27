@@ -1,8 +1,9 @@
-import { auth } from "@clerk/nextjs/server";
+import { currentUserId } from "@/lib/auth";
 import { NextResponse } from "next/server";
 
 import prisma from "@/lib/db";
-import { isRunActive, readLiveFiles } from "@/lib/run-context";
+import { isProjectBusy } from "@/lib/jobs";
+import { readLiveFiles } from "@/lib/run-context";
 import { buildProjectArchive } from "@/lib/project-archive";
 import { archiveVerification, CHECKS_RUNNING_MESSAGE, exportGate, gateAllows, parseAcknowledgement } from "@/lib/export-gate";
 import { localSandboxDirs, workspaceIsSeeded } from "@/inngest/sandbox";
@@ -22,7 +23,7 @@ export async function GET(
   request: Request,
   { params }: { params: Promise<{ projectId: string }> },
 ) {
-  const { userId } = await auth();
+  const userId = await currentUserId();
   if (!userId) {
     return NextResponse.json({ error: "Not signed in." }, { status: 401 });
   }
@@ -85,7 +86,7 @@ export async function GET(
   const dirs = localSandboxDirs(projectId);
   // Each project has its own workspace now, so this is only asking whether
   // THIS one has a finished build in it - never whether it won a shared slot.
-  const ownsWorkspace = (await workspaceIsSeeded(projectId)) && !isRunActive(projectId);
+  const ownsWorkspace = (await workspaceIsSeeded(projectId)) && !(await isProjectBusy(projectId));
 
   const archive = await buildProjectArchive({
     name: project.name,

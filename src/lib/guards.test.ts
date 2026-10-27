@@ -109,15 +109,12 @@ describe("run records and interruption recovery", () => {
     expect(await runs.recoverInterruptedRuns(p.id)).toBe(0);
   });
 
-  it("leaves a run alone while this process still owns it", async () => {
+  it("leaves a run alone while its job is still in the queue", async () => {
+    // Runs happen in the worker now; the queue, not this process's memory, says whether one is going.
     const p = await prisma.project.create({ data: { name: "r", userId: "u", mode: "website" } });
     await runs.startRun(p.id, "website");
-    runContext.markRunActive(p.id);
-    try {
-      expect(await runs.recoverInterruptedRuns(p.id)).toBe(0);
-    } finally {
-      runContext.markRunFinished(p.id);
-    }
+    await prisma.job.create({ data: { projectId: p.id, kind: "project-task", status: "running" } });
+    expect(await runs.recoverInterruptedRuns(p.id)).toBe(0);
   });
 });
 

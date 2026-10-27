@@ -539,8 +539,10 @@ export async function runWebsiteTask(input: {
      * change the thing that was asked for and nothing else.
      */
     const hasFinishedBuild = await step.run("check-previous-build", async () => {
+      // A partial result (one that ran out of turns) is not a finished site: Continue
+      // carries on building it, rather than treating the request as a small change.
       const count = await prisma.fragment.count({
-        where: { message: { projectId: input.projectId } },
+        where: { message: { projectId: input.projectId, type: "RESULT" } },
       });
       return count > 0;
     });
@@ -1450,7 +1452,14 @@ export async function runWebsiteTask(input: {
      * passed, but the design pass can write after that, so it is run once more
      * on what is actually there now.
      */
-    const quickPassed = result.state.data.summary
+    /*
+     * A build that ran out of turns has often written pages that work. Those
+     * are shown - marked as unfinished, with Continue to carry on from them -
+     * rather than thrown behind "The agent stopped after 40 turns", which
+     * hid a working site and invited starting again from nothing.
+     */
+    const unfinished = !result.state.data.summary;
+    const quickPassed = !unfinished || Object.keys(result.state.data.files ?? {}).length > 0
       ? await step.run("quick-gate", async () => {
           try {
             const report = await runVerification(await verificationTarget(), { mode: "quick" });
@@ -1465,6 +1474,10 @@ export async function runWebsiteTask(input: {
 
     if (quickPassed && Object.keys(await currentFiles()).length > 0) {
       const files = await currentFiles();
+      const baseText = unfinished
+        ? `I ran out of turns (${AGENT_MAX_ITER}) before finishing, but what is built so far works - the preview shows it. ` +
+          "Press Continue to carry on from here; nothing that was written is thrown away."
+        : replyText;
       const fullStack = appSpec?.kind === "fullstack";
       const pendingNote =
         "\n\nVerification: the quick checks passed. The full checks (production build, links, forms, " +
@@ -1478,9 +1491,10 @@ export async function runWebsiteTask(input: {
         prisma.message.create({
           data: {
             projectId: input.projectId,
-            content: replyText + pendingNote,
+            content: baseText + pendingNote,
             role: "ASSISTANT",
-            type: "RESULT",
+            // PARTIAL shows the site like RESULT does, and offers Continue.
+            type: unfinished ? "PARTIAL" : "RESULT",
             fragment: {
               create: {
                 sandboxUrl,
@@ -1498,7 +1512,8 @@ export async function runWebsiteTask(input: {
       await logActivity(input.projectId, "done", "Ready", `${Object.keys(files).length} file(s) - the full checks carry on in the background`);
 
       runInBackground(input.projectId, async (isStopped) => {
-        const visualCheck = await runVisualReview(isStopped);
+        // Polishing an unfinished site is wasted: Continue will change it.
+        const visualCheck = unfinished ? visualReviewSkipped("Not run for an unfinished build") : await runVisualReview(isStopped);
         const quality = isStopped() ? null : await runFullChecks(isStopped, visualCheck);
 
         if (isStopped()) {
@@ -1506,7 +1521,7 @@ export async function runWebsiteTask(input: {
           await prisma.message
             .update({
               where: { id: saved.id },
-              data: { content: replyText + "\n\nVerification: the quick checks passed; the full checks were stopped before they finished." },
+              data: { content: baseText + "\n\nVerification: the quick checks passed; the full checks were stopped before they finished." },
             })
             .catch(() => {});
           // A Stop meant for this work must not cancel the next thing the user starts.
@@ -1517,7 +1532,7 @@ export async function runWebsiteTask(input: {
         const report = quality?.report ?? null;
         const finalFiles = await currentFiles();
         // The reply and the Files tab describe the build as it ended up, refinements and repairs included.
-        await prisma.message.update({ where: { id: saved.id }, data: { content: replyText + verificationNote(report) } });
+        await prisma.message.update({ where: { id: saved.id }, data: { content: baseText + verificationNote(report) } });
         if (saved.fragment) {
           await prisma.fragment.update({ where: { id: saved.fragment.id }, data: { files: finalFiles } });
         }
@@ -1528,7 +1543,7 @@ export async function runWebsiteTask(input: {
           passed ? "Full checks finished" : "Full checks found problems",
           report ? headline(report) : "The full checks could not run",
         );
-        if (passed) await rememberComponents(finalFiles);
+        if (passed && !unfinished) await rememberComponents(finalFiles);
       });
 
       return {

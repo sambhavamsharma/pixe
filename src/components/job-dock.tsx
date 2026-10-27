@@ -1,13 +1,28 @@
 "use client";
 
+import { useEffect, useRef } from "react";
 import { usePathname, useRouter } from "next/navigation";
-import { useAuth } from "@clerk/nextjs";
 import { useQuery } from "@tanstack/react-query";
 import { CheckCircle2Icon, CircleStopIcon, Loader2Icon, Maximize2Icon, XCircleIcon, XIcon } from "lucide-react";
 
+import { useIsSignedIn } from "@/lib/auth-client";
 import { dismissJob, rememberTab, restoreJob, useMinimizedJobs } from "@/lib/minimized-jobs";
 import { cn } from "@/lib/utils";
 import { useTRPC } from "@/trpc/client";
+
+/**
+ * Notifications at the bottom right of every page: a provider problem first
+ * (src/components/key-health-banner.tsx), then running and minimised jobs.
+ * One column, so neither covers the other - nor the composer on the left, nor
+ * the preview's selection panel, which keeps clear of this column.
+ */
+export function NotificationArea({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="pointer-events-none fixed bottom-4 right-4 z-50 flex w-[300px] max-w-[calc(100vw-2rem)] flex-col gap-2" aria-live="polite">
+      {children}
+    </div>
+  );
+}
 
 /**
  * Running and minimised jobs, docked at the bottom right of every page.
@@ -22,8 +37,44 @@ import { useTRPC } from "@/trpc/client";
 
 const MODE_LABEL: Record<string, string> = { website: "Website", repo: "Repo", chat: "Chat" };
 
+const OUTCOME_LABEL: Record<string, string> = {
+  RESULT: "Finished",
+  PARTIAL: "Partly built - press Continue to finish",
+  ERROR: "Finished with problems",
+  CANCELLED: "Stopped",
+};
+
+/**
+ * Asks once whether finished jobs may notify - from a click, since browsers
+ * ignore a permission request nobody asked for. Called when a job is minimised.
+ */
+export function askToNotify() {
+  if (typeof Notification === "undefined" || Notification.permission !== "default") return;
+  void Notification.requestPermission().catch(() => {});
+}
+
+/**
+ * A system notification for a job that finished while the person was
+ * elsewhere - another tab, another window. Clicking it comes back to the job.
+ * Nothing when the page is in front and the dock already says so.
+ */
+function notifyFinished(job: { id: string; name: string; outcome: string | null }, open: (id: string) => void) {
+  if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
+  if (document.visibilityState === "visible" && document.hasFocus()) return;
+  const n = new Notification(`${job.name.slice(0, 60)}`, {
+    body: job.outcome ? OUTCOME_LABEL[job.outcome] ?? "Finished" : "Finished - open Pixe to see it",
+    tag: `pixe-job-${job.id}`,
+    icon: "/logo.png",
+  });
+  n.onclick = () => {
+    window.focus();
+    open(job.id);
+    n.close();
+  };
+}
+
 export function JobDock() {
-  const { isSignedIn } = useAuth();
+  const isSignedIn = useIsSignedIn();
   const pathname = usePathname();
   const router = useRouter();
   const trpc = useTRPC();
@@ -37,6 +88,31 @@ export function JobDock() {
     refetchInterval: (query) => ((query.state.data ?? []).some((j) => j.running) ? 2500 : 15_000),
   });
 
+  const open = (id: string) => {
+    const job = restoreJob(id);
+    rememberTab(id, job?.tab);
+    router.push(`/projects/${id}`);
+  };
+
+  /*
+   * Which jobs were running at the last poll, so the moment one stops can be
+   * noticed - including one that was not minimised and so drops out of the
+   * list as soon as it ends.
+   */
+  const wasRunning = useRef<Map<string, string>>(new Map());
+  useEffect(() => {
+    if (!jobs) return;
+    const now = new Map(jobs.filter((j) => j.running).map((j) => [j.id, j.name]));
+    for (const [id, name] of wasRunning.current) {
+      if (now.has(id)) continue;
+      const finished = jobs.find((j) => j.id === id);
+      notifyFinished({ id, name, outcome: finished?.outcome ?? null }, open);
+    }
+    wasRunning.current = now;
+    // open is stable enough for a notification click; re-running on it would re-notify.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [jobs]);
+
   // The project on screen needs no card; it is right there.
   const viewing = /^\/projects\/([^/?#]+)/.exec(pathname ?? "")?.[1] ?? null;
   const minimizedIds = new Set(minimized.map((j) => j.id));
@@ -47,28 +123,20 @@ export function JobDock() {
 
   if (!isSignedIn || !cards.length) return null;
 
-  const open = (id: string) => {
-    const job = restoreJob(id);
-    rememberTab(id, job?.tab);
-    router.push(`/projects/${id}`);
-  };
-
   return (
-    <div className="pointer-events-none fixed bottom-4 right-4 z-50 flex w-[300px] max-w-[calc(100vw-2rem)] flex-col gap-2" aria-live="polite">
+    <>
       {cards.map((job) => {
         const done = !job.running;
         const pct = job.progress ? Math.round((job.progress.turn / Math.max(1, job.progress.max)) * 100) : null;
         const status = job.running
-          ? job.background
-            ? "Result ready - full checks running"
-            : job.stage ?? "Working"
-          : job.outcome === "RESULT"
-            ? "Finished"
-            : job.outcome === "ERROR"
-              ? "Finished with problems"
-              : job.outcome === "CANCELLED"
-                ? "Stopped"
-                : "Waiting";
+          ? job.waitingForWorker
+            ? "Waiting for the worker to start"
+            : job.background
+              ? "Result ready - full checks running"
+              : job.stage ?? "Working"
+          : job.outcome
+            ? OUTCOME_LABEL[job.outcome] ?? "Finished"
+            : "Waiting";
         return (
           <div
             key={job.id}
@@ -83,7 +151,7 @@ export function JobDock() {
               <span className="mt-0.5 flex-none">
                 {job.running ? (
                   <Loader2Icon className="size-4 animate-spin text-primary" />
-                ) : job.outcome === "RESULT" ? (
+                ) : job.outcome === "RESULT" || job.outcome === "PARTIAL" ? (
                   <CheckCircle2Icon className="size-4 text-emerald-400" />
                 ) : job.outcome === "CANCELLED" ? (
                   <CircleStopIcon className="size-4 text-muted-foreground" />
@@ -126,6 +194,6 @@ export function JobDock() {
           </div>
         );
       })}
-    </div>
+    </>
   );
 }

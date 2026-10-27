@@ -3,7 +3,8 @@ import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 import { TRPCReactProvider } from "@/trpc/client";
 import { Toaster } from "@/components/ui/sonner";
-import { JobDock } from "@/components/job-dock";
+import { JobDock, NotificationArea } from "@/components/job-dock";
+import { KeyHealthBanner } from "@/components/key-health-banner";
 import { ThemeProvider } from "next-themes";
 import { ClerkProvider } from "@clerk/nextjs";
 import { dark } from "@clerk/themes";
@@ -24,11 +25,12 @@ export const metadata: Metadata = {
     "Describe it and Pixe builds it - a website, a change on your repo, or just an answer.",
 };
 
-export default function RootLayout({
-  children,
-}: Readonly<{
-  children: React.ReactNode;
-}>) {
+/**
+ * Clerk around the app - or nothing, in local single-user mode, where there is
+ * no sign-in at all (src/lib/auth.ts).
+ */
+function AuthProvider({ children }: { children: React.ReactNode }) {
+  if (process.env.NEXT_PUBLIC_PIXE_AUTH === "local") return <>{children}</>;
   return (
     <ClerkProvider
       appearance={{
@@ -40,6 +42,18 @@ export default function RootLayout({
         },
       }}
     >
+      {children}
+    </ClerkProvider>
+  );
+}
+
+export default function RootLayout({
+  children,
+}: Readonly<{
+  children: React.ReactNode;
+}>) {
+  return (
+    <AuthProvider>
       <TRPCReactProvider>
         <html lang="en" suppressHydrationWarning>
           <body
@@ -55,12 +69,16 @@ export default function RootLayout({
           >
             <Toaster />
              {children}
-            {/* Running and minimised jobs follow the user across pages. */}
-            <JobDock />
+            {/* A rejected key, said on every page before a build finds out;
+                then running and minimised jobs, which follow the user across pages. */}
+            <NotificationArea>
+              <KeyHealthBanner />
+              <JobDock />
+            </NotificationArea>
             </ThemeProvider>
           </body>
         </html>
       </TRPCReactProvider>
-    </ClerkProvider>
+    </AuthProvider>
   );
 }

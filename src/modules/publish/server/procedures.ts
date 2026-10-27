@@ -6,7 +6,8 @@ import prisma from "@/lib/db";
 import { archiveVerification, CHECKS_RUNNING_MESSAGE, exportGate, gateAllows } from "@/lib/export-gate";
 import { deployLinks, GitHubPublishError, publishToGitHub, repoNameFor } from "@/lib/github-publish";
 import { collectProjectFiles } from "@/lib/project-archive";
-import { isRunActive, readLiveFiles } from "@/lib/run-context";
+import { isProjectBusy } from "@/lib/jobs";
+import { readLiveFiles } from "@/lib/run-context";
 import type { AssetManifestEntry } from "@/lib/taste/types";
 import { createTRPCRouter, protectedProcedure } from "@/trpc/init";
 
@@ -57,7 +58,7 @@ export const publishRouter = createTRPCRouter({
     )
     .mutation(async ({ input, ctx }) => {
       const project = await ownedWebsite(input.projectId, ctx.auth.userId);
-      if (isRunActive(project.id)) throw new TRPCError({ code: "CONFLICT", message: CHECKS_RUNNING_MESSAGE });
+      if (await isProjectBusy(project.id)) throw new TRPCError({ code: "CONFLICT", message: CHECKS_RUNNING_MESSAGE });
 
       const gate = await exportGate(project.id);
       if (!gateAllows(gate.requires, input.acknowledge)) {

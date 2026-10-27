@@ -1,10 +1,8 @@
-import { runProjectTask } from "@/agent";
 import { prisma } from "@/lib/db"
-import { isRunActive, readLiveFiles, requestCancel } from "@/lib/run-context";
+import { readLiveFiles } from "@/lib/run-context";
+import { enqueueJob, isProjectBusy, JobError, projectActivity, requestStop, runJob, takeProjectFor } from "@/lib/jobs";
 import {
-    ensurePreviewServer,
     localSandboxDirs,
-    restoreProjectFiles,
     workspaceIsSeeded,
 } from "@/inngest/sandbox";
 import { DeployError, deployToVercel } from "@/lib/deploy";
@@ -200,7 +198,7 @@ export const projectsRouter = createTRPCRouter({
          * Left alone it spins forever, reporting a turn count from a run that
          * stopped existing.
          */
-        if (project?.liveProgress && !isRunActive(input.projectId)) {
+        if (project?.liveProgress && !(await isProjectBusy(input.projectId))) {
             await prisma.project.update({
                 where: { id: input.projectId },
                 data: { liveProgress: null },
@@ -309,7 +307,8 @@ export const projectsRouter = createTRPCRouter({
                 throw new TRPCError({ code: "NOT_FOUND", message: "Project not found" });
             }
 
-            requestCancel(input.projectId);
+            // The worker passes it to the run within a second (src/worker/consumer.ts).
+            await requestStop(input.projectId);
             await prisma.activityEvent.create({
                 data: {
                     projectId: input.projectId,
@@ -349,28 +348,22 @@ export const projectsRouter = createTRPCRouter({
              * per-project, so another project building cannot disturb this
              * one's files - that check existed because they shared a directory.
              */
-            if (isRunActive(input.projectId)) {
+            if (await isProjectBusy(input.projectId)) {
                 return { restored: false, sandboxUrl: null };
             }
-            if (await workspaceIsSeeded(input.projectId)) {
-                // Already in place - but the server behind it may have died.
-                const url = await ensurePreviewServer(input.projectId);
-                if (url) return { restored: false, sandboxUrl: url };
-            }
-
-            const latest = await prisma.fragment.findFirst({
-                where: { message: { projectId: input.projectId } },
-                orderBy: { createdAt: "desc" },
-                select: { files: true },
-            });
-
-            const files = (latest?.files ?? {}) as Record<string, string>;
-            if (!Object.keys(files).length) {
+            // The worker owns every preview server and workspace write (src/worker/).
+            try {
+                return await runJob<{ restored: boolean; sandboxUrl: string | null }>(
+                    input.projectId,
+                    "restore-preview",
+                    {},
+                    "This project is busy.",
+                    5 * 60_000,
+                );
+            } catch (e) {
+                console.warn("[projects] restorePreview:", (e as Error).message);
                 return { restored: false, sandboxUrl: null };
             }
-
-            const sandboxUrl = await restoreProjectFiles(input.projectId, files);
-            return { restored: Boolean(sandboxUrl), sandboxUrl };
         }),
 
     /**
@@ -411,7 +404,7 @@ export const projectsRouter = createTRPCRouter({
             if (!project || project.mode !== "website") {
                 throw new TRPCError({ code: "NOT_FOUND", message: "Project not found" });
             }
-            if (isRunActive(input.projectId)) {
+            if (await isProjectBusy(input.projectId)) {
                 throw new TRPCError({
                     code: "CONFLICT",
                     message: CHECKS_RUNNING_MESSAGE,
@@ -509,11 +502,9 @@ export const projectsRouter = createTRPCRouter({
                 throw new TRPCError({ code: "NOT_FOUND", message: "Project not found" });
             }
 
-            if (isRunActive(input.projectId)) {
-                throw new TRPCError({
-                    code: "CONFLICT",
-                    message: "This project is already running.",
-                });
+            const activity = await projectActivity(input.projectId);
+            if (activity.busy && !activity.claimable) {
+                throw new TRPCError({ code: "CONFLICT", message: "This project is already running." });
             }
 
             const lastUser = await prisma.message.findFirst({
@@ -536,10 +527,11 @@ export const projectsRouter = createTRPCRouter({
                 where: { projectId: input.projectId, type: "CANCELLED" },
             });
 
-            void runProjectTask({
-                projectId: input.projectId,
-                value: lastUser.content,
-            }).catch((e) => console.error("resumed task failed", e));
+            // Continue after a partial result may arrive while its checks still run;
+            // those stop and the build is queued behind them, as for a new message.
+            await takeProjectFor(input.projectId, "project-task", { value: lastUser.content }, "This project is already running.").catch((e) => {
+                throw new TRPCError({ code: e instanceof JobError ? e.code : "INTERNAL_SERVER_ERROR", message: (e as Error).message });
+            });
 
             return { ok: true };
         }),
@@ -639,10 +631,7 @@ export const projectsRouter = createTRPCRouter({
             // Run the agent in the background; the client follows progress via
             // the activity feed and the messages list, so we do not await it.
             if (!input.deferRun) {
-                void runProjectTask({
-                    projectId: createdProject.id,
-                    value: input.value,
-                }).catch((e) => console.error("agent task failed", e));
+                await enqueueJob(createdProject.id, "project-task", { value: input.value });
             }
 
             return createdProject;

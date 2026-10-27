@@ -1,5 +1,5 @@
 import prisma from "./db";
-import { isRunActive } from "./run-context";
+import { isProjectBusy } from "./jobs";
 import { parseReport } from "./quality-store";
 import type { VerificationOutcome } from "./verification/types";
 
@@ -60,7 +60,7 @@ export const CHECKS_RUNNING_MESSAGE =
   "The checks are still running on this project. Download and deploy unlock as soon as they finish.";
 
 export async function exportGate(projectId: string): Promise<GateState> {
-  const checking = isRunActive(projectId);
+  const checking = await isProjectBusy(projectId);
   const [project, run] = await Promise.all([
     prisma.project.findUnique({ where: { id: projectId }, select: { generation: true } }),
     prisma.qualityRun.findFirst({ where: { projectId, status: "completed", trigger: { not: "export" } }, orderBy: { startedAt: "desc" } }),

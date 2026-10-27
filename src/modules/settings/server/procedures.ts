@@ -7,6 +7,7 @@ import { resolveVisionModelDetailed } from "@/lib/model-capabilities";
 import { modelFields } from "@/lib/model";
 import { assessRole, localOnlyViolation } from "@/lib/model-policy";
 import { quotaStatus } from "@/lib/request-quota";
+import { keyHealth } from "@/lib/key-health";
 import { createTRPCRouter, protectedProcedure } from "@/trpc/init";
 
 const settingsInput = z.object({
@@ -317,6 +318,14 @@ export const settingsRouter = createTRPCRouter({
    * usually takes - for the warning before a build that cannot finish. Says
    * `tracked: false` for a provider with no daily allowance to speak of.
    */
+  /** Whether the provider accepts the saved key - for the banner on every page and the Settings page. */
+  keyHealth: protectedProcedure
+    .input(z.object({ force: z.boolean().default(false) }).default({ force: false }))
+    .query(async ({ input, ctx }) => {
+      const settings = await prisma.settings.findUnique({ where: { userId: ctx.auth.userId } });
+      return keyHealth(resolveProviderConfig(settings, process.env), { force: input.force });
+    }),
+
   quota: protectedProcedure.query(async ({ ctx }) => {
     const settings = await prisma.settings.findUnique({ where: { userId: ctx.auth.userId } });
     const resolved = resolveProviderConfig(settings, process.env);
@@ -428,12 +437,14 @@ export const settingsRouter = createTRPCRouter({
         ...(input.localOnly === undefined ? {} : { localOnly: input.localOnly }),
       };
 
-      await prisma.settings.upsert({
+      const saved = await prisma.settings.upsert({
         where: { userId },
         update: data,
         create: { userId, ...data },
       });
 
-      return { success: true };
+      // Checked now, so a bad key is reported here rather than by a failed build.
+      const health = await keyHealth(resolveProviderConfig(saved, process.env), { force: true }).catch(() => null);
+      return { success: true, keyHealth: health };
     }),
 });

@@ -92,6 +92,8 @@ const AssistantMessage = ({
     isUndoing,
 }: AssistantMessageProps) => {
     const stopped = type === "CANCELLED";
+    // Ran out of turns with a working site: shown like a result, with Continue.
+    const partial = type === "PARTIAL";
 
     return (
         <div className={cn(
@@ -107,7 +109,7 @@ const AssistantMessage = ({
               */}
             <div className="flex flex-col gap-y-4 text-[15px] leading-7 whitespace-pre-wrap wrap-break-words">
                 <span>{content}</span>
-                {fragment && type === "RESULT" && (
+                {fragment && (type === "RESULT" || partial) && (
                     <div className="flex flex-wrap items-center gap-2">
                         <FragmentCard
                             fragment={fragment}
@@ -130,7 +132,7 @@ const AssistantMessage = ({
                         )}
                     </div>
                 )}
-                {stopped && onResume && (
+                {(stopped || partial) && onResume && (
                     <div>
                         <Button
                             type="button"
@@ -145,7 +147,7 @@ const AssistantMessage = ({
                             ) : (
                                 <PlayIcon className="size-3.5" />
                             )}
-                            {isResuming ? "Resuming…" : "Resume"}
+                            {isResuming ? (partial ? "Continuing…" : "Resuming…") : partial ? "Continue" : "Resume"}
                         </Button>
                     </div>
                 )}

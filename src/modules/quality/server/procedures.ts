@@ -1,7 +1,6 @@
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 
-import { runQualityTask } from "@/agent/run-quality-task";
 import { connectSandbox, IS_LOCAL_SANDBOX } from "@/inngest/sandbox";
 import { readStoredSpec } from "@/lib/app-spec/parse";
 import { validateAppSpec } from "@/lib/app-spec/schema";
@@ -9,8 +8,7 @@ import { diffManifests, manifestOf, parseManifest, readBlob, readWorkspaceFiles,
 import prisma from "@/lib/db";
 import { exportGate } from "@/lib/export-gate";
 import { parseReport } from "@/lib/quality-store";
-import { isRunActive } from "@/lib/run-context";
-import { restoreCheckpoint } from "@/lib/restore";
+import { enqueueJob, isProjectBusy, JobError, runJob } from "@/lib/jobs";
 import { recoverInterruptedRuns } from "@/lib/run-records";
 import { createTRPCRouter, protectedProcedure } from "@/trpc/init";
 
@@ -87,7 +85,7 @@ export const qualityRouter = createTRPCRouter({
       exportGate(project.id),
     ]);
     return {
-      active: isRunActive(project.id),
+      active: await isProjectBusy(project.id),
       run: run ? runSummary(run) : null,
       report: run ? parseReport(run.report) : null,
       attempts: (run?.attempts ?? []).map((a) => ({
@@ -125,10 +123,10 @@ export const qualityRouter = createTRPCRouter({
       if (project.mode !== "website") {
         throw new TRPCError({ code: "BAD_REQUEST", message: "Only website projects have a generated app to verify." });
       }
-      if (isRunActive(project.id)) {
+      if (await isProjectBusy(project.id)) {
         throw new TRPCError({ code: "CONFLICT", message: "Something is already running on this project." });
       }
-      void runQualityTask({ projectId: project.id, kind: input.kind }).catch((e) => console.error("quality task failed", e));
+      await enqueueJob(project.id, "quality", { kind: input.kind });
       return { ok: true };
     }),
 
@@ -202,14 +200,14 @@ export const qualityRouter = createTRPCRouter({
     .mutation(async ({ input, ctx }) => {
       const project = await ownedProject(input.projectId, ctx.auth.userId);
       if (!IS_LOCAL_SANDBOX) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Restoring needs the local sandbox." });
-      if (isRunActive(project.id)) {
-        throw new TRPCError({ code: "CONFLICT", message: "Wait for the current run to finish before restoring." });
-      }
-      const result = await restoreCheckpoint(project.id, input.checkpointId).catch((e) => {
-        throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: `Restore failed: ${(e as Error).message}` });
+      return runJob<{ written: string[]; deleted: string[]; kept: string[]; undoCheckpointId: string }>(
+        project.id,
+        "restore",
+        { checkpointId: input.checkpointId },
+        "Wait for the current run to finish before restoring.",
+      ).catch((e) => {
+        throw new TRPCError({ code: e instanceof JobError ? e.code : "INTERNAL_SERVER_ERROR", message: `Restore failed: ${(e as Error).message}` });
       });
-      if (!result) throw new TRPCError({ code: "NOT_FOUND", message: "Checkpoint not found" });
-      return { written: result.written, deleted: result.deleted, kept: result.kept, undoCheckpointId: result.undoCheckpointId };
     }),
 
   /** The app spec, with each acceptance criterion's latest result. */

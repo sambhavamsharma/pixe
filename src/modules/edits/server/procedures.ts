@@ -1,27 +1,11 @@
-import fs from "node:fs/promises";
-import path from "node:path";
-
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 
-import { verifyInBackground } from "@/agent/run-quality-task";
-import { connectSandbox, getSandboxUrl, IS_LOCAL_SANDBOX } from "@/inngest/sandbox";
-import { createCheckpoint, readWorkspaceFiles } from "@/lib/checkpoints";
+import { connectSandbox, IS_LOCAL_SANDBOX } from "@/inngest/sandbox";
+import { readWorkspaceFiles } from "@/lib/checkpoints";
 import prisma from "@/lib/db";
-import { restoreCheckpoint } from "@/lib/restore";
-import { claimFromBackground, isRunActive, markRunActive, markRunFinished, recordLiveFile } from "@/lib/run-context";
-import { finishRun, startRun } from "@/lib/run-records";
-import {
-  applyMatches,
-  editableFiles,
-  encodeReplacement,
-  findImageReferences,
-  findText,
-  imageSourceCandidates,
-  locateElement,
-  pickMatch,
-  replaceImageReference,
-} from "@/lib/source-edit";
+import { JobError, runJob } from "@/lib/jobs";
+import { editableFiles, locateElement } from "@/lib/source-edit";
 import { createTRPCRouter, protectedProcedure } from "@/trpc/init";
 
 /**
@@ -32,7 +16,6 @@ import { createTRPCRouter, protectedProcedure } from "@/trpc/init";
  */
 
 const UPLOAD_NAME = /^[0-9a-f-]{36}\.(png|jpe?g|webp|gif|svg)$/;
-const UPLOAD_DIR = path.join(process.cwd(), ".uploads");
 
 async function ownedWebsite(projectId: string, userId: string) {
   const project = await prisma.project.findFirst({ where: { id: projectId, userId }, select: { id: true, mode: true } });
@@ -43,36 +26,15 @@ async function ownedWebsite(projectId: string, userId: string) {
 }
 
 /**
- * The project to ourselves for one edit. Background checks on an older
- * version are stopped (they describe a page about to change); a build in
- * progress is not, since it is still writing.
+ * Queue the change for the worker (src/lib/edit-ops.ts, src/worker/) and wait
+ * for its answer. Background checks on an older version are stopped first;
+ * a build in progress is not, since it is still writing.
  */
-async function takeProject(projectId: string) {
-  const takeover = claimFromBackground(projectId);
-  if (takeover) await takeover;
-  else if (isRunActive(projectId)) {
-    throw new TRPCError({ code: "CONFLICT", message: "A build is still running on this project. Edit the page once it finishes." });
-  }
-  markRunActive(projectId);
-}
-
-async function withEdit<T>(projectId: string, label: string, fn: (ctx: { generation: number; files: Record<string, string>; sandbox: Awaited<ReturnType<typeof connectSandbox>> }) => Promise<T>) {
-  await takeProject(projectId);
-  let runId: string | null = null;
+async function queued<T>(projectId: string, kind: "edit-text" | "edit-image" | "undo", payload: unknown): Promise<T> {
   try {
-    const started = await startRun(projectId, "edit");
-    runId = started.runId;
-    const sandbox = await connectSandbox(`local:${projectId}`, projectId);
-    const files = await readWorkspaceFiles(sandbox);
-    const before = await createCheckpoint({ projectId, kind: "pre-edit", label: `Before ${label}`, files, generation: started.generation, runId });
-    const result = await fn({ generation: started.generation, files, sandbox });
-    await finishRun(runId, "completed");
-    return { ...result, undoCheckpointId: before.id };
+    return await runJob<T>(projectId, kind, payload, "A build is still running on this project. Edit the page once it finishes.");
   } catch (e) {
-    await finishRun(runId, "failed", (e as Error).message);
-    throw e;
-  } finally {
-    markRunFinished(projectId);
+    throw new TRPCError({ code: e instanceof JobError ? e.code : "INTERNAL_SERVER_ERROR", message: (e as Error).message });
   }
 }
 
@@ -86,33 +48,7 @@ export const editsRouter = createTRPCRouter({
     .input(z.object({ projectId: z.string().min(1), messageId: z.string().min(1) }))
     .mutation(async ({ input, ctx }) => {
       await ownedWebsite(input.projectId, ctx.auth.userId);
-      const message = await prisma.message.findFirst({
-        where: { id: input.messageId, projectId: input.projectId, role: "ASSISTANT", type: "RESULT" },
-        select: { createdAt: true, content: true },
-      });
-      if (!message) throw new TRPCError({ code: "NOT_FOUND", message: "That reply was not found." });
-      // The snapshot its run took before writing anything - the newest one older than the reply.
-      const before = await prisma.checkpoint.findFirst({
-        where: { projectId: input.projectId, kind: "pre-run", createdAt: { lt: message.createdAt } },
-        orderBy: { createdAt: "desc" },
-        select: { id: true },
-      });
-      if (!before) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "There is no saved version from before this change to go back to." });
-
-      await takeProject(input.projectId);
-      markRunFinished(input.projectId); // restoreCheckpoint marks it again for its own duration.
-      const result = await restoreCheckpoint(input.projectId, before.id, "Undid a change");
-      if (!result) throw new TRPCError({ code: "NOT_FOUND", message: "The saved version could not be read." });
-      await prisma.message.create({
-        data: {
-          projectId: input.projectId,
-          role: "ASSISTANT",
-          type: "RESULT",
-          content: `Undone - the site is back to how it was before that change (${result.written.length} file(s) restored${result.deleted.length ? `, ${result.deleted.length} removed` : ""}). Use History to redo it.`,
-        },
-      });
-      verifyInBackground(input.projectId);
-      return { written: result.written.length, deleted: result.deleted.length, undoCheckpointId: result.undoCheckpointId };
+      return queued<{ written: number; deleted: number; undoCheckpointId: string }>(input.projectId, "undo", { messageId: input.messageId });
     }),
 
   /** Which messages can be undone: replies to a build after the first, with a snapshot to go back to. */
@@ -121,7 +57,7 @@ export const editsRouter = createTRPCRouter({
     if (!project || project.mode !== "website") return [] as string[];
     const [results, preRuns] = await Promise.all([
       prisma.message.findMany({
-        where: { projectId: project.id, role: "ASSISTANT", type: "RESULT", fragment: { isNot: null } },
+        where: { projectId: project.id, role: "ASSISTANT", type: { in: ["RESULT", "PARTIAL"] }, fragment: { isNot: null } },
         orderBy: { createdAt: "asc" },
         select: { id: true, createdAt: true },
       }),
@@ -154,26 +90,13 @@ export const editsRouter = createTRPCRouter({
       if (!after) throw new TRPCError({ code: "BAD_REQUEST", message: "Text cannot be empty - delete the element from the chat instead." });
       if (after === input.before.replace(/\s+/g, " ").trim()) return { file: null, places: 0, undoCheckpointId: null };
 
-      const result = await withEdit(input.projectId, "editing text", async ({ files, sandbox }) => {
-        const source = editableFiles(files);
-        const picked = pickMatch(findText(source, input.before), source, { className: input.className, landmarks: input.landmarks });
-        if ("error" in picked) throw new TRPCError({ code: "PRECONDITION_FAILED", message: picked.error });
-        // pickMatch only ever returns places in one file.
-        const file = picked.matches[0].file;
-        const next = applyMatches(source[file], picked.matches, (m) => encodeReplacement(after, m));
-        await sandbox.files.write(file, next);
-        await recordLiveFile(input.projectId, file, next);
-        await prisma.activityEvent.create({
-          data: {
-            projectId: input.projectId,
-            phase: "done",
-            label: "Edited text on the page",
-            detail: `${file}${picked.matches.length > 1 ? ` (${picked.matches.length} places)` : ""}: "${after.slice(0, 80)}"`,
-          },
-        });
-        return { file, places: picked.matches.length };
+      const result = await queued<{ file: string; places: number; undoCheckpointId: string }>(input.projectId, "edit-text", {
+        route: input.route,
+        before: input.before,
+        after,
+        className: input.className,
+        landmarks: input.landmarks,
       });
-      verifyInBackground(input.projectId);
       return result;
     }),
 
@@ -188,36 +111,7 @@ export const editsRouter = createTRPCRouter({
     )
     .mutation(async ({ input, ctx }) => {
       await ownedWebsite(input.projectId, ctx.auth.userId);
-      const data = await fs.readFile(path.join(UPLOAD_DIR, input.upload)).catch(() => null);
-      if (!data) throw new TRPCError({ code: "NOT_FOUND", message: "The uploaded image is gone - drop it again." });
-
-      const result = await withEdit(input.projectId, "replacing an image", async ({ files, sandbox }) => {
-        const source = editableFiles(files);
-        const refs = findImageReferences(source, imageSourceCandidates(input.src, `http://${new URL(getSandboxUrl(sandbox)).host}`));
-        if (!refs.length) {
-          throw new TRPCError({
-            code: "PRECONDITION_FAILED",
-            message: "This image is not set by a fixed path in the source (it may come from data or CSS). Ask for the change in the chat instead.",
-          });
-        }
-        const target = `public/uploads/${input.upload}`;
-        if (sandbox.files.writeBinary) await sandbox.files.writeBinary(target, new Uint8Array(data));
-        else throw new TRPCError({ code: "PRECONDITION_FAILED", message: "This sandbox cannot store images." });
-
-        let places = 0;
-        for (const ref of refs) {
-          const next = replaceImageReference(source[ref.file], ref.needle, `/uploads/${input.upload}`);
-          await sandbox.files.write(ref.file, next);
-          await recordLiveFile(input.projectId, ref.file, next);
-          places += ref.count;
-        }
-        await prisma.activityEvent.create({
-          data: { projectId: input.projectId, phase: "done", label: "Replaced an image", detail: `${places} place(s) in ${refs.map((r) => r.file).join(", ")}` },
-        });
-        return { places, files: refs.map((r) => r.file) };
-      });
-      verifyInBackground(input.projectId);
-      return result;
+      return queued<{ places: number; files: string[]; undoCheckpointId: string }>(input.projectId, "edit-image", { src: input.src, upload: input.upload });
     }),
 
   /** For a change the model has to make: where a clicked element most likely lives. */

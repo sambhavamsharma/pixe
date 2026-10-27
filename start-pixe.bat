@@ -1,11 +1,11 @@
 @echo off
 setlocal
 
-rem Pixe has no separate backend process to start - Next.js serves the UI,
-rem the API (tRPC), and the agent pipeline all from one process. The one
-rem thing that genuinely runs outside it is Ollama, which the default local
-rem provider (Settings > Provider > Ollama) talks to on localhost:11434. This
-rem script makes sure that is up, then starts the app itself.
+rem Starts Pixe for everyday use: Ollama if it is installed and not running
+rem (the local provider talks to it on localhost:11434), then a production
+rem build of the web server plus the worker process that runs builds - see
+rem scripts/start-pixe.mjs. The first start, and any start after the code
+rem changed, builds first and takes a few minutes.
 
 cd /d "%~dp0"
 
@@ -27,10 +27,13 @@ if %errorlevel%==0 (
     echo Ollama not found on PATH - skipping ^(install from https://ollama.com if you want local models^).
 )
 
-echo Starting the Pixe dev server on http://localhost:3001 ...
-start "Pixe dev server" cmd /k "npm run dev -- -p 3001"
+echo Starting Pixe on http://localhost:3001 (web server + worker) ...
+start "Pixe" cmd /k "npm run pixe"
 
-timeout /t 5 /nobreak >nul
+rem Wait for the server to answer before opening the browser - a build can take minutes.
+:wait
+timeout /t 3 /nobreak >nul
+curl -s -o nul http://localhost:3001 || goto wait
 start "" http://localhost:3001
 
 endlocal

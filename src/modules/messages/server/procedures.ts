@@ -1,6 +1,5 @@
-import { runProjectTask } from "@/agent";
 import { prisma } from "@/lib/db"
-import { claimFromBackground, isRunActive, markRunActive } from "@/lib/run-context";
+import { JobError, projectActivity, takeProjectFor } from "@/lib/jobs";
 import { createTRPCRouter, protectedProcedure } from "@/trpc/init"
 import { TRPCError } from "@trpc/server";
 
@@ -64,10 +63,11 @@ export const messagesRouter = createTRPCRouter({
              * The one exception: the last build's result is already shown and
              * only its background checks are still going. Those are about a
              * version the user has moved past, so the new message stops them
-             * and runs once they have - instead of refusing for minutes.
+             * and its build is queued behind them - instead of refusing for
+             * minutes. The worker runs it once they have stopped.
              */
-            const takeover = claimFromBackground(input.projectId);
-            if (!takeover && isRunActive(input.projectId)) {
+            const activity = await projectActivity(input.projectId);
+            if (activity.busy && !activity.claimable) {
                 throw new TRPCError({ code: "CONFLICT", message: "This project is already running." });
             }
 
@@ -80,20 +80,11 @@ export const messagesRouter = createTRPCRouter({
                 },
             });
 
-            // Run the agent in the background; the client follows progress via
-            // the activity feed and the messages list, so we do not await it.
-            void (async () => {
-                if (takeover) {
-                    await takeover;
-                    // Claimed before runProjectTask's first await, so nothing
-                    // slips in between the background work ending and this run.
-                    markRunActive(input.projectId);
-                }
-                await runProjectTask({
-                    projectId: input.projectId,
-                    value: input.value,
-                });
-            })().catch((e) => console.error("agent task failed", e));
+            // The worker runs it (src/worker/); the client follows progress via
+            // the activity feed and the messages list.
+            await takeProjectFor(input.projectId, "project-task", { value: input.value }, "This project is already running.").catch((e) => {
+                throw new TRPCError({ code: e instanceof JobError ? e.code : "INTERNAL_SERVER_ERROR", message: (e as Error).message });
+            });
 
             return createdMessage;
         }),

@@ -4,7 +4,21 @@
     {
       "name": "pixe",
       "runtimeExecutable": "npm",
-      "runtimeArgs": ["run", "dev", "--", "-p", "3001"],
+      "runtimeArgs": [
+        "run",
+        "dev",
+        "--",
+        "-p",
+        "3001"
+      ],
+      "port": 3001
+    },
+    {
+      "name": "pixe-prod",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "scripts/start-pixe.mjs"
+      ],
       "port": 3001
     }
   ]

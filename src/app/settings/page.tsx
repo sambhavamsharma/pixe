@@ -36,6 +36,9 @@ const SettingsPage = () => {
             <Image src="/logo.png" alt="" width={20} height={20} />
           </Link>
           <h1 className="text-base font-semibold">Settings</h1>
+          <Link href="/status" className="ml-auto text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline">
+            System status
+          </Link>
         </div>
       </header>
 

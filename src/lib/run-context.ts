@@ -311,6 +311,11 @@ export function runInBackground(
   backgroundStore.__pixeBackground!.set(projectId, entry);
 }
 
+/** Whether a project has background work at all - the worker marks its job "background" while it does. */
+export function hasBackgroundWork(projectId: string): boolean {
+  return backgroundStore.__pixeBackground!.has(projectId);
+}
+
 /** Whether the project is busy only with background work nobody has claimed yet. */
 export function hasClaimableBackgroundWork(projectId: string): boolean {
   const entry = backgroundStore.__pixeBackground!.get(projectId);

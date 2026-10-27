@@ -5,6 +5,7 @@ import {
   markKeyFailed,
   markKeyOk,
 } from "@/lib/key-pool";
+import { keyHealth } from "@/lib/key-health";
 import { assessForMode, explainAssessments, localOnlyViolation } from "@/lib/model-policy";
 import { resolveProviderConfig } from "@/lib/providers";
 import { installProviderThrottle } from "@/lib/provider-throttle";
@@ -115,6 +116,7 @@ export async function runProjectTask(input: {
   const localOnly = localOnlyViolation(Boolean(settings?.localOnly), resolved);
   if (localOnly) return await refuse(localOnly, "local-only");
 
+
   /*
    * Can the configured models do this at all? One cheap request per model
    * instead of forty turns of a model that was never going to manage - an
@@ -130,6 +132,21 @@ export async function runProjectTask(input: {
         explainAssessments(blocking),
       "capability",
     );
+  }
+
+  /*
+   * A key the provider rejects fails every request; finding that out forty
+   * turns in wasted them all and said only "The model provider failed". One
+   * metadata request now says so first. After the capability check, which
+   * already explains a local server that is down or a model not installed,
+   * with the command that fixes it; and never for a provider that merely
+   * could not be reached, which may be a blip.
+   */
+  if (resolved.provider !== "ollama") {
+    const health = await keyHealth(resolved).catch(() => null);
+    if (health && (health.status === "rejected" || health.status === "no-key")) {
+      return await refuse(health.message, "key");
+    }
   }
 
   for (let attempt = 0; attempt < maxAttempts; attempt++) {

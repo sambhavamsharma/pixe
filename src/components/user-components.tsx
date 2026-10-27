@@ -5,6 +5,7 @@ import { dark } from "@clerk/themes";
 import { UserButton } from "@clerk/nextjs";
 
 import { useCurrentTheme } from "@/hooks/use-current-theme";
+import { LOCAL_AUTH } from "@/lib/auth-client";
 
 interface Props {
     showName?: boolean;
@@ -30,6 +31,18 @@ export const UserControl = ({ showName }: Props) => {
     useEffect(() => {
         setMounted(true);
     }, []);
+
+    // Local single-user mode has no account to manage (src/lib/auth.ts).
+    if (LOCAL_AUTH) {
+        return (
+            <span
+                title="Local mode - no sign-in; only this computer can open Pixe"
+                className="inline-flex h-8 shrink-0 items-center rounded-md border px-2 text-[11px] text-muted-foreground"
+            >
+                Local
+            </span>
+        );
+    }
 
     if (!mounted) {
         return (

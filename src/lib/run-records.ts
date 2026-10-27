@@ -1,6 +1,7 @@
 import prisma from "./db";
 import { currentGeneration, nextGeneration } from "./checkpoints";
-import { currentRunId, isRunActive } from "./run-context";
+import { isProjectBusy } from "./jobs";
+import { currentRunId } from "./run-context";
 
 /**
  * Persisted run records, and recovery of runs a restart interrupted.
@@ -122,9 +123,10 @@ export async function recoverInterruptedRuns(projectId: string): Promise<number>
   let recovered = 0;
   try {
     const stale = await prisma.run.findMany({ where: { projectId, status: "running" } });
+    // Runs happen in the worker now, so "is it still going" is the queue's to say,
+    // not this process's memory. A job waiting for a worker to restart will resume.
+    if (stale.length && (await isProjectBusy(projectId))) return 0;
     for (const run of stale) {
-      // Still running in this process: not interrupted.
-      if (isRunActive(projectId)) continue;
       const claimed = await prisma.run.updateMany({
         where: { id: run.id, status: "running" },
         data: { status: "interrupted", completedAt: new Date(), error: "The server stopped while this run was in progress." },

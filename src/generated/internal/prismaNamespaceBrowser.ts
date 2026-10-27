@@ -61,7 +61,9 @@ export const ModelName = {
   SavedComponent: 'SavedComponent',
   CritiqueRound: 'CritiqueRound',
   Settings: 'Settings',
-  Document: 'Document'
+  Document: 'Document',
+  Job: 'Job',
+  WorkerHeartbeat: 'WorkerHeartbeat'
 } as const
 
 export type ModelName = (typeof ModelName)[keyof typeof ModelName]
@@ -298,6 +300,38 @@ export const DocumentScalarFieldEnum = {
 } as const
 
 export type DocumentScalarFieldEnum = (typeof DocumentScalarFieldEnum)[keyof typeof DocumentScalarFieldEnum]
+
+
+export const JobScalarFieldEnum = {
+  id: 'id',
+  projectId: 'projectId',
+  kind: 'kind',
+  payload: 'payload',
+  status: 'status',
+  stopRequested: 'stopRequested',
+  result: 'result',
+  error: 'error',
+  attempts: 'attempts',
+  workerId: 'workerId',
+  createdAt: 'createdAt',
+  startedAt: 'startedAt',
+  heartbeatAt: 'heartbeatAt',
+  finishedAt: 'finishedAt'
+} as const
+
+export type JobScalarFieldEnum = (typeof JobScalarFieldEnum)[keyof typeof JobScalarFieldEnum]
+
+
+export const WorkerHeartbeatScalarFieldEnum = {
+  id: 'id',
+  pid: 'pid',
+  mode: 'mode',
+  startedAt: 'startedAt',
+  heartbeatAt: 'heartbeatAt',
+  jobs: 'jobs'
+} as const
+
+export type WorkerHeartbeatScalarFieldEnum = (typeof WorkerHeartbeatScalarFieldEnum)[keyof typeof WorkerHeartbeatScalarFieldEnum]
 
 
 export const SortOrder = {

@@ -4,9 +4,14 @@ import { dark } from "@clerk/themes"
 
 import { SignUp } from "@clerk/nextjs";
 
+import { redirect } from "next/navigation";
+
 import { useCurrentTheme } from "@/hooks/use-current-theme";
+import { LOCAL_AUTH } from "@/lib/auth-client";
 
 const Page = () => {
+    // Nothing to sign in to in local single-user mode (src/lib/auth.ts).
+    if (LOCAL_AUTH) redirect("/");
     const currentTheme = useCurrentTheme();
 
     return (

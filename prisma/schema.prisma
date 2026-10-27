@@ -422,3 +422,51 @@ model Document {
 
   createdAt DateTime @default(now())
 }
+
+/**
+ * Work for the worker process (src/worker/): a build, a verification, an edit
+ * on the preview, a restore. The web server only ever enqueues and reads
+ * these, so restarting it - or a code reload in development - no longer kills
+ * a build that is halfway through. One project runs one job at a time; the
+ * worker picks the oldest queued job whose project is free.
+ */
+model Job {
+  id String @id @default(cuid())
+  projectId String
+  /** "project-task" | "quality" | "verify-after-edit" | "edit-text" | "edit-image" | "undo" | "restore" | "restore-preview" */
+  kind String
+  /** JSON input for the job. */
+  payload String @default("{}")
+  /**
+   * "queued" | "running" | "background" (the result is shown; the full checks
+   * are still going, and a new message may take over) | "done" | "failed" | "cancelled"
+   */
+  status String @default("queued")
+  /** Set by the web server (Stop, or a newer message); the worker acts on it within a second. */
+  stopRequested Boolean @default(false)
+  /** JSON output, for jobs the web server waits on (edits, undo, restore). */
+  result String?
+  error String?
+  /** Times it was picked up; a job interrupted by a worker restart is retried once. */
+  attempts Int @default(0)
+  workerId String?
+  createdAt DateTime @default(now())
+  startedAt DateTime?
+  heartbeatAt DateTime?
+  finishedAt DateTime?
+
+  @@index([status, createdAt])
+  @@index([projectId, status])
+}
+
+/** One row per worker process, refreshed every few seconds - how the status page knows one is alive. */
+model WorkerHeartbeat {
+  id String @id
+  pid Int
+  /** "external" (its own process) or "inline" (inside the web server). */
+  mode String
+  startedAt DateTime @default(now())
+  heartbeatAt DateTime @default(now())
+  /** JSON: ids of the jobs it is running. */
+  jobs String @default("[]")
+}
