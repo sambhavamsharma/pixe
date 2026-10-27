@@ -5,7 +5,6 @@ import type { Metadata, Viewport } from "next";
 import { HeroComposer } from "@/modules/home/ui/components/hero-composer";
 import { HeroShaders } from "@/modules/home/ui/components/hero-shaders";
 import { HeroNavActions } from "@/modules/home/ui/components/hero-nav-actions";
-import { IntroSplash } from "@/modules/home/ui/components/intro-splash";
 
 /**
  * Pixe landing hero.
@@ -43,6 +42,15 @@ export const viewport: Viewport = {
  */
 const BOOT_JS = `
 (function () {
+  /*
+   * The light/dark choice (src/modules/home/ui/landing-theme.ts), applied here
+   * during parse so a dark page never paints white first.
+   */
+  try {
+    if (localStorage.getItem("pixe:landing-theme") === "dark") {
+      document.documentElement.setAttribute("data-landing-theme", "dark");
+    }
+  } catch (e) {}
   try {
     if (!matchMedia("(prefers-reduced-motion: no-preference)").matches) return;
     var root = document.documentElement;
@@ -781,6 +789,66 @@ const CSS = `
   font-variation-settings: "opsz" 32;
 }
 
+/* ---------------------------------------------------------- dark theme -- */
+
+/*
+ * The same page, dark: set by the sun/moon toggle in the nav, through
+ * data-landing-theme on <html>. The ink variables carry most of it; what
+ * remains are the light surfaces - the round nav buttons, the sign-up pill,
+ * the mobile menu - which become dark panels with a hairline edge, and the
+ * solid sign-in button, which inverts so it still stands out. The composer
+ * was dark already; on a dark ground it only needs a firmer edge.
+ */
+:root[data-landing-theme="dark"] .stage {
+  --stage-bg: #0d0d0f;
+  --ink: #ECECEF;
+  --ink-soft: #A1A2A8;
+  color-scheme: dark;
+}
+
+:root[data-landing-theme="dark"] .icon-btn,
+:root[data-landing-theme="dark"] .ghost-btn,
+:root[data-landing-theme="dark"] .burger,
+:root[data-landing-theme="dark"] .sheet .panel {
+  color: var(--ink);
+  background: #1c1c20;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .09),
+              0 calc(2 * var(--u)) calc(10 * var(--u)) rgba(0, 0, 0, .5);
+}
+:root[data-landing-theme="dark"] .icon-btn:hover,
+:root[data-landing-theme="dark"] .ghost-btn:hover {
+  background: #26262b;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .14),
+              0 calc(4 * var(--u)) calc(16 * var(--u)) rgba(0, 0, 0, .55);
+}
+
+:root[data-landing-theme="dark"] .cta {
+  color: #111113;
+  background: linear-gradient(180deg, #f4f4f6 0%, #d8d8dd 100%);
+  box-shadow: 0 calc(2 * var(--u)) calc(14 * var(--u)) rgba(0, 0, 0, .5);
+}
+
+:root[data-landing-theme="dark"] .card {
+  background: rgba(28, 28, 32, .94);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .11),
+              0 calc(22 * var(--u)) calc(60 * var(--u)) rgba(0, 0, 0, .6);
+}
+:root[data-landing-theme="dark"] .card:focus-within {
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .2),
+              0 calc(22 * var(--u)) calc(60 * var(--u)) rgba(0, 0, 0, .65);
+}
+
+/* A file dragged over the composer still lights its edge orange. */
+:root[data-landing-theme="dark"] .card.card-drop {
+  box-shadow: inset 0 0 0 1px rgba(244, 157, 112, .6),
+              0 calc(22 * var(--u)) calc(60 * var(--u)) rgba(0, 0, 0, .6);
+}
+
+/* The toggle's icons: the moon offers dark, the sun offers light. */
+.theme-toggle .sun { display: none }
+:root[data-landing-theme="dark"] .theme-toggle .sun { display: block }
+:root[data-landing-theme="dark"] .theme-toggle .moon { display: none }
+
 /* --------------------------------------------------------- mobile menu -- */
 
 .burger, .sheet { display: none }
@@ -1022,9 +1090,6 @@ export default function Page() {
     <>
       <style dangerouslySetInnerHTML={{ __html: CSS }} />
       <script dangerouslySetInnerHTML={{ __html: BOOT_JS }} />
-
-      {/* Plays once per browser, over everything, then gets out of the way. */}
-      <IntroSplash />
 
       <div className="stage">
         <HeroShaders />

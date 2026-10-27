@@ -54,6 +54,40 @@ const MODE_ICON = {
 
 const isMode = (v: string): v is keyof typeof MODE_ICON => v in MODE_ICON;
 
+/*
+ * Three lists rather than one. Websites, chats and repository work were all
+ * interleaved by date, and the list read as a wall of "hi" and "Ember & Oak"
+ * where nothing could be found. Each kind of work gets its own tab, with the
+ * day groups inside it.
+ */
+const SECTIONS = [
+  { mode: "website", label: "Websites", empty: "No websites yet." },
+  { mode: "chat", label: "Chats", empty: "No chats yet." },
+  { mode: "repo", label: "GitHub", empty: "No repository changes yet." },
+] as const;
+
+type Section = (typeof SECTIONS)[number]["mode"];
+
+/** The tab last looked at, so the history opens where it was left. Per browser. */
+const SECTION_KEY = "pixe:history-section";
+
+const readSection = (): Section | null => {
+  try {
+    const v = window.localStorage.getItem(SECTION_KEY);
+    return SECTIONS.some((s) => s.mode === v) ? (v as Section) : null;
+  } catch {
+    return null;
+  }
+};
+
+const writeSection = (section: Section) => {
+  try {
+    window.localStorage.setItem(SECTION_KEY, section);
+  } catch {
+    // Only a convenience; the tab still switches.
+  }
+};
+
 /** Buckets matching how people actually look for a past conversation. */
 const GROUPS = ["Today", "Yesterday", "Previous 7 days", "Previous 30 days", "Older"] as const;
 
@@ -115,6 +149,32 @@ export const ChatSidebar = ({ projectId }: Props) => {
     trpc.projects.getMany.queryOptions(),
   );
 
+  /*
+   * Which tab is open: inside a project, that project's own kind, so it is
+   * in view; elsewhere, the one used last. Decided once the list has loaded,
+   * since that is when the open project's kind is known.
+   */
+  const [section, setSection] = useState<Section>("website");
+  const [sectionChosen, setSectionChosen] = useState(false);
+  useEffect(() => {
+    if (sectionChosen) return;
+    const current = projectId ? projects?.find((p) => p.id === projectId) : undefined;
+    if (projectId && !projects) return;
+    const initial = current && isMode(current.mode) ? current.mode : readSection();
+    if (initial) setSection(initial);
+    setSectionChosen(true);
+  }, [projects, projectId, sectionChosen]);
+
+  const chooseSection = (next: Section) => {
+    setSection(next);
+    writeSection(next);
+  };
+
+  const counts = Object.fromEntries(
+    SECTIONS.map((s) => [s.mode, (projects ?? []).filter((p) => (isMode(p.mode) ? p.mode : "chat") === s.mode).length]),
+  ) as Record<Section, number>;
+  const activeSection = SECTIONS.find((s) => s.mode === section) ?? SECTIONS[0];
+
   const remove = useMutation(
     trpc.projects.remove.mutationOptions({
       onSuccess: (deleted) => {
@@ -159,9 +219,10 @@ export const ChatSidebar = ({ projectId }: Props) => {
     rename.mutate({ id, name });
   };
 
+  const inSection = (projects ?? []).filter((p) => (isMode(p.mode) ? p.mode : "chat") === section);
   const grouped = GROUPS.map((group) => ({
     group,
-    items: (projects ?? []).filter((p) => groupFor(p.updatedAt) === group),
+    items: inSection.filter((p) => groupFor(p.updatedAt) === group),
   })).filter((g) => g.items.length > 0);
 
   return (
@@ -183,14 +244,34 @@ export const ChatSidebar = ({ projectId }: Props) => {
         </Link>
       </div>
 
-      <nav className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
+      <div role="tablist" aria-label="Kind of work" className="mx-2 mb-1 grid grid-cols-3 gap-0.5 rounded-lg border border-border/70 p-0.5">
+        {/* Words and counts only: the panel is narrow, and the rows below already carry the icons. */}
+        {SECTIONS.map(({ mode, label }) => (
+          <button
+            key={mode}
+            type="button"
+            role="tab"
+            aria-selected={section === mode}
+            onClick={() => chooseSection(mode)}
+            className={cn(
+              "flex min-w-0 items-center justify-center gap-1 rounded-md px-1.5 py-1 text-xs transition-colors",
+              section === mode ? "bg-accent text-accent-foreground" : "text-muted-foreground hover:text-foreground",
+            )}
+          >
+            <span className="truncate">{label}</span>
+            {!isLoading && <span className="tabular-nums opacity-60">{counts[mode]}</span>}
+          </button>
+        ))}
+      </div>
+
+      <nav role="tabpanel" aria-label={activeSection.label} className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
         {isLoading && (
           <p className="px-2 py-1.5 text-xs text-muted-foreground">Loading…</p>
         )}
 
         {!isLoading && !grouped.length && (
           <p className="px-2 py-1.5 text-xs text-muted-foreground">
-            Nothing here yet.
+            {activeSection.empty}
           </p>
         )}
 

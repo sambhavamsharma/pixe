@@ -8,6 +8,18 @@ import {
   Swirl,
 } from "shaders/react";
 
+import { useLandingTheme } from "../landing-theme";
+
+/*
+ * The same four layers for both themes; only the colours change. Dark keeps
+ * the orange bleed, which reads as a glow against near-black instead of a
+ * tint on white.
+ */
+const PALETTES = {
+  light: { swirlA: "#ffffff", swirlB: "#f0f0f0", base: "#ffffff", glow: "#ff5f03", grain: 0.05 },
+  dark: { swirlA: "#141417", swirlB: "#0b0b0d", base: "#0d0d0f", glow: "#ff5f03", grain: 0.07 },
+} as const;
+
 /**
  * The hero backdrop.
  *
@@ -21,19 +33,20 @@ import {
  * someone's own machine should not be phoning home because of its wallpaper.
  */
 export const HeroShaders = () => {
+  const p = PALETTES[useLandingTheme()];
   return (
     <Shader
       className="stage-shader"
       disableTelemetry
       aria-hidden="true"
     >
-      <Swirl colorA="#ffffff" colorB="#f0f0f0" detail={1.7} />
+      <Swirl colorA={p.swirlA} colorB={p.swirlB} detail={1.7} />
       <ChromaFlow
-        baseColor="#ffffff"
-        upColor="#ff5f03"
-        downColor="#ff5f03"
-        leftColor="#ff5f03"
-        rightColor="#ff5f03"
+        baseColor={p.base}
+        upColor={p.glow}
+        downColor={p.glow}
+        leftColor={p.glow}
+        rightColor={p.glow}
         momentum={13}
         radius={3.5}
       />
@@ -49,7 +62,7 @@ export const HeroShaders = () => {
         softness={1}
         speed={0.15}
       />
-      <FilmGrain strength={0.05} />
+      <FilmGrain strength={p.grain} />
     </Shader>
   );
 };

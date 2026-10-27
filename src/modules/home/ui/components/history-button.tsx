@@ -7,8 +7,9 @@ import { ChatSidebar } from "@/modules/projects/ui/components/chat-sidebar";
  * Past work, from the landing page.
  *
  * The list already existed inside every project, but getting to it meant
- * opening a project first. This opens the same list - grouped by day, with
- * rename and delete - in a panel from the left, where it sits in a project.
+ * opening a project first. This opens the same list - websites, chats and
+ * GitHub work in separate tabs, grouped by day inside each, with rename and
+ * delete - in a panel from the left, where it sits in a project.
  * The trigger uses the hero's own .icon-btn so it matches the settings gear.
  */
 export const HistoryButton = () => (

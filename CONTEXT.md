@@ -622,7 +622,7 @@ Change the schema with `npx prisma db push --skip-generate && npx prisma generat
 **REST routes** (`src/app/api/`): `trpc/[trpc]`, `uploads` (POST, **now auth + size check**), `uploads/[name]` (GET), `documents` (POST, auth + ownership), `critiques/[name]` (GET, auth + ownership), `quality/[name]` (GET, auth + ownership, verification screenshots), `projects/[projectId]/download` (GET, auth + ownership + **verification gate**), `connectors/fetch` (POST, **now auth + size check**).
 
 **Pages:**
-- `/`: the landing page, with an intro splash, a shader hero, and a composer with a mode row, attachments and history.
+- `/`: the landing page, with a shader hero and a composer with a mode row, attachments and history.
 - `/projects/[projectId]`: the chat sidebar plus the preview, files and critique panels.
 - `/settings`, `/components`, `/sign-in`, `/sign-up`.
 
