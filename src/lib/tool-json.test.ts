@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { repairJson, repairToolCallsInCompletion } from "./tool-json";
+import { repairJson, repairToolCallsInCompletion, textToolCalls } from "./tool-json";
 
 /** agent-kit's own parser, copied verbatim, so the tests prove the hand-off. */
 const agentKitParse = (str: string) => {
@@ -143,5 +143,43 @@ describe("repairToolCallsInCompletion", () => {
   it("ignores a body that is not a chat completion", () => {
     expect(repairToolCallsInCompletion("not json")).toBeNull();
     expect(repairToolCallsInCompletion('{"error":"x"}')).toBeNull();
+  });
+});
+
+/*
+ * qwen2.5-coder through Ollama wrote its first call as text - the reply was
+ * `{"name": "listFiles", "arguments": {}}` and no tool call (Pixe Bench trace).
+ */
+describe("tool calls written as text", () => {
+  const offered = ["listFiles", "readFiles", "editFile"];
+  const completion = (content: string) =>
+    JSON.stringify({ choices: [{ finish_reason: "stop", message: { role: "assistant", content } }] });
+
+  it("turns the reply the 7B model actually sent into the call it meant", () => {
+    const out = repairToolCallsInCompletion(completion('{"name": "listFiles", "arguments": {}}'), offered)!;
+    const choice = JSON.parse(out.body).choices[0];
+    expect(choice.finish_reason).toBe("tool_calls");
+    expect(choice.message.content).toBe("");
+    expect(choice.message.tool_calls).toHaveLength(1);
+    expect(choice.message.tool_calls[0].function).toEqual({ name: "listFiles", arguments: "{}" });
+    expect(out.report.repaired).toEqual([{ tool: "listFiles", repairs: ["tool call written as text"] }]);
+  });
+
+  it("reads fenced, tagged and listed calls, and 'parameters' for 'arguments'", () => {
+    expect(textToolCalls('```json\n{"name":"readFiles","arguments":{"files":["a.js"]}}\n```', offered)![0].function!.arguments).toBe('{"files":["a.js"]}');
+    const tagged = textToolCalls('<tool_call>{"name":"readFiles","arguments":{"files":["a"]}}</tool_call>\n<tool_call>{"name":"listFiles","parameters":{}}</tool_call>', offered)!;
+    expect(tagged.map((c) => c.function!.name)).toEqual(["readFiles", "listFiles"]);
+    expect(textToolCalls('[{"name":"listFiles","arguments":{}},{"name":"readFiles","arguments":{"files":[]}}]', offered)).toHaveLength(2);
+  });
+
+  it("never turns an answer into an action", () => {
+    // Prose around the JSON: an answer that shows a call, not a call.
+    expect(textToolCalls('Call it like this: {"name": "listFiles", "arguments": {}}', offered)).toBeNull();
+    // A tool this request did not offer.
+    expect(textToolCalls('{"name": "deleteEverything", "arguments": {}}', offered)).toBeNull();
+    // JSON that is simply the answer.
+    expect(textToolCalls('{"name": "Ada", "age": 36}', offered)).toBeNull();
+    // Without offered tools - a plain chat - nothing is converted at all.
+    expect(repairToolCallsInCompletion(completion('{"name": "listFiles", "arguments": {}}'))).toBeNull();
   });
 });

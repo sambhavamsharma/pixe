@@ -38,6 +38,50 @@ export function sameGroup(a: string, b: string, groups: readonly (readonly strin
   return groups.some((g) => g.includes(a) && g.includes(b));
 }
 
+/** The turn added when a conversation would otherwise end on the model's own words. */
+export const CONTINUE_TURN =
+  "Carry on with your part now, following your instructions above: use your tools to act, " +
+  "and when your part is done, finish the way your instructions say.";
+
+const isUserText = (m: Message, text?: string) =>
+  m.type === "text" && m.role === "user" && (text === undefined || m.content === text);
+
+/**
+ * Make the request one a chat model can answer.
+ *
+ * Two things went wrong on every repo run with a local model (Pixe Bench, 16
+ * of 19 replies empty on two different models):
+ *
+ *   - The conversation ended on an assistant message - the previous phase's
+ *     plan, kept as a report, or the agent's own text-only reply. A chat model
+ *     shown a conversation that ends on its own turn has nothing to add, and
+ *     returns an empty message with no tool call, every time.
+ *   - The request was sent twice: agent-kit puts it in the prompt, and the
+ *     network's initial messages carry it again at the head of the history.
+ *
+ * So: drop the history's copy of a request the prompt already has, and when
+ * the result would end on an assistant text message, add a user turn that
+ * hands the agent its part. A history ending on a tool result is left alone -
+ * that is the model's cue to continue on its own.
+ */
+export function endOnUserTurn(prompt: readonly Message[], history: readonly Message[]): Message[] {
+  const asked = prompt.filter((m) => isUserText(m)).map((m) => (m as { content: unknown }).content);
+  const out: Message[] = [];
+  let deduped = false;
+  for (const m of history) {
+    if (!deduped && isUserText(m) && asked.includes((m as { content: unknown }).content)) {
+      deduped = true;
+      continue;
+    }
+    out.push(m);
+  }
+  const last = out.length ? out[out.length - 1] : prompt[prompt.length - 1];
+  if (last && last.type === "text" && last.role === "assistant") {
+    out.push({ type: "text", role: "user", content: CONTINUE_TURN } as Message);
+  }
+  return out;
+}
+
 export function scopeHistory(
   initial: readonly Message[],
   results: readonly PhaseResult[],

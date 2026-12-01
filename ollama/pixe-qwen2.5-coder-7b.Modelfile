@@ -1,0 +1,12 @@
+# A stronger local coding model for the build modes (website, repo).
+#
+# Same reason as pixe-qwen3-4b.Modelfile: Ollama serves 4096 tokens of context
+# by default and silently truncates Pixe's ~5000-token build prompts. 8192 is
+# what fits a 6 GB card; check `ollama ps` reads 100% GPU after a first call.
+#
+#   ollama pull qwen2.5-coder:7b
+#   ollama create pixe-qwen2.5-coder:7b -f ollama/pixe-qwen2.5-coder-7b.Modelfile
+FROM qwen2.5-coder:7b
+
+PARAMETER num_ctx 8192
+PARAMETER temperature 0.1

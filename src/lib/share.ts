@@ -1,4 +1,5 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import fs from "node:fs";
 import os from "node:os";
 
 import { childEnv } from "@/lib/child-env";
@@ -52,8 +53,22 @@ export function findCloudflared(): string | null {
     encoding: "utf8",
     env: childEnv(),
   });
-  if (probe.status !== 0) return null;
-  return probe.stdout.split(/\r?\n/).map((l) => l.trim()).find(Boolean) ?? null;
+  if (probe.status === 0) {
+    const found = probe.stdout.split(/\r?\n/).map((l) => l.trim()).find(Boolean);
+    if (found) return found;
+  }
+  /*
+   * Where Cloudflare's Windows installer puts it. Installing with the winget
+   * command the Share menu suggests updates PATH only for new processes, so a
+   * running Pixe would keep saying "not installed" until it was restarted.
+   */
+  if (process.platform === "win32") {
+    for (const dir of [process.env["ProgramFiles(x86)"], process.env.ProgramFiles]) {
+      const candidate = dir ? `${dir}\\cloudflared\\cloudflared.exe` : "";
+      if (candidate && fs.existsSync(candidate)) return candidate;
+    }
+  }
+  return null;
 }
 
 interface Tunnel {

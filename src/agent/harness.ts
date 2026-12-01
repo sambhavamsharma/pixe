@@ -9,7 +9,7 @@ import { toolParams } from "@/lib/tool-schema";
 
 import { checklistEnabled, checklistPrompt, createChecklistTool, type ChecklistState } from "./checklist";
 import { budgetHistory, estimateTokens, historyBudget } from "./history-budget";
-import { phaseScopingEnabled, scopeHistory, type PhaseResult } from "./phase-history";
+import { endOnUserTurn, phaseScopingEnabled, scopeHistory, type PhaseResult } from "./phase-history";
 import { loadSkills, SkillSession, skillsPrompt } from "./skills";
 import { DEFAULT_PIPELINE, SMALL_CONTEXT_PIPELINE, ToolPipeline } from "./tool-pipeline";
 
@@ -183,6 +183,8 @@ export function createRunHarness(opts: RunHarnessOptions): RunHarness {
             void noteActivity("context", "Trimmed older history to fit the model", `${fitted.report.before} → ${fitted.report.after} est. tokens`);
           }
         }
+        // Never end on the model's own turn, and never send the request twice.
+        history = endOnUserTurn(prompt, history);
         return { prompt, history, stop: false };
       },
     } as Agent.Lifecycle<T>;

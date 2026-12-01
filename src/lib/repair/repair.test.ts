@@ -154,7 +154,7 @@ describe("repair loop", () => {
     expect(await fs.readFile(path.join(dir, "app/page.tsx"), "utf8")).toBe("broken");
     await expect(fs.access(path.join(dir, "app/junk.tsx"))).rejects.toThrow();
     expect(await fs.readFile(path.join(dir, "app/hero.tsx"), "utf8")).toBe("hero");
-  });
+  }, 30_000); // writes and restores real files; past 5 s on a loaded machine
 
   it("refuses to roll back over a change someone else made, and stops", async () => {
     const { dir, sandbox, projectId } = await setup("broken");

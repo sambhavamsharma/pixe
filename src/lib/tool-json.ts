@@ -212,6 +212,58 @@ export interface ToolCallRepairReport {
 }
 
 /**
+ * Tool calls a model wrote into its reply as text instead of making them -
+ * `{"name": "listFiles", "arguments": {}}`, bare, in a ```json fence, or in
+ * <tool_call> tags. qwen2.5-coder does this through Ollama's OpenAI endpoint,
+ * and so do other small models whose chat template has no tool-call format;
+ * the agent then saw a reply with no call and the turn was lost.
+ *
+ * Strict on purpose, so a chat answer that merely contains JSON is never
+ * turned into an action: the whole reply must be calls and nothing else, and
+ * every call must name a tool this request offered.
+ */
+export function textToolCalls(content: string, allowed: readonly string[]): ChatToolCall[] | null {
+  const text = content.trim();
+  if (!text) return null;
+  let pieces: string[];
+  const tagged = [...text.matchAll(/<tool_call>([\s\S]*?)<\/tool_call>/g)];
+  if (tagged.length) {
+    if (text.replace(/<tool_call>[\s\S]*?<\/tool_call>/g, "").trim()) return null;
+    pieces = tagged.map((m) => m[1]);
+  } else {
+    const fenced = /^```(?:json)?\s*([\s\S]*?)\s*```$/.exec(text);
+    pieces = [fenced ? fenced[1] : text];
+  }
+  const calls: ChatToolCall[] = [];
+  for (const piece of pieces) {
+    const body = piece.trim();
+    if (!body.startsWith("{") && !body.startsWith("[")) return null;
+    let value: unknown;
+    try {
+      value = JSON.parse(body);
+    } catch {
+      // repairJson mends one object; a list of calls has to parse as it is.
+      const fixed = repairJson(body);
+      if (!fixed.ok) return null;
+      value = JSON.parse(fixed.json);
+    }
+    for (const item of Array.isArray(value) ? value : [value]) {
+      if (!item || typeof item !== "object") return null;
+      const { name, arguments: args, parameters } = item as { name?: unknown; arguments?: unknown; parameters?: unknown };
+      if (typeof name !== "string" || !allowed.includes(name)) return null;
+      const input = args ?? parameters ?? {};
+      if (typeof input !== "object" && typeof input !== "string") return null;
+      calls.push({
+        id: `call_text_${calls.length}_${Math.random().toString(36).slice(2, 10)}`,
+        type: "function",
+        function: { name, arguments: typeof input === "string" ? input : JSON.stringify(input) },
+      } as ChatToolCall);
+    }
+  }
+  return calls.length ? calls : null;
+}
+
+/**
  * Repairs every tool call in an OpenAI-format chat completion body.
  *
  * Returns the body unchanged (and null) when there was nothing to do, so a
@@ -241,6 +293,17 @@ export function repairToolCallsInCompletion(
 
   for (const choice of parsed.choices) {
     const message = choice.message;
+    // A call written out as text becomes the call it was meant to be.
+    if (message && allowed?.length && !message.tool_calls?.length && typeof message.content === "string") {
+      const calls = textToolCalls(message.content, allowed);
+      if (calls) {
+        message.tool_calls = calls;
+        message.content = "";
+        choice.finish_reason = "tool_calls";
+        for (const c of calls) report.repaired.push({ tool: c.function!.name!, repairs: ["tool call written as text"] });
+        continue;
+      }
+    }
     if (!message || !Array.isArray(message.tool_calls) || !message.tool_calls.length) continue;
 
     const kept: ChatToolCall[] = [];
