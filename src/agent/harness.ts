@@ -62,6 +62,11 @@ export interface RunHarnessOptions {
   skills?: boolean;
   /** Override the context window (tests). */
   contextWindow?: number;
+  /**
+   * What to say when an agent's conversation would end on its own words.
+   * Return nothing for the generic hand-back (phase-history.ts CONTINUE_TURN).
+   */
+  continueTurn?: (agentName: string, network: NetworkRun<StateData> | undefined) => string | undefined | Promise<string | undefined>;
   /** Agents that read files get readToolOutput. */
   readTools?: string[];
 }
@@ -184,7 +189,7 @@ export function createRunHarness(opts: RunHarnessOptions): RunHarness {
           }
         }
         // Never end on the model's own turn, and never send the request twice.
-        history = endOnUserTurn(prompt, history);
+        history = endOnUserTurn(prompt, history, await opts.continueTurn?.(agent.name, network));
         return { prompt, history, stop: false };
       },
     } as Agent.Lifecycle<T>;

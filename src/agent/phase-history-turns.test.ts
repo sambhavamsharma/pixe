@@ -43,3 +43,11 @@ describe("endOnUserTurn", () => {
     expect(endOnUserTurn(prompt, [earlier])).toEqual([earlier]);
   });
 });
+
+describe("a runner's own hand-back", () => {
+  it("replaces the generic one when the runner has something specific to say", () => {
+    const said = "Nothing in the repository has changed yet.";
+    expect(endOnUserTurn(prompt, [plan], said).at(-1)).toEqual({ type: "text", role: "user", content: said });
+    expect(endOnUserTurn(prompt, [plan], undefined).at(-1)).toEqual({ type: "text", role: "user", content: CONTINUE_TURN });
+  });
+});

@@ -833,12 +833,22 @@ Change the schema with `npx prisma db push --skip-generate && npx prisma generat
 **Still open:**
 1. ~~Taste editing has no UI.~~ **Fixed 2026-11-21** (§7.20).
 10. ~~**Preview servers listen on every interface.**~~ **Fixed 2026-12-01.** Previews run `next dev -H $PIXE_PREVIEW_HOST` (default `127.0.0.1`); Pixe's own probes, the runtime checks, the export check and the tunnel connect to `127.0.0.1`. `npm run dev` binds `127.0.0.1` too - the middleware's Host check alone never was a guard, since a client on the network sets its own Host header. `PIXE_PREVIEW_HOST=0.0.0.0` opts back in to network previews, and the Share menu says which state it is in.
-11. **Not seen end to end:** the "Run on <model>" button with a real Ollama model (Ollama was not running; the offer logic and the local run are tested), a public tunnel (`cloudflared` not installed; the lifecycle is tested with a stand-in), the pull request button on real data (no change has a recorded `pushedBranch` yet), and starter templates (`SavedComponent` still has 0 rows).
-2. **The repair agent has not been shown to fix anything with the models available here** (free OpenRouter models; no local Ollama model installed). The deterministic repairs and the keep/rollback machinery are what is verified.
+11. **Seen end to end 2026-12-01:**
+   - The "Run on <model>" offer: an expired OpenRouter key failed a chat message, the offer appeared, and pressing it answered on `pixe-qwen3:4b`.
+   - A public tunnel: `cloudflared` 2026.11.2 served a preview at a trycloudflare.com address (HTTP 200 from outside), and stopping it ended the process (the address then returns 530). `findCloudflared` also looks where the Windows installer puts it, since a winget install only updates PATH for new processes.
+   - **Still not seen:** the pull request button on real data, and starter templates. Both need a build mode to succeed first: components are harvested only from a website build that passes verification, and a branch is pushed only by a repo run that does.
+2. **The repair agent has not been shown to fix anything with a real model.** The deterministic repairs and the keep/rollback machinery are what is verified. Note that until 2026-12-01 every local-model agent turn after the first phase came back empty (item 12), so earlier "the model can't do it" conclusions about the build modes are void.
 3. ~~**Code defaults disagree with `.env`.**~~ **Fixed 2026-12-01:** `AGENT_MAX_ITER` defaults to 40 in both runners, `SANDBOX_PROVIDER` to `local`, sign-in to local mode (`NEXT_PUBLIC_PIXE_AUTH=clerk` opts in to Clerk), and `PIXE_BASH` to the system bash outside Windows. `PROVIDER_MIN_INTERVAL_MS` stays 4500 by default - safe for free tiers - and `.env.example` says 250 is fine on paid keys.
 4. **A website run reads the owner's Settings row several times.** Harmless.
 5. ~~Repo mode's router re-selects `edit-agent` whenever `checksPassed === false`, ignoring `EDIT_ATTEMPT_LIMIT`.~~ **Fixed 2026-11-21.** Both "checks still red" and "nothing changed yet" re-selected the editor with no limit, so a stuck run used all 40 turns. The decision is now the pure, fully bounded `chooseRepoPhase()` (`run-task.ts`), tested in `run-task.test.ts`; the old logic was confirmed never to stop in either case.
-6. **No local models are installed on this machine** (`ollama list` is empty as of 2026-10-22), so the local LLM path has only been exercised up to the capability preflight, which correctly refuses with the install command.
+6. **Local models installed (2026-12-01):**
+   - `pixe-qwen3:4b`: 8k context, 100% GPU.
+   - `pixe-qwen2.5-coder:7b`: 8k context, about 21% spilled to CPU.
+   Their Modelfiles are in `ollama/`. Pixe Bench results are in `bench/results/`.
+12. ~~**Local models replied with nothing.**~~ **Fixed 2026-12-01.** Pixe Bench traces showed 16 of 19 replies empty on two models.
+   - Cause: each agent's conversation ended on an assistant message (the previous phase's report, which `scopeHistory` keeps as assistant text), so the model had nothing to add. The request was also sent twice.
+   - Fix: `endOnUserTurn` (`phase-history.ts`) drops the duplicate and hands the turn back with a user message. Runners can make that message specific (`continueTurn`); the repo editor is told plainly when nothing has changed yet.
+   - Also fixed: tool calls written as text are now turned into real calls (`textToolCalls`, `tool-json.ts`).
 7. **UI panels: partly verified 2026-11-21** (local sign-in now lets an automated browser in). Settings (key pool, resting keys, vision model), `/status`, and a project's Preview/Checks/History/Spec tabs render with no console errors. Not yet seen: the export dialogs, a Checks panel with real results, History diffing between two versions, a running preview.
 8. **The generic form smoke test can misjudge** a `noValidate` form that shows its errors without `role="alert"` or `aria-invalid`. It is warning-level only.
 9. **No quality evaluation exists:** no ablation, no baseline, no human rating. See `docs/PIXE-RESEARCH-CONTEXT.md` §17.

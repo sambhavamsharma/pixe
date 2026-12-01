@@ -891,6 +891,40 @@ export async function runAgentTask(input: {
       extraSystem: () => [repoInstructionsBlock(workspaceInfo.dir), lessonsText].filter(Boolean).join("\n\n"),
       // The planner writes the checklist, the editor keeps it.
       checklist: { keepers: ["plan-agent", "edit-agent"], planners: ["plan-agent"] },
+      /*
+       * An editor that has said it is done while nothing has changed is told
+       * so, plainly. Pixe Bench: qwen2.5-coder:7b described the edit and
+       * printed <task_summary> fourteen times without one tool call, and the
+       * generic "carry on" never said why its summary kept being refused.
+       */
+      continueTurn: async (agentName, network) => {
+        const d = network?.state.data as AgentState | undefined;
+        if (agentName !== "edit-agent" || !d) return undefined;
+        if ((d.edits ?? 0) > 0 || (d.repoOps ?? 0) > 0) return undefined;
+        /*
+         * The files the plan names, as they are now. Phase scoping hides the
+         * explorer's reads from the editor, so it starts blind and must call
+         * readFiles first - the step small models skip. With the text in
+         * front of it, the next move is simply editFile.
+         */
+        const named = [...new Set(`${d.plan ?? ""}\n${d.findings ?? ""}`.match(/[\w./-]+\.[A-Za-z]{1,5}/g) ?? [])].slice(0, 12);
+        const shown: string[] = [];
+        let budget = 6_000;
+        const ws = await getWs().catch(() => null);
+        for (const f of named) {
+          if (!ws || shown.length >= 4 || budget <= 0) break;
+          const text = await readRepoFile(ws, f.replace(/^\.\//, "")).catch(() => null);
+          if (text === null || text.length > budget) continue;
+          budget -= text.length;
+          shown.push(`--- ${f} ---\n${text}`);
+        }
+        return (
+          "Nothing in the repository has changed yet - no file has been edited, and a <task_summary> written " +
+          "before a change is refused. Describing a change does not make it: call editFile (or writeFile for a " +
+          "new file) now with the actual change, then run the checks, and only then write <task_summary>." +
+          (shown.length ? `\n\nThe files your plan names, as they are now:\n\n${shown.join("\n\n")}` : "")
+        );
+      },
     });
     const askUserTools = questionsAllowed() ? [createAskUserTool<AgentState>()] : [];
 

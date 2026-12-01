@@ -64,7 +64,7 @@ const isUserText = (m: Message, text?: string) =>
  * hands the agent its part. A history ending on a tool result is left alone -
  * that is the model's cue to continue on its own.
  */
-export function endOnUserTurn(prompt: readonly Message[], history: readonly Message[]): Message[] {
+export function endOnUserTurn(prompt: readonly Message[], history: readonly Message[], turn: string = CONTINUE_TURN): Message[] {
   const asked = prompt.filter((m) => isUserText(m)).map((m) => (m as { content: unknown }).content);
   const out: Message[] = [];
   let deduped = false;
@@ -77,7 +77,7 @@ export function endOnUserTurn(prompt: readonly Message[], history: readonly Mess
   }
   const last = out.length ? out[out.length - 1] : prompt[prompt.length - 1];
   if (last && last.type === "text" && last.role === "assistant") {
-    out.push({ type: "text", role: "user", content: CONTINUE_TURN } as Message);
+    out.push({ type: "text", role: "user", content: turn || CONTINUE_TURN } as Message);
   }
   return out;
 }

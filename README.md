@@ -10,7 +10,7 @@ your GPU, or any OpenAI-compatible cloud provider. It has three modes:
 |---|---|
 | **Chat** | A conversation, with web research and answers grounded in documents you upload. |
 | **Website** | Builds a multi-page Next.js site in a sandbox, with a live preview you can point at and edit. Apps that store records get a generated backend: database, API routes, pages and tests. |
-| **Repo** | Changes an existing Git repository on a branch, runs its own tests, and pushes the branch or opens a pull request when you ask. |
+| **Repo** | Changes an existing Git repository on a new branch and runs the repository's own tests. Once the change passes, it pushes that branch (when a GitHub token is set). Opening the pull request is one click. |
 
 The idea that runs through all three: **the model proposes, code decides.**
 Success is not the model saying "done". It is `tsc` passing, every route
@@ -76,7 +76,7 @@ Pixe runs code a model wrote, on your machine. It is built around that:
 - **Local mode, the default, has no sign-in and answers this computer only.** The server and every preview listen on `127.0.0.1`, and requests for any other host are refused. Opening previews to your network takes `PIXE_PREVIEW_HOST=0.0.0.0`. Opening them to the internet takes an explicit tunnel.
 - **Child processes never inherit Pixe's environment.** Previews, sandbox commands, repo scripts and export checks run without its database URL, keys or tokens.
 - **The GitHub token is only ever sent to GitHub hosts.** It is checked at push time, so a remote the agent changed mid-run cannot receive it.
-- **Nothing is pushed, published or deployed without a click.** The agent cannot push or open pull requests itself.
+- **Nothing is published or deployed without a click.** Repo mode pushes only the new branch it worked on, never the base branch, and only once the checks pass. Pull requests, deploys and public links are always your click. The agent itself cannot push or open pull requests.
 
 Deploying Pixe for other people needs Clerk sign-in: `NEXT_PUBLIC_PIXE_AUTH=clerk` plus Clerk's keys.
 
