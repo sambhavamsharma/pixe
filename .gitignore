@@ -32,6 +32,7 @@ yarn-error.log*
 
 # env files (can opt-in for committing if needed)
 .env*
+!.env.example
 
 # vercel
 .vercel
@@ -71,3 +72,9 @@ src/generated/*.tmp*
 # verification screenshots, written at runtime like .uploads/ above.
 .checkpoints/
 .quality/
+
+# Per-run model and tool-call traces (src/lib/call-trace.ts) - full prompts and responses.
+.traces/
+
+# Chat data files, analysis scripts, charts and reports (src/lib/data-files.ts).
+.chat-data/
