@@ -25,6 +25,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Switch } from "@/components/ui/switch";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
+import { LessonsCard } from "@/modules/harness/ui/lessons-card";
 import { Label } from "@/components/ui/label";
 import {
   Select,
@@ -725,6 +726,7 @@ export const SettingsView = () => {
           ))}
         </CardContent>
       </Card>
+      <LessonsCard />
     </div>
   );
 };

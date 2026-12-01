@@ -9,6 +9,7 @@ import {
 } from "shaders/react";
 
 import { useLandingTheme } from "../landing-theme";
+import { MothField } from "./moth-field";
 
 /*
  * The same four layers for both themes; only the colours change. Dark keeps
@@ -33,7 +34,13 @@ const PALETTES = {
  * someone's own machine should not be phoning home because of its wallpaper.
  */
 export const HeroShaders = () => {
-  const p = PALETTES[useLandingTheme()];
+  const theme = useLandingTheme();
+  /*
+   * Dark is the moth field: a flock of moths drawn in characters on a
+   * near-black grid (moth-field.tsx). Light keeps the shader stack below.
+   */
+  if (theme === "dark") return <MothField className="stage-shader" />;
+  const p = PALETTES[theme];
   return (
     <Shader
       className="stage-shader"

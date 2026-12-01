@@ -161,3 +161,19 @@ export type Job = Prisma.JobModel
  * * One row per worker process, refreshed every few seconds - how the status page knows one is alive.
  */
 export type WorkerHeartbeat = Prisma.WorkerHeartbeatModel
+/**
+ * Model Lesson
+ * 
+ */
+export type Lesson = Prisma.LessonModel
+/**
+ * Model LocalProfile
+ * *
+ *  * A person using Pixe in local mode (NEXT_PUBLIC_PIXE_AUTH=local), like a
+ *  * browser profile: their own projects, settings and keys, chosen from an
+ *  * account menu instead of signed into. userId is what every other table is
+ *  * keyed by; the first profile takes PIXE_LOCAL_USER_ID so existing projects
+ *  * stay where they are. Not a security boundary - anyone at this computer can
+ *  * switch profiles - see src/lib/local-profiles.ts.
+ */
+export type LocalProfile = Prisma.LocalProfileModel

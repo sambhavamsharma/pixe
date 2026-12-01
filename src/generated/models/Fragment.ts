@@ -31,6 +31,8 @@ export type FragmentMinAggregateOutputType = {
   diff: string | null
   branch: string | null
   commitSha: string | null
+  pushedBranch: string | null
+  pullRequestUrl: string | null
   sandboxUrl: string | null
   checksPassed: boolean | null
   checksOutput: string | null
@@ -45,6 +47,8 @@ export type FragmentMaxAggregateOutputType = {
   diff: string | null
   branch: string | null
   commitSha: string | null
+  pushedBranch: string | null
+  pullRequestUrl: string | null
   sandboxUrl: string | null
   checksPassed: boolean | null
   checksOutput: string | null
@@ -60,6 +64,8 @@ export type FragmentCountAggregateOutputType = {
   diff: number
   branch: number
   commitSha: number
+  pushedBranch: number
+  pullRequestUrl: number
   sandboxUrl: number
   assetManifest: number
   checksPassed: number
@@ -77,6 +83,8 @@ export type FragmentMinAggregateInputType = {
   diff?: true
   branch?: true
   commitSha?: true
+  pushedBranch?: true
+  pullRequestUrl?: true
   sandboxUrl?: true
   checksPassed?: true
   checksOutput?: true
@@ -91,6 +99,8 @@ export type FragmentMaxAggregateInputType = {
   diff?: true
   branch?: true
   commitSha?: true
+  pushedBranch?: true
+  pullRequestUrl?: true
   sandboxUrl?: true
   checksPassed?: true
   checksOutput?: true
@@ -106,6 +116,8 @@ export type FragmentCountAggregateInputType = {
   diff?: true
   branch?: true
   commitSha?: true
+  pushedBranch?: true
+  pullRequestUrl?: true
   sandboxUrl?: true
   assetManifest?: true
   checksPassed?: true
@@ -195,6 +207,8 @@ export type FragmentGroupByOutputType = {
   diff: string
   branch: string | null
   commitSha: string | null
+  pushedBranch: string | null
+  pullRequestUrl: string | null
   sandboxUrl: string | null
   assetManifest: runtime.JsonValue | null
   checksPassed: boolean | null
@@ -232,6 +246,8 @@ export type FragmentWhereInput = {
   diff?: Prisma.StringFilter<"Fragment"> | string
   branch?: Prisma.StringNullableFilter<"Fragment"> | string | null
   commitSha?: Prisma.StringNullableFilter<"Fragment"> | string | null
+  pushedBranch?: Prisma.StringNullableFilter<"Fragment"> | string | null
+  pullRequestUrl?: Prisma.StringNullableFilter<"Fragment"> | string | null
   sandboxUrl?: Prisma.StringNullableFilter<"Fragment"> | string | null
   assetManifest?: Prisma.JsonNullableFilter<"Fragment">
   checksPassed?: Prisma.BoolNullableFilter<"Fragment"> | boolean | null
@@ -249,6 +265,8 @@ export type FragmentOrderByWithRelationInput = {
   diff?: Prisma.SortOrder
   branch?: Prisma.SortOrderInput | Prisma.SortOrder
   commitSha?: Prisma.SortOrderInput | Prisma.SortOrder
+  pushedBranch?: Prisma.SortOrderInput | Prisma.SortOrder
+  pullRequestUrl?: Prisma.SortOrderInput | Prisma.SortOrder
   sandboxUrl?: Prisma.SortOrderInput | Prisma.SortOrder
   assetManifest?: Prisma.SortOrderInput | Prisma.SortOrder
   checksPassed?: Prisma.SortOrderInput | Prisma.SortOrder
@@ -269,6 +287,8 @@ export type FragmentWhereUniqueInput = Prisma.AtLeast<{
   diff?: Prisma.StringFilter<"Fragment"> | string
   branch?: Prisma.StringNullableFilter<"Fragment"> | string | null
   commitSha?: Prisma.StringNullableFilter<"Fragment"> | string | null
+  pushedBranch?: Prisma.StringNullableFilter<"Fragment"> | string | null
+  pullRequestUrl?: Prisma.StringNullableFilter<"Fragment"> | string | null
   sandboxUrl?: Prisma.StringNullableFilter<"Fragment"> | string | null
   assetManifest?: Prisma.JsonNullableFilter<"Fragment">
   checksPassed?: Prisma.BoolNullableFilter<"Fragment"> | boolean | null
@@ -286,6 +306,8 @@ export type FragmentOrderByWithAggregationInput = {
   diff?: Prisma.SortOrder
   branch?: Prisma.SortOrderInput | Prisma.SortOrder
   commitSha?: Prisma.SortOrderInput | Prisma.SortOrder
+  pushedBranch?: Prisma.SortOrderInput | Prisma.SortOrder
+  pullRequestUrl?: Prisma.SortOrderInput | Prisma.SortOrder
   sandboxUrl?: Prisma.SortOrderInput | Prisma.SortOrder
   assetManifest?: Prisma.SortOrderInput | Prisma.SortOrder
   checksPassed?: Prisma.SortOrderInput | Prisma.SortOrder
@@ -308,6 +330,8 @@ export type FragmentScalarWhereWithAggregatesInput = {
   diff?: Prisma.StringWithAggregatesFilter<"Fragment"> | string
   branch?: Prisma.StringNullableWithAggregatesFilter<"Fragment"> | string | null
   commitSha?: Prisma.StringNullableWithAggregatesFilter<"Fragment"> | string | null
+  pushedBranch?: Prisma.StringNullableWithAggregatesFilter<"Fragment"> | string | null
+  pullRequestUrl?: Prisma.StringNullableWithAggregatesFilter<"Fragment"> | string | null
   sandboxUrl?: Prisma.StringNullableWithAggregatesFilter<"Fragment"> | string | null
   assetManifest?: Prisma.JsonNullableWithAggregatesFilter<"Fragment">
   checksPassed?: Prisma.BoolNullableWithAggregatesFilter<"Fragment"> | boolean | null
@@ -323,6 +347,8 @@ export type FragmentCreateInput = {
   diff?: string
   branch?: string | null
   commitSha?: string | null
+  pushedBranch?: string | null
+  pullRequestUrl?: string | null
   sandboxUrl?: string | null
   assetManifest?: Prisma.NullableJsonNullValueInput | runtime.InputJsonValue
   checksPassed?: boolean | null
@@ -340,6 +366,8 @@ export type FragmentUncheckedCreateInput = {
   diff?: string
   branch?: string | null
   commitSha?: string | null
+  pushedBranch?: string | null
+  pullRequestUrl?: string | null
   sandboxUrl?: string | null
   assetManifest?: Prisma.NullableJsonNullValueInput | runtime.InputJsonValue
   checksPassed?: boolean | null
@@ -355,6 +383,8 @@ export type FragmentUpdateInput = {
   diff?: Prisma.StringFieldUpdateOperationsInput | string
   branch?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   commitSha?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  pushedBranch?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  pullRequestUrl?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   sandboxUrl?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   assetManifest?: Prisma.NullableJsonNullValueInput | runtime.InputJsonValue
   checksPassed?: Prisma.NullableBoolFieldUpdateOperationsInput | boolean | null
@@ -372,6 +402,8 @@ export type FragmentUncheckedUpdateInput = {
   diff?: Prisma.StringFieldUpdateOperationsInput | string
   branch?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   commitSha?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  pushedBranch?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  pullRequestUrl?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   sandboxUrl?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   assetManifest?: Prisma.NullableJsonNullValueInput | runtime.InputJsonValue
   checksPassed?: Prisma.NullableBoolFieldUpdateOperationsInput | boolean | null
@@ -388,6 +420,8 @@ export type FragmentCreateManyInput = {
   diff?: string
   branch?: string | null
   commitSha?: string | null
+  pushedBranch?: string | null
+  pullRequestUrl?: string | null
   sandboxUrl?: string | null
   assetManifest?: Prisma.NullableJsonNullValueInput | runtime.InputJsonValue
   checksPassed?: boolean | null
@@ -403,6 +437,8 @@ export type FragmentUpdateManyMutationInput = {
   diff?: Prisma.StringFieldUpdateOperationsInput | string
   branch?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   commitSha?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  pushedBranch?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  pullRequestUrl?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   sandboxUrl?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   assetManifest?: Prisma.NullableJsonNullValueInput | runtime.InputJsonValue
   checksPassed?: Prisma.NullableBoolFieldUpdateOperationsInput | boolean | null
@@ -419,6 +455,8 @@ export type FragmentUncheckedUpdateManyInput = {
   diff?: Prisma.StringFieldUpdateOperationsInput | string
   branch?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   commitSha?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  pushedBranch?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  pullRequestUrl?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   sandboxUrl?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   assetManifest?: Prisma.NullableJsonNullValueInput | runtime.InputJsonValue
   checksPassed?: Prisma.NullableBoolFieldUpdateOperationsInput | boolean | null
@@ -440,6 +478,8 @@ export type FragmentCountOrderByAggregateInput = {
   diff?: Prisma.SortOrder
   branch?: Prisma.SortOrder
   commitSha?: Prisma.SortOrder
+  pushedBranch?: Prisma.SortOrder
+  pullRequestUrl?: Prisma.SortOrder
   sandboxUrl?: Prisma.SortOrder
   assetManifest?: Prisma.SortOrder
   checksPassed?: Prisma.SortOrder
@@ -455,6 +495,8 @@ export type FragmentMaxOrderByAggregateInput = {
   diff?: Prisma.SortOrder
   branch?: Prisma.SortOrder
   commitSha?: Prisma.SortOrder
+  pushedBranch?: Prisma.SortOrder
+  pullRequestUrl?: Prisma.SortOrder
   sandboxUrl?: Prisma.SortOrder
   checksPassed?: Prisma.SortOrder
   checksOutput?: Prisma.SortOrder
@@ -469,6 +511,8 @@ export type FragmentMinOrderByAggregateInput = {
   diff?: Prisma.SortOrder
   branch?: Prisma.SortOrder
   commitSha?: Prisma.SortOrder
+  pushedBranch?: Prisma.SortOrder
+  pullRequestUrl?: Prisma.SortOrder
   sandboxUrl?: Prisma.SortOrder
   checksPassed?: Prisma.SortOrder
   checksOutput?: Prisma.SortOrder
@@ -519,6 +563,8 @@ export type FragmentCreateWithoutMessageInput = {
   diff?: string
   branch?: string | null
   commitSha?: string | null
+  pushedBranch?: string | null
+  pullRequestUrl?: string | null
   sandboxUrl?: string | null
   assetManifest?: Prisma.NullableJsonNullValueInput | runtime.InputJsonValue
   checksPassed?: boolean | null
@@ -534,6 +580,8 @@ export type FragmentUncheckedCreateWithoutMessageInput = {
   diff?: string
   branch?: string | null
   commitSha?: string | null
+  pushedBranch?: string | null
+  pullRequestUrl?: string | null
   sandboxUrl?: string | null
   assetManifest?: Prisma.NullableJsonNullValueInput | runtime.InputJsonValue
   checksPassed?: boolean | null
@@ -565,6 +613,8 @@ export type FragmentUpdateWithoutMessageInput = {
   diff?: Prisma.StringFieldUpdateOperationsInput | string
   branch?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   commitSha?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  pushedBranch?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  pullRequestUrl?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   sandboxUrl?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   assetManifest?: Prisma.NullableJsonNullValueInput | runtime.InputJsonValue
   checksPassed?: Prisma.NullableBoolFieldUpdateOperationsInput | boolean | null
@@ -580,6 +630,8 @@ export type FragmentUncheckedUpdateWithoutMessageInput = {
   diff?: Prisma.StringFieldUpdateOperationsInput | string
   branch?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   commitSha?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  pushedBranch?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  pullRequestUrl?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   sandboxUrl?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   assetManifest?: Prisma.NullableJsonNullValueInput | runtime.InputJsonValue
   checksPassed?: Prisma.NullableBoolFieldUpdateOperationsInput | boolean | null
@@ -598,6 +650,8 @@ export type FragmentSelect<ExtArgs extends runtime.Types.Extensions.InternalArgs
   diff?: boolean
   branch?: boolean
   commitSha?: boolean
+  pushedBranch?: boolean
+  pullRequestUrl?: boolean
   sandboxUrl?: boolean
   assetManifest?: boolean
   checksPassed?: boolean
@@ -615,6 +669,8 @@ export type FragmentSelectCreateManyAndReturn<ExtArgs extends runtime.Types.Exte
   diff?: boolean
   branch?: boolean
   commitSha?: boolean
+  pushedBranch?: boolean
+  pullRequestUrl?: boolean
   sandboxUrl?: boolean
   assetManifest?: boolean
   checksPassed?: boolean
@@ -632,6 +688,8 @@ export type FragmentSelectUpdateManyAndReturn<ExtArgs extends runtime.Types.Exte
   diff?: boolean
   branch?: boolean
   commitSha?: boolean
+  pushedBranch?: boolean
+  pullRequestUrl?: boolean
   sandboxUrl?: boolean
   assetManifest?: boolean
   checksPassed?: boolean
@@ -649,6 +707,8 @@ export type FragmentSelectScalar = {
   diff?: boolean
   branch?: boolean
   commitSha?: boolean
+  pushedBranch?: boolean
+  pullRequestUrl?: boolean
   sandboxUrl?: boolean
   assetManifest?: boolean
   checksPassed?: boolean
@@ -657,7 +717,7 @@ export type FragmentSelectScalar = {
   updatedAt?: boolean
 }
 
-export type FragmentOmit<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetOmit<"id" | "messageId" | "title" | "files" | "diff" | "branch" | "commitSha" | "sandboxUrl" | "assetManifest" | "checksPassed" | "checksOutput" | "createdAt" | "updatedAt", ExtArgs["result"]["fragment"]>
+export type FragmentOmit<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetOmit<"id" | "messageId" | "title" | "files" | "diff" | "branch" | "commitSha" | "pushedBranch" | "pullRequestUrl" | "sandboxUrl" | "assetManifest" | "checksPassed" | "checksOutput" | "createdAt" | "updatedAt", ExtArgs["result"]["fragment"]>
 export type FragmentInclude<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = {
   message?: boolean | Prisma.MessageDefaultArgs<ExtArgs>
 }
@@ -681,6 +741,8 @@ export type $FragmentPayload<ExtArgs extends runtime.Types.Extensions.InternalAr
     diff: string
     branch: string | null
     commitSha: string | null
+    pushedBranch: string | null
+    pullRequestUrl: string | null
     sandboxUrl: string | null
     assetManifest: runtime.JsonValue | null
     checksPassed: boolean | null
@@ -1118,6 +1180,8 @@ export interface FragmentFieldRefs {
   readonly diff: Prisma.FieldRef<"Fragment", 'String'>
   readonly branch: Prisma.FieldRef<"Fragment", 'String'>
   readonly commitSha: Prisma.FieldRef<"Fragment", 'String'>
+  readonly pushedBranch: Prisma.FieldRef<"Fragment", 'String'>
+  readonly pullRequestUrl: Prisma.FieldRef<"Fragment", 'String'>
   readonly sandboxUrl: Prisma.FieldRef<"Fragment", 'String'>
   readonly assetManifest: Prisma.FieldRef<"Fragment", 'Json'>
   readonly checksPassed: Prisma.FieldRef<"Fragment", 'Boolean'>

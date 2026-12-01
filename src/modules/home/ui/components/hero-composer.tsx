@@ -61,6 +61,27 @@ export const HeroComposer = () => {
   const [value, setValue] = useState("");
   const [repoUrl, setRepoUrl] = useState("");
 
+  /*
+   * A starter: saved components to build the new site around, arriving from
+   * the gallery as ?starter=id,id. Read once from the address rather than with
+   * useSearchParams, which would need a Suspense boundary on a page that is
+   * prerendered. The server checks every id is the user's own.
+   */
+  const [starterIds, setStarterIds] = useState<string[]>([]);
+  useEffect(() => {
+    const raw = new URLSearchParams(window.location.search).get("starter");
+    const ids = (raw ?? "").split(",").map((s) => s.trim()).filter(Boolean).slice(0, 6);
+    if (ids.length) {
+      setStarterIds(ids);
+      setMode("website");
+    }
+  }, []);
+  const { data: savedComponents } = useQuery({
+    ...trpc.components.list.queryOptions(undefined),
+    enabled: starterIds.length > 0,
+  });
+  const starters = (savedComponents ?? []).filter((c) => starterIds.includes(c.id));
+
   const speech = useSpeechToText({ onChange: setValue });
 
   /*
@@ -209,7 +230,9 @@ export const HeroComposer = () => {
       // No style picker here on purpose - the Taste Engine decides the
       // visual direction itself from the prompt (see computeDesignDirection
       // in src/agent/taste-agent.ts). taste stays undefined so it always does.
-      ...(mode === "website" ? { speed: chosenSpeed, plan } : {}),
+      ...(mode === "website"
+        ? { speed: chosenSpeed, plan, ...(starters.length ? { starterComponentIds: starters.map((c) => c.id) } : {}) }
+        : {}),
     });
   };
 
@@ -299,6 +322,25 @@ export const HeroComposer = () => {
             }
           }}
         />
+
+        {mode === "website" && starters.length > 0 && (
+          <div className="mt-2 flex flex-wrap items-center gap-1.5 px-1 text-xs">
+            <span className="text-muted-foreground">Building around:</span>
+            {starters.map((c) => (
+              <span key={c.id} className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5">
+                {c.name}
+                <button
+                  type="button"
+                  aria-label={`Don't use ${c.name}`}
+                  className="text-muted-foreground hover:text-foreground"
+                  onClick={() => setStarterIds((ids) => ids.filter((id) => id !== c.id))}
+                >
+                  ×
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
 
         {attachments.length > 0 && (
           <ul className="attached">

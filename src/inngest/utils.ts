@@ -1,4 +1,4 @@
-import { AgentResult, Message, TextMessage } from "@inngest/agent-kit";
+import { AgentResult, TextMessage } from "@inngest/agent-kit";
 import { connectSandbox } from "./sandbox";
 
 export async function getSandbox(sandboxId: string) {
@@ -6,7 +6,7 @@ export async function getSandbox(sandboxId: string) {
 }
 
 export function lastAssistantTextMessageContent(result: AgentResult) {
-  const lastAssistantTextMessageIndex = (result.output as any[]).findLastIndex(
+  const lastAssistantTextMessageIndex = result.output.findLastIndex(
     (message) => message.role === "assistant"
   );
 
@@ -21,16 +21,12 @@ export function lastAssistantTextMessageContent(result: AgentResult) {
     : undefined;
 }
 
-export const parseAgentOutput = (value: Message) => {
-  const output = (value as any)[0];
+export const parseAgentOutput = (value: unknown): string => {
+  const output = (Array.isArray(value) ? value[0] : undefined) as { type?: string; content?: unknown } | undefined;
 
-  if (output.type !== "text") {
+  if (output?.type !== "text") {
     return "Fragment";
   }
 
-  if (Array.isArray(output.content)) {
-    return output.content.map((txt: any) => txt).join("");
-  } else {
-    return output.content;
-  }
+  return Array.isArray(output.content) ? output.content.join("") : String(output.content ?? "");
 };

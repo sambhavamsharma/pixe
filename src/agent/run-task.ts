@@ -28,6 +28,7 @@ import {
   runIntegrationChecks,
   sh,
   truncate,
+  sameNamedFiles,
   writeRepoFile,
   type RepoWorkspace,
 } from "@/inngest/repo-workspace";
@@ -55,8 +56,21 @@ import { buildReport } from "@/lib/verification/aggregate";
 import {
   resolveProviderConfig,
 } from "@/lib/providers";
+import { statusOf } from "@/lib/provider-error";
+import { settingsForRun } from "@/lib/run-settings";
+import { createRunHarness } from "@/agent/harness";
+import { shouldSendBack, pendingItems, type ChecklistItem } from "@/agent/checklist";
+import { createAskUserTool, questionsAllowed } from "@/agent/ask-user-tool";
+import { lessonsPromptFor } from "@/lib/lessons";
+import { formatQuestion } from "@/lib/question-format";
+import { repoInstructionsBlock } from "@/lib/repo-instructions";
 
 interface AgentState {
+  /** The planner asked the user something; the run ends here (src/agent/ask-user-tool.ts). */
+  question?: { text: string; options: string[] } | null;
+  /** The change's checklist (src/agent/checklist.ts). */
+  checklist?: ChecklistItem[];
+  checklistNudges?: number;
   findings?: string;
   plan?: string;
   summary: string;
@@ -67,6 +81,8 @@ interface AgentState {
   integrationOutput?: string;
   integrationTries?: number;
   edits: number;
+  /** New paths writeFile refused once because a same-named file exists. */
+  duplicateWarned?: string[];
   /**
    * Git operations the agent performed that changed the repository without
    * changing a file - creating a branch, staging, tagging.
@@ -104,6 +120,72 @@ const EDIT_ATTEMPT_LIMIT = 14;
 /** After this many attempts, accept an agent's raw output for its phase. */
 const PHASE_ATTEMPT_LIMIT = 2;
 
+export type RepoPhase = "explore" | "plan" | "edit" | "integrate";
+
+/** The parts of the network state the router decides on. */
+export type RepoRouterState = Pick<
+  AgentState,
+  | "findings"
+  | "plan"
+  | "summary"
+  | "checksPassed"
+  | "edits"
+  | "repoOps"
+  | "integrationPassed"
+  | "integrationTries"
+  | "exploreTries"
+  | "planTries"
+  | "editTries"
+>;
+
+/**
+ * Which phase runs next, or null when the run is over. Pure, so the bounds
+ * are testable without a model or a repository (run-task.test.ts).
+ *
+ * Every branch that can select a phase is bounded by that phase's attempt
+ * limit. Two used not to be: after the editor's fourteen turns, "checks are
+ * still failing" and "nothing has changed yet" each re-selected it with no
+ * limit at all, so a model that could not get the checks green - or the
+ * "fruity" case described below, a request needing no file edit - held the
+ * loop until AGENT_MAX_ITER, the exact outcome EDIT_ATTEMPT_LIMIT exists to
+ * prevent. Falling out of the router is safe: the run is then reported as
+ * failed checks, or as having changed nothing, never as a success.
+ */
+export function chooseRepoPhase(d: RepoRouterState): RepoPhase | null {
+  // Give up on a phase once it has had its attempts, so a model that
+  // never emits the sentinel tag cannot consume the whole budget.
+  if (!d.findings && (d.exploreTries ?? 0) < PHASE_ATTEMPT_LIMIT) return "explore";
+  if (!d.plan && (d.planTries ?? 0) < PHASE_ATTEMPT_LIMIT) return "plan";
+
+  const nothingDone = (d.edits ?? 0) === 0 && (d.repoOps ?? 0) === 0;
+
+  /*
+   * A summary only counts once the repo's own checks are green and
+   * something was actually changed. Bounded, because an agent that
+   * never prints the tag would otherwise hold the loop until the
+   * ceiling: asked only to "make a new branch named fruity" - which
+   * needs no file edit at all - one spent all forty turns looking for
+   * something to change and finished with nothing to show.
+   */
+  if ((d.editTries ?? 0) < EDIT_ATTEMPT_LIMIT) {
+    if (!d.summary || d.checksPassed === false || nothingDone) return "edit";
+  }
+
+  // Out of edit attempts with nothing to show: checking whether an
+  // unchanged branch merges tells nobody anything.
+  if (nothingDone) return null;
+
+  /*
+   * Finally: is this branch actually mergeable? Bounded, so a model
+   * that cannot resolve a conflict hands back a branch with an honest
+   * report rather than looping until the budget is gone.
+   */
+  if (d.integrationPassed !== true && (d.integrationTries ?? 0) < INTEGRATION_ATTEMPT_LIMIT) {
+    return "integrate";
+  }
+  return null;
+}
+
 /**
  * Record a phase's output. Prefers properly tagged output, but falls back to
  * whatever the model produced once it has had enough attempts — a stuck phase
@@ -121,15 +203,14 @@ const capturePhase = (
 };
 
 // Each turn is one LLM call, so this bounds both run time and spend.
-const AGENT_MAX_ITER = Number(process.env.AGENT_MAX_ITER ?? 20);
+const AGENT_MAX_ITER = Number(process.env.AGENT_MAX_ITER ?? 40);
 
 
-const parseAgentOutput = (value: Message) => {
-  const output = (value as any)[0];
+const parseAgentOutput = (value: unknown): string => {
+  // agent-kit's output is an array of messages; the first is the reply.
+  const output = (Array.isArray(value) ? value[0] : undefined) as { type?: string; content?: unknown } | undefined;
   if (output?.type !== "text") return "Change";
-  return Array.isArray(output.content)
-    ? output.content.map((txt: any) => txt).join("")
-    : output.content;
+  return Array.isArray(output.content) ? output.content.join("") : String(output.content ?? "");
 };
 
 /**
@@ -267,7 +348,7 @@ export async function runAgentTask(input: {
         select: { userId: true },
       });
       const settings = project
-        ? await prisma.settings.findUnique({ where: { userId: project.userId } })
+        ? await settingsForRun(project.userId)
         : null;
       return resolveProviderConfig(settings, process.env);
     };
@@ -279,13 +360,15 @@ export async function runAgentTask(input: {
      * Per-user settings first, then the environment, so a single-user install
      * can set GITHUB_TOKEN once and never open the dialog.
      */
+    const ownerId = (await prisma.project.findUnique({ where: { id: projectId }, select: { userId: true } }))?.userId ?? null;
+
     const githubToken = await (async () => {
       const project = await prisma.project.findUnique({
         where: { id: projectId },
         select: { userId: true },
       });
       const settings = project
-        ? await prisma.settings.findUnique({ where: { userId: project.userId } })
+        ? await settingsForRun(project.userId)
         : null;
       return (
         settings?.githubToken?.trim() ||
@@ -380,8 +463,31 @@ export async function runAgentTask(input: {
      * Passing it to run() instead puts it before them, and the agent reads the
      * conversation as if the newest message were the oldest.
      */
+    /*
+     * A run that stopped to ask the user left its findings behind, so the run
+     * that carries on with the answer does not explore the repository again.
+     * Consumed once.
+     */
+    const paused = await (async () => {
+      const row = await prisma.project.findUnique({ where: { id: projectId }, select: { pausedState: true } });
+      if (!row?.pausedState) return null;
+      await prisma.project.update({ where: { id: projectId }, data: { pausedState: null } }).catch(() => {});
+      try {
+        return JSON.parse(row.pausedState) as { findings?: string };
+      } catch {
+        return null;
+      }
+    })();
+
     const state = createState<AgentState>(
-      { summary: "", edits: 0, repoOps: 0, exploreTries: 0, planTries: 0 },
+      {
+        summary: "",
+        edits: 0,
+        repoOps: 0,
+        exploreTries: 0,
+        planTries: 0,
+        ...(paused?.findings ? { findings: paused.findings } : {}),
+      },
       { messages: conversationMessages(previousMessages, event.data.value) }
     );
 
@@ -519,6 +625,22 @@ export async function runAgentTask(input: {
 
         const result = await withStep(step, "writeFile", async () => {
           const ws = await getWs();
+          /*
+           * A new file named like an existing one is usually the wrong file.
+           * Refused once, with the existing path; asking again with the same
+           * path goes through, so a deliberate second copy is never blocked.
+           */
+          const twins = await sameNamedFiles(ws, filePath).catch(() => []);
+          const warned = network.state.data.duplicateWarned ?? [];
+          if (twins.length && !warned.includes(filePath)) {
+            network.state.data.duplicateWarned = [...warned, filePath];
+            await logActivity(projectId, "edit", "Stopped a duplicate file", `${filePath} - ${twins[0]} already exists`);
+            return (
+              `NOT WRITTEN: ${filePath} does not exist, but ${twins.join(", ")} already ${twins.length > 1 ? "exist" : "exists"}. ` +
+              `If you meant to change that file, readFile it and use editFile on ${twins[0]}. ` +
+              `If you really need a new file at ${filePath}, call writeFile again with the same path.`
+            );
+          }
           try {
             await writeRepoFile(ws, filePath, checked.content);
             await logActivity(projectId, "edit", "Created file", filePath);
@@ -755,6 +877,23 @@ export async function runAgentTask(input: {
 
     // --- Agents -------------------------------------------------------------
 
+    /*
+     * The run's harness (src/agent/harness.ts): traced tools, cut results,
+     * repeat reminders, history fitted to the window - and, re-read on every
+     * turn, the lessons from earlier runs and the repository's own AGENTS.md /
+     * CLAUDE.md / CONTRIBUTING.md (src/lib/repo-instructions.ts).
+     */
+    const lessonsText = ownerId
+      ? await lessonsPromptFor({ userId: ownerId, model: codingModel, repoUrl: repo.repoUrl, projectId })
+      : "";
+    const harness = createRunHarness({
+      projectId,
+      extraSystem: () => [repoInstructionsBlock(workspaceInfo.dir), lessonsText].filter(Boolean).join("\n\n"),
+      // The planner writes the checklist, the editor keeps it.
+      checklist: { keepers: ["plan-agent", "edit-agent"], planners: ["plan-agent"] },
+    });
+    const askUserTools = questionsAllowed() ? [createAskUserTool<AgentState>()] : [];
+
     const exploreAgent = createAgent<AgentState>({
       name: "explore-agent",
       description: "Understands the repository before anything is changed",
@@ -783,7 +922,11 @@ export async function runAgentTask(input: {
       // but the conversation already contains explore-phase tool calls and the
       // model will try to reuse them; without these it requests a tool that
       // does not exist and the provider rejects the whole turn.
-      tools: [listFilesTool, searchRepoTool, readFilesTool],
+      // Read-only tools to check a detail, and askUser for a decision only the
+      // user can make. A call to a tool this step does not offer is dropped
+      // with a note by the throttle (src/lib/tool-json.ts), so it no longer
+      // needs to carry the explorer's tools just in case.
+      tools: [searchRepoTool, readFilesTool, ...askUserTools],
       lifecycle: {
         onResponse: async ({ result, network }) => {
           const text = lastAssistantTextMessageContent(result);
@@ -870,6 +1013,8 @@ export async function runAgentTask(input: {
 
     let turn = 0;
 
+    for (const a of [exploreAgent, planAgent, editAgent, integrationAgent]) harness.harnessAgent(a);
+
     const network = createNetwork<AgentState>({
       name: "repo-agent-network",
       agents: [exploreAgent, planAgent, editAgent, integrationAgent],
@@ -886,6 +1031,16 @@ export async function runAgentTask(input: {
 
         const d = network.state.data;
 
+        // The planner asked the user something: nothing more to do until they answer.
+        if (d.question) return;
+
+        // The editor says it is done, with checklist items still open: back
+        // to it with them named, at most twice (src/agent/checklist.ts).
+        if (d.summary && d.checksPassed !== false && shouldSendBack(d)) {
+          d.summary = "";
+          await logActivity(projectId, "edit", "Checklist items still open", pendingItems(d.checklist).map((i) => i.task).join(", "));
+        }
+
         // Announce a phase the first time the router selects it.
         const announce = async (phase: string, label: string) => {
           if (announced.has(phase)) return;
@@ -893,47 +1048,22 @@ export async function runAgentTask(input: {
           await logActivity(projectId, phase, label);
         };
 
-        // Give up on a phase once it has had its attempts, so a model that
-        // never emits the sentinel tag cannot consume the whole budget.
-        if (!d.findings && (d.exploreTries ?? 0) < PHASE_ATTEMPT_LIMIT) {
-          await announce("explore", "Exploring the codebase");
-          return exploreAgent;
+        switch (chooseRepoPhase(d)) {
+          case "explore":
+            await announce("explore", "Exploring the codebase");
+            return exploreAgent;
+          case "plan":
+            await announce("plan", "Planning the change");
+            return planAgent;
+          case "edit":
+            await announce("edit", "Making the changes");
+            return editAgent;
+          case "integrate":
+            await announce("integrate", "Checking the branch is mergeable");
+            return integrationAgent;
+          default:
+            return;
         }
-        if (!d.plan && (d.planTries ?? 0) < PHASE_ATTEMPT_LIMIT) {
-          await announce("plan", "Planning the change");
-          return planAgent;
-        }
-
-        /*
-         * A summary only counts once the repo's own checks are green and
-         * something was actually changed. Bounded, because an agent that
-         * never prints the tag would otherwise hold the loop until the
-         * ceiling: asked only to "make a new branch named fruity" - which
-         * needs no file edit at all - one spent all forty turns looking for
-         * something to change and finished with nothing to show.
-         */
-        if (!d.summary && (d.editTries ?? 0) < EDIT_ATTEMPT_LIMIT) {
-          await announce("edit", "Making the changes");
-          return editAgent;
-        }
-        if (d.checksPassed === false) return editAgent;
-        // Something must have happened - a file edit, or a git operation.
-        if ((d.edits ?? 0) === 0 && (d.repoOps ?? 0) === 0) return editAgent;
-
-        /*
-         * Finally: is this branch actually mergeable? Bounded, so a model
-         * that cannot resolve a conflict hands back a branch with an honest
-         * report rather than looping until the budget is gone.
-         */
-        if (
-          d.integrationPassed !== true &&
-          (d.integrationTries ?? 0) < INTEGRATION_ATTEMPT_LIMIT
-        ) {
-          await announce("integrate", "Checking the branch is mergeable");
-          return integrationAgent;
-        }
-
-        return;
       },
     });
 
@@ -950,7 +1080,8 @@ export async function runAgentTask(input: {
       result = await network.run(CONVERSATION_INPUT, { state });
     } catch (e) {
       const raw = (e as Error)?.message ?? String(e);
-      const status = /status code:\s*(\d+)/.exec(raw)?.[1];
+      // A field on the error, not a pattern in its text - see provider-error.ts.
+      const status = statusOf(e);
       const explain =
         status === "402"
           ? "Your model provider rejected the request: out of credits (402). Top up the provider, or switch to a local Ollama model in Settings, which is free."
@@ -996,6 +1127,23 @@ export async function runAgentTask(input: {
         })
       );
       return { ok: false, reason: "cancelled" };
+    }
+
+    /*
+     * The planner stopped to ask. The question is the reply and nothing is
+     * committed; the findings are kept for the run that gets the answer.
+     */
+    const asked = result?.state.data.question;
+    if (asked) {
+      await logActivity(projectId, "done", "Waiting for your answer");
+      const findings = result?.state.data.findings;
+      await prisma.project
+        .update({ where: { id: projectId }, data: { pausedState: findings ? JSON.stringify({ findings }) : null } })
+        .catch(() => {});
+      await prisma.message.create({
+        data: { projectId, role: "ASSISTANT", type: "QUESTION", content: formatQuestion(asked.text, asked.options) },
+      });
+      return { ok: true, reason: "question" };
     }
 
     // --- Collect the change -------------------------------------------------
@@ -1154,7 +1302,7 @@ export async function runAgentTask(input: {
       }
 
       const ws = await getWs();
-      const title = parseAgentOutput(titleOutput as any);
+      const title = parseAgentOutput(titleOutput);
       const body = (summary || "").replace(/<\/?task_summary>/g, "").trim();
       const res = await commitAll(ws, `${title}
 
@@ -1272,16 +1420,19 @@ ${body}`.trim());
       return prisma.message.create({
         data: {
           projectId,
-          content: parseAgentOutput(responseOutput as any) + handoff,
+          content: parseAgentOutput(responseOutput) + handoff,
           role: "ASSISTANT",
           type: "RESULT",
           fragment: {
             create: {
-              title: parseAgentOutput(titleOutput as any),
+              title: parseAgentOutput(titleOutput),
               files: change.files,
               diff: change.diff,
               branch: change.branch,
               commitSha: commit.sha,
+              // What actually reached the remote - the head a pull request
+              // would be opened from. Null when nothing was pushed.
+              pushedBranch: commit.pushedBranches[0] ?? null,
               checksPassed: checksPassed ?? null,
               checksOutput: truncate(
                 [checksOutput, integration.report].filter(Boolean).join(

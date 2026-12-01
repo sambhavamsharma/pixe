@@ -171,10 +171,10 @@ export function runtime() {
     node: process.version,
     // `next start` runs with NODE_ENV=production; `next dev` without it.
     production: process.env.NODE_ENV === "production",
-    auth: process.env.NEXT_PUBLIC_PIXE_AUTH === "local" ? "local" : "clerk",
+    auth: process.env.NEXT_PUBLIC_PIXE_AUTH === "clerk" ? "clerk" : "local",
     workerMode: process.env.PIXE_WORKER === "external" ? "external" : "inline",
     uptimeSeconds: Math.round(process.uptime()),
     rssBytes: mem.rss,
-    sandbox: process.env.SANDBOX_PROVIDER ?? "e2b",
+    sandbox: process.env.SANDBOX_PROVIDER ?? "local",
   };
 }

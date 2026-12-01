@@ -1,4 +1,3 @@
-import { isVisionCapableModel, primaryModel } from "@/lib/model";
 import type { ResolvedProviderConfig } from "@/lib/providers";
 import type { ClicheFlag } from "@/lib/taste/types";
 
@@ -46,16 +45,6 @@ const MAX_TOKENS = Number(process.env.VISION_MAX_TOKENS ?? 3072);
 /** One retry. A fast null is usually a free-tier rate limit, which passes. */
 const ATTEMPTS = 2;
 const RETRY_DELAY_MS = 3_000;
-
-/** Which model id to point the critique at - an explicit override, else auto-detect. */
-export function resolveVisionModel(config: ResolvedProviderConfig): string | null {
-  // Settings may hold a fallback list; a screenshot review goes to one model.
-  for (const setting of [config.visionModel, config.codingModel, config.reasoningModel]) {
-    const id = setting ? primaryModel(setting) : "";
-    if (id && isVisionCapableModel(id)) return id;
-  }
-  return null;
-}
 
 const SYSTEM_PROMPT = `You are a design critic reviewing a screenshot of a generated website against its design brief. Respond with ONLY a JSON object, no markdown fences, no commentary:
 

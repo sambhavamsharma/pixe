@@ -11,10 +11,34 @@ import prisma from "./db";
  * a module-level "current project" would report one run's retries against the
  * other.
  */
-const store = new AsyncLocalStorage<{ projectId: string; runId?: string | null }>();
+/**
+ * A provider for this run only, which the user chose for one message - the
+ * local-model fallback offered when every cloud key is unusable
+ * (src/lib/local-fallback.ts). Never set by anything but that explicit choice,
+ * and never written to Settings.
+ */
+export interface ProviderOverride {
+  provider: "ollama";
+  model: string;
+}
 
-export function withRunContext<T>(projectId: string, fn: () => Promise<T>, runId?: string | null) {
-  return store.run({ projectId, runId }, fn);
+const store = new AsyncLocalStorage<{
+  projectId: string;
+  runId?: string | null;
+  providerOverride?: ProviderOverride;
+}>();
+
+export function withRunContext<T>(
+  projectId: string,
+  fn: () => Promise<T>,
+  runId?: string | null,
+  providerOverride?: ProviderOverride,
+) {
+  return store.run({ projectId, runId, providerOverride }, fn);
+}
+
+export function currentProviderOverride(): ProviderOverride | undefined {
+  return store.getStore()?.providerOverride;
 }
 
 export function currentProjectId(): string | undefined {

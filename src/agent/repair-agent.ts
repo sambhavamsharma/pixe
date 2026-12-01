@@ -4,6 +4,7 @@ import type { AgentRepairResult } from "@/lib/repair/engine";
 
 import { runAgentToCompletion } from "./agent-loop";
 import { createWebsiteTools, type WebsiteToolState } from "./website-tools";
+import { statusOf } from "@/lib/provider-error";
 
 /**
  * The repair agent: a narrow coding agent that is handed findings with their
@@ -46,8 +47,10 @@ Common causes:
 
 type RepairState = WebsiteToolState;
 
-const explainProviderError = (raw: string) => {
-  const status = /status code:\s*(\d+)/.exec(raw)?.[1];
+const explainProviderError = (error: unknown) => {
+  const raw = (error as Error)?.message ?? String(error);
+  // A field on the error, not a pattern in its text - see provider-error.ts.
+  const status = statusOf(error);
   if (status === "402") return "The model provider is out of credits (402).";
   if (status === "401" || status === "403") return `The model provider rejected the API key (${status}).`;
   if (status === "429") return "The model provider rate-limited the repair (429).";
@@ -88,7 +91,7 @@ export function makeAgentRepairer(args: {
       });
       return {};
     } catch (e) {
-      return { error: explainProviderError((e as Error)?.message ?? String(e)) };
+      return { error: explainProviderError(e) };
     }
   };
 }

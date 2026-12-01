@@ -2,7 +2,7 @@
 
 // Live preview of a generated site (website mode). Repository mode shows a
 // diff instead - see change-view.tsx.
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -39,6 +39,7 @@ import type { GateState } from "@/lib/export-gate";
 import { cn } from "@/lib/utils";
 import { gateSummary, PublishMenu } from "./publish-menu";
 import { usePreviewEditor } from "./preview-editor";
+import { ShareMenu } from "@/modules/share/ui/share-menu";
 
 interface Props {
   projectId: string;
@@ -55,6 +56,41 @@ interface Props {
    * from the run in progress so the preview is live while files are written.
    */
   sandboxUrl: string | null;
+  /**
+   * The project's preview server is being started. A project opened after a
+   * while has no server running, and a cold start compiles the whole site -
+   * measured at 65 s for one app. The frame used to point at the dead address
+   * all that time and show plain white, which reads as "this project has no
+   * preview", so people left before it arrived.
+   */
+  starting?: boolean;
+  /** Why there is nothing to show, once starting has finished without a server. */
+  unavailable?: string | null;
+}
+
+/**
+ * The home page screenshot from the latest verification, if one was taken -
+ * shown while the live preview starts, so the site appears at once.
+ */
+function lastScreenshot(report: { checks?: { id: string; evidence?: { kind: string; text: string }[] }[] } | null | undefined): string | null {
+  const check = report?.checks?.find((c) => c.id === "screenshot:/");
+  return check?.evidence?.find((e) => e.kind === "screenshot")?.text ?? null;
+}
+
+/** Seconds since `since`, ticking once a second while `active`. */
+function useElapsed(active: boolean): number {
+  const [startedAt, setStartedAt] = useState<number | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!active) {
+      setStartedAt(null);
+      return;
+    }
+    setStartedAt(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [active]);
+  return startedAt ? Math.max(0, Math.round((now - startedAt) / 1000)) : 0;
 }
 
 /**
@@ -72,7 +108,7 @@ const DEVICES = [
 
 type DeviceId = (typeof DEVICES)[number]["id"];
 
-export function PreviewView({ projectId, sandboxUrl, canDownload, routes }: Props) {
+export function PreviewView({ projectId, sandboxUrl, canDownload, routes, starting = false, unavailable = null }: Props) {
   const [copied, setCopied] = useState(false);
   const [fragmentKey, setFragmentKey] = useState(0);
   const [device, setDevice] = useState<DeviceId>("desktop");
@@ -93,6 +129,8 @@ export function PreviewView({ projectId, sandboxUrl, canDownload, routes }: Prop
     refetchInterval: (query) => (query.state.data?.active ? 3000 : 20_000),
   });
   const checking = Boolean(quality?.gate.checking);
+  const snapshot = lastScreenshot(quality?.report);
+  const elapsed = useElapsed(starting);
   const lockedReason = checking ? "Checks are still running - this unlocks when they finish" : undefined;
 
   const reload = useCallback(() => setFragmentKey((prev) => prev + 1), []);
@@ -260,6 +298,8 @@ export function PreviewView({ projectId, sandboxUrl, canDownload, routes }: Prop
 
         <PublishMenu projectId={projectId} disabled={!canDownload || checking} disabledReason={lockedReason} />
 
+        <ShareMenu projectId={projectId} />
+
         <Hint text="Open in a new tab" side="bottom" align="start">
           <Button
             size="sm"
@@ -287,21 +327,84 @@ export function PreviewView({ projectId, sandboxUrl, canDownload, routes }: Prop
         )}
       >
         {editor.overlay}
-        <iframe
-          ref={frame}
-          onLoad={editor.onFrameLoad}
-          key={fragmentKey}
-          className={cn(
-            "h-full border-0 bg-white",
-            active.width === null
-              ? "w-full"
-              : "w-full rounded-lg shadow-lg ring-1 ring-border",
-          )}
-          style={active.width === null ? undefined : { maxWidth: active.width }}
-          sandbox="allow-forms allow-scripts allow-same-origin"
-          title={`Project preview (${active.label.toLowerCase()})`}
-          src={previewSrc}
+        {starting || unavailable ? (
+          <PreviewPlaceholder
+            snapshotUrl={snapshot ? `/api/quality/${snapshot}` : null}
+            starting={starting}
+            elapsed={elapsed}
+            unavailable={unavailable}
+          />
+        ) : (
+          <iframe
+            ref={frame}
+            onLoad={editor.onFrameLoad}
+            key={fragmentKey}
+            className={cn(
+              "h-full border-0 bg-white",
+              active.width === null
+                ? "w-full"
+                : "w-full rounded-lg shadow-lg ring-1 ring-border",
+            )}
+            style={active.width === null ? undefined : { maxWidth: active.width }}
+            sandbox="allow-forms allow-scripts allow-same-origin"
+            title={`Project preview (${active.label.toLowerCase()})`}
+            src={previewSrc}
+          />
+        )}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * What the preview shows while it cannot show the site itself.
+ *
+ * The last verified screenshot when there is one, so the site appears at once
+ * and the wait reads as loading rather than as nothing; the elapsed time is
+ * the real time since the start began, not an animation standing in for it.
+ */
+function PreviewPlaceholder({
+  snapshotUrl,
+  starting,
+  elapsed,
+  unavailable,
+}: {
+  snapshotUrl: string | null;
+  starting: boolean;
+  elapsed: number;
+  unavailable: string | null;
+}) {
+  return (
+    <div className="relative flex h-full w-full items-center justify-center overflow-hidden bg-muted/40">
+      {snapshotUrl && (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          src={snapshotUrl}
+          alt="The site as it looked at its last check"
+          className="absolute inset-0 h-full w-full object-cover object-top opacity-40 blur-[1px]"
         />
+      )}
+      <div className="relative mx-4 max-w-sm rounded-lg border bg-background/95 px-4 py-3 text-center shadow-sm backdrop-blur">
+        {starting ? (
+          <>
+            <div className="flex items-center justify-center gap-2 text-sm font-medium">
+              <Loader2Icon className="size-4 animate-spin" />
+              Starting the preview
+              <span className="tabular-nums text-muted-foreground">{elapsed}s</span>
+            </div>
+            <p className="mt-1 text-xs text-muted-foreground">
+              {elapsed < 20
+                ? "This project's server was stopped, so it is compiling again."
+                : "A first start compiles the whole site and can take a minute or more."}
+              {snapshotUrl ? " Behind this is how it looked at its last check." : ""}
+            </p>
+          </>
+        ) : (
+          <>
+            <p className="text-sm font-medium">No preview right now</p>
+            <p className="mt-1 text-xs text-muted-foreground">{unavailable}</p>
+          </>
+        )}
       </div>
     </div>
   );

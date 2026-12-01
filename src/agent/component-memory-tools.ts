@@ -6,6 +6,7 @@ import {
   markComponentUsed,
   searchComponents,
 } from "@/lib/component-memory";
+import prisma from "@/lib/db";
 import { toolParams } from "@/lib/tool-schema";
 
 /**
@@ -49,11 +50,81 @@ function section(inventory: string): string {
   ].join("\n");
 }
 
-export async function getComponentMemory(userId: string | null): Promise<ComponentMemory> {
+/** Total source pasted for starter components, so a starter cannot crowd out the brief. */
+const STARTER_BUDGET_CHARS = 12_000;
+
+/**
+ * The components a site was started from, with their source, for its first
+ * build.
+ *
+ * Pasted in rather than left to findSavedComponent: the user chose these
+ * exact components, and a small model given a tool it may or may not call
+ * might build something else entirely. Bounded; a component past the budget
+ * is named instead, and the tool fetches it by that name.
+ */
+export async function starterSection(userId: string, ids: string[]): Promise<string> {
+  if (!ids.length) return "";
+  const rows = await prisma.savedComponent.findMany({
+    // userId again here, not only at creation: the ids are stored on the
+    // project, and this is where their source is read.
+    where: { id: { in: ids }, userId },
+    select: { id: true, name: true, kind: true, summary: true, source: true, deps: true },
+  });
+  if (!rows.length) return "";
+
+  // In the order the user chose them.
+  rows.sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id));
+
+  const parts: string[] = [
+    "",
+    "## Start from these components",
+    "",
+    "The user started this site from components they saved and pinned. Build",
+    "the site AROUND them: use each one in a fitting place, keep how it works,",
+    "and adapt its copy, colours and spacing to this project. Do not replace",
+    "one with a component of your own.",
+  ];
+  let used = 0;
+  const deferred: string[] = [];
+  for (const row of rows) {
+    const deps = JSON.parse(row.deps || "[]") as string[];
+    const block = [
+      "",
+      `### ${row.name} (${row.kind})`,
+      row.summary,
+      deps.length ? `Imports: ${deps.join(", ")}.` : "",
+      "```tsx",
+      row.source.slice(0, MAX_SOURCE_CHARS),
+      "```",
+    ]
+      .filter(Boolean)
+      .join("\n");
+    if (used + block.length > STARTER_BUDGET_CHARS) {
+      deferred.push(row.name);
+      continue;
+    }
+    parts.push(block);
+    used += block.length;
+    await markComponentUsed(row.id);
+  }
+  if (deferred.length) {
+    parts.push(
+      "",
+      `Also use: ${deferred.join(", ")} - fetch each with findSavedComponent using its name.`,
+    );
+  }
+  return parts.join("\n");
+}
+
+export async function getComponentMemory(
+  userId: string | null,
+  starterIds: string[] = [],
+): Promise<ComponentMemory> {
   if (!userId) return { tools: [], prompt: "" };
 
+  const starters = await starterSection(userId, starterIds).catch(() => "");
   const inventory = await componentMemorySummary(userId).catch(() => "");
-  if (!inventory) return { tools: [], prompt: "" };
+  if (!inventory) return { tools: [], prompt: starters };
 
   const findSavedComponent = createTool({
     name: "findSavedComponent",
@@ -88,5 +159,5 @@ export async function getComponentMemory(userId: string | null): Promise<Compone
     },
   });
 
-  return { tools: [findSavedComponent], prompt: section(inventory) };
+  return { tools: [findSavedComponent], prompt: starters + section(inventory) };
 }

@@ -9,6 +9,7 @@ import {
   localImportSpecifiers,
 } from "@/lib/file-content";
 import { recordLiveFile } from "@/lib/run-context";
+import { syntaxErrors } from "@/lib/syntax-check";
 import { toolParams } from "@/lib/tool-schema";
 
 /**
@@ -128,93 +129,143 @@ export function createWebsiteTools<S extends WebsiteToolState>(deps: WebsiteTool
     },
   });
 
-  // ONE file per call, enforced by the schema.
-  //
-  // This tool used to take an array of files. Models batched a whole app into
-  // a single call, and a tool-call argument containing several pages of JSX —
-  // with backticks, quotes and newlines — regularly came back as malformed
-  // JSON, which killed the run ("Failed to parse JSON with backticks").
-  // Repo mode never hit this because its edits are small. One file per call
-  // keeps each payload small enough to survive serialisation.
+  /*
+   * Several files per call, with a check on each as it is written.
+   *
+   * This took one file per call for a long time: models batched a whole app
+   * into a single argument, and several pages of JSX in one JSON string came
+   * back malformed often enough to kill the run ("Failed to parse JSON with
+   * backticks"). Two things have changed since. The throttle now repairs
+   * malformed arguments, and a call cut off mid-way is dropped with a note
+   * asking for smaller pieces instead of ending the run (src/lib/tool-json.ts).
+   * And the free tier allows 50 requests a day: a ten-page site written one
+   * file per request spent ten or more of them on writing alone.
+   *
+   * So a call takes a few files - a page and the components it imports go
+   * together, which also means the missing-import check below sees them all
+   * at once instead of warning about a sibling the next call was about to
+   * write. Each file is syntax-checked as it is written (src/lib/syntax-check.ts),
+   * so a stray brace is reported with its line now rather than by verifyApp
+   * minutes later. A file that fails a check is not written; the others are.
+   */
+  const MAX_FILES_PER_CALL = 6;
+  type Written = { path: string; content: string; repairedStyles: boolean };
+
   const createOrUpdateFilesTool = createTool({
     name: "createOrUpdateFiles",
     description:
-      "Create or update ONE file in the sandbox. Call it once per file — never try to send several files in a single call.",
+      `Create or update files in the sandbox: { "files": [{ "path": "app/page.tsx", "content": "..." }] }. ` +
+      `Send up to ${MAX_FILES_PER_CALL} files per call - a page together with the components it imports. ` +
+      "Keep one call under about 600 lines in total; a long file goes in a call of its own.",
     parameters: toolParams({
-      path: z.string().describe('Relative path, e.g. "app/page.tsx"'),
-      content: z.string().describe("The complete contents of that one file"),
+      files: z
+        .array(
+          z.object({
+            path: z.string().describe('Relative path, e.g. "app/page.tsx"'),
+            content: z.string().describe("The complete contents of the file"),
+          }),
+        )
+        .describe(`1 to ${MAX_FILES_PER_CALL} files`),
     }),
-    handler: async ({ path: filePath, content }, { step, network }: Tool.Options<S>) => {
-      // Reject content that cannot compile before it reaches disk, and hand
-      // the model a corrective message instead of a broken file.
-      const checked = checkFileContent(filePath, content);
-      if (checked.error) return checked.error;
+    handler: async (args, { step, network }: Tool.Options<S>) => {
+      // The old single-file shape still arrives from conversations that began
+      // before this changed; accept it rather than fail the call.
+      const legacy = args as unknown as { path?: string; content?: string };
+      const files: { path: string; content: string }[] = Array.isArray(args.files)
+        ? args.files
+        : legacy.path && typeof legacy.content === "string"
+          ? [{ path: legacy.path, content: legacy.content }]
+          : [];
+      if (!files.length) {
+        return 'Error: no files given. Call createOrUpdateFiles({ "files": [{ "path": "app/page.tsx", "content": "..." }] }).';
+      }
 
-      // Restores the stylesheet import if the root layout lost it. Without
-      // it every Tailwind class is inert and the site renders as raw HTML,
-      // while still compiling and returning 200.
-      const styled = ensureLayoutStyles(filePath, checked.content);
-
-      const result = await withStep<
-        | { path: string; content: string; missing: { specifier: string; suggestedPath: string }[]; repairedStyles: boolean }
-        | string
-      >(step, "createOrUpdateFiles", async () => {
-        try {
-          const sandbox = await getSandbox(sandboxId);
-          await sandbox.files.write(filePath, styled.content);
-          deps.onWrite?.(filePath, styled.content);
-          await logActivity("code", "Wrote file", filePath);
-          // Surfaces it in the Files tab straight away, rather than at the
-          // end of the run when the fragment is finally created.
-          await recordLiveFile(projectId, filePath, styled.content);
-          const missing = await missingLocalImports(sandbox, filePath, styled.content);
-          return { path: filePath, content: styled.content, missing, repairedStyles: styled.repaired };
-        } catch (e) {
-          return "Error: " + e;
+      const lines: string[] = [];
+      const accepted: { path: string; content: string; repaired: boolean }[] = [];
+      for (const f of files.slice(0, MAX_FILES_PER_CALL)) {
+        // Reject content that cannot compile before it reaches disk, and hand
+        // the model a corrective message instead of a broken file.
+        const checked = checkFileContent(f.path, f.content);
+        if (checked.error) {
+          lines.push(`NOT WRITTEN ${f.path}: ${checked.error.replace(/^ERROR:\s*/, "")}`);
+          continue;
         }
-      });
-
-      if (result && typeof result === "object") {
-        if (network) {
-          network.state.data.files = {
-            ...(network.state.data.files || {}),
-            [result.path]: result.content,
-          };
+        const syntax = syntaxErrors(f.path, checked.content);
+        if (syntax.length) {
+          lines.push(`NOT WRITTEN ${f.path}: it does not parse - ${syntax.join("; ")}. Fix those lines and send the whole file again.`);
+          continue;
         }
-
-        if (result.repairedStyles) {
-          await logActivity("code", "Restored the stylesheet import", result.path);
-        }
-
-        if (result.missing.length) {
-          await logActivity(
-            "code",
-            "Missing imports",
-            `${result.path} needs ${result.missing.map((m) => m.specifier).join(", ")}`,
-          );
-          return (
-            `OK: wrote ${result.path}, but it imports ` +
-            result.missing
-              .map((m) => `"${m.specifier}" (create it at "${m.suggestedPath}", not somewhere else)`)
-              .join(", ") +
-            ` — and ${result.missing.length === 1 ? "that file does" : "those files do"}` +
-            ` not exist. Create ${result.missing.length === 1 ? "it" : "each of them"}` +
-            ` now with createOrUpdateFiles at the exact path given, or rewrite ${result.path} with the` +
-            ` markup inline. The page cannot render until then, so do this` +
-            ` before calling verifyApp.`
-          );
-        }
-
-        return (
-          `OK: wrote ${result.path}` +
-          (result.repairedStyles
-            ? `. Note: it was missing \`import "./globals.css"\`, which has ` +
-              `been added - without it no Tailwind class does anything. Keep ` +
-              `that import in every version of this file.`
-            : "")
+        // Restores the stylesheet import if the root layout lost it. Without
+        // it every Tailwind class is inert and the site renders as raw HTML,
+        // while still compiling and returning 200.
+        const styled = ensureLayoutStyles(f.path, checked.content);
+        accepted.push({ path: f.path, content: styled.content, repaired: styled.repaired });
+      }
+      if (files.length > MAX_FILES_PER_CALL) {
+        lines.push(
+          `NOT WRITTEN: ${files.slice(MAX_FILES_PER_CALL).map((f) => f.path).join(", ")} - at most ${MAX_FILES_PER_CALL} files per call. Send them in the next call.`,
         );
       }
-      return typeof result === "string" ? result : "Error: write failed";
+
+      const result = await withStep<{ written: Written[]; missing: { file: string; specifier: string; suggestedPath: string }[] } | string>(
+        step,
+        "createOrUpdateFiles",
+        async () => {
+          try {
+            const sandbox = await getSandbox(sandboxId);
+            const written: Written[] = [];
+            for (const f of accepted) {
+              await sandbox.files.write(f.path, f.content);
+              deps.onWrite?.(f.path, f.content);
+              await logActivity("code", "Wrote file", f.path);
+              // Surfaces it in the Files tab straight away, rather than at the
+              // end of the run when the fragment is finally created.
+              await recordLiveFile(projectId, f.path, f.content);
+              written.push({ path: f.path, content: f.content, repairedStyles: f.repaired });
+            }
+            // After every file is on disk, so siblings in this call resolve.
+            const missing: { file: string; specifier: string; suggestedPath: string }[] = [];
+            for (const w of written) {
+              for (const m of await missingLocalImports(sandbox, w.path, w.content)) missing.push({ file: w.path, ...m });
+            }
+            return { written, missing };
+          } catch (e) {
+            return "Error: " + e;
+          }
+        },
+      );
+
+      if (typeof result === "string") return [result, ...lines].join("\n");
+
+      if (network && result.written.length) {
+        network.state.data.files = {
+          ...(network.state.data.files || {}),
+          ...Object.fromEntries(result.written.map((w) => [w.path, w.content])),
+        };
+      }
+      lines.unshift(...result.written.map((w) => `OK: wrote ${w.path}`));
+      for (const w of result.written) {
+        if (w.repairedStyles) {
+          await logActivity("code", "Restored the stylesheet import", w.path);
+          lines.push(
+            `Note: ${w.path} was missing \`import "./globals.css"\`, which has been added - without it no Tailwind class does anything. Keep that import in every version of this file.`,
+          );
+        }
+      }
+      if (result.missing.length) {
+        await logActivity(
+          "code",
+          "Missing imports",
+          result.missing.map((m) => `${m.file} needs ${m.specifier}`).join("; "),
+        );
+        lines.push(
+          "These imports point at files that do not exist: " +
+            result.missing.map((m) => `"${m.specifier}" in ${m.file} (create it at "${m.suggestedPath}", not somewhere else)`).join(", ") +
+            ". Create them now with createOrUpdateFiles at the exact paths given, or put the markup inline. " +
+            "The page cannot render until then, so do this before calling verifyApp.",
+        );
+      }
+      return lines.join("\n");
     },
   });
 

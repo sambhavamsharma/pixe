@@ -1,12 +1,27 @@
 "use client";
 
 import { useState } from "react";
-import { CheckCircle2Icon, CopyIcon, GitBranchIcon, XCircleIcon } from "lucide-react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { CheckCircle2Icon, CopyIcon, ExternalLinkIcon, GitBranchIcon, GitPullRequestIcon, XCircleIcon } from "lucide-react";
+import { toast } from "sonner";
 
 import { Fragment } from "@/generated/client";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Hint } from "@/components/ui/hint";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
+import { Textarea } from "@/components/ui/textarea";
+import { useTRPC } from "@/trpc/client";
 import { cn } from "@/lib/utils";
 
 interface Props {
@@ -31,9 +46,51 @@ const lineClass = (line: string) => {
   return "text-muted-foreground";
 };
 
+/** A pull request description from what the change itself recorded. */
+function defaultBody(data: Fragment): string {
+  const files = Object.keys((data.files ?? {}) as Record<string, string>);
+  const checks =
+    data.checksPassed === true
+      ? "The repository's own checks passed."
+      : data.checksPassed === false
+        ? "**The repository's own checks did not pass** - see the check output before merging."
+        : "The repository's checks were not run.";
+  const fileList = files.slice(0, 40).map((f) => "- `" + f + "`");
+  return [
+    data.title,
+    "",
+    checks,
+    "",
+    ...(files.length ? [`Files changed (${files.length}):`, ...fileList, ""] : []),
+    "_Opened from Pixe._",
+  ].join("\n");
+}
+
 export function ChangeView({ data }: Props) {
   const [copied, setCopied] = useState(false);
   const [showChecks, setShowChecks] = useState(false);
+  const [prOpen, setPrOpen] = useState(false);
+  const [prTitle, setPrTitle] = useState(data.title);
+  const [prBody, setPrBody] = useState(() => defaultBody(data));
+  // A change whose checks failed goes up as a draft unless the user says otherwise.
+  const [prDraft, setPrDraft] = useState(data.checksPassed !== true);
+  const [prUrl, setPrUrl] = useState<string | null>(data.pullRequestUrl);
+
+  const trpc = useTRPC();
+  const queryClient = useQueryClient();
+  const openPr = useMutation(
+    trpc.projects.openPullRequest.mutationOptions({
+      onSuccess: (result) => {
+        setPrUrl(result.url);
+        setPrOpen(false);
+        toast.success(result.existing ? "That branch already had an open pull request." : "Pull request opened.", {
+          action: { label: "Open", onClick: () => window.open(result.url, "_blank") },
+        });
+        void queryClient.invalidateQueries();
+      },
+      onError: (e) => toast.error(e.message),
+    }),
+  );
 
   const diff = data.diff ?? "";
   const lines = diff ? diff.split("\n") : [];
@@ -69,6 +126,17 @@ export function ChangeView({ data }: Props) {
         )}
 
         <div className="ml-auto flex items-center gap-x-2">
+          {prUrl ? (
+            <Button size="sm" variant="outline" asChild>
+              <a href={prUrl} target="_blank" rel="noreferrer">
+                <GitPullRequestIcon className="size-4" /> Pull request <ExternalLinkIcon className="size-3" />
+              </a>
+            </Button>
+          ) : data.pushedBranch ? (
+            <Button size="sm" onClick={() => setPrOpen(true)}>
+              <GitPullRequestIcon className="size-4" /> Open pull request
+            </Button>
+          ) : null}
           {data.checksOutput && (
             <Button
               size="sm"
@@ -113,6 +181,45 @@ export function ChangeView({ data }: Props) {
           </div>
         )}
       </div>
+
+      <Dialog open={prOpen} onOpenChange={setPrOpen}>
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Open a pull request</DialogTitle>
+            <DialogDescription>
+              From <code>{data.pushedBranch}</code>. GitHub will notify the repository&apos;s watchers, and its CI may run.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3">
+            <div className="space-y-1">
+              <Label htmlFor="pr-title" className="text-xs">Title</Label>
+              <Input id="pr-title" value={prTitle} maxLength={250} onChange={(e) => setPrTitle(e.target.value)} />
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="pr-body" className="text-xs">Description</Label>
+              <Textarea id="pr-body" value={prBody} rows={8} className="font-mono text-xs" onChange={(e) => setPrBody(e.target.value)} />
+            </div>
+            <label className="flex items-center justify-between gap-3 text-xs">
+              <span>
+                Open as a draft
+                {data.checksPassed !== true && (
+                  <span className="block text-muted-foreground">Suggested: the checks did not pass.</span>
+                )}
+              </span>
+              <Switch checked={prDraft} onCheckedChange={setPrDraft} aria-label="Open as a draft" />
+            </label>
+          </div>
+          <DialogFooter>
+            <Button variant="ghost" onClick={() => setPrOpen(false)}>Cancel</Button>
+            <Button
+              disabled={openPr.isPending || !prTitle.trim()}
+              onClick={() => openPr.mutate({ fragmentId: data.id, title: prTitle, body: prBody, draft: prDraft })}
+            >
+              {openPr.isPending ? "Opening…" : prDraft ? "Open draft" : "Open pull request"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

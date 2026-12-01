@@ -2,10 +2,13 @@ import { Fragment } from "@/generated/client";
 import { cn } from "@/lib/utils";
 
 // SQLite stores these as plain strings (no native enums):
-//   role: "USER" | "ASSISTANT"    type: "RESULT" | "ERROR" | "CANCELLED"
+//   role: "USER" | "ASSISTANT"    type: "RESULT" | "PARTIAL" | "ERROR" | "CANCELLED" | "QUESTION"
 import { format } from "date-fns";
-import { ChevronRightIcon, Code2Icon, Loader2Icon, PlayIcon, Undo2Icon } from "lucide-react";
+import { ChevronRightIcon, Code2Icon, Loader2Icon, MessageCircleQuestionIcon, PlayIcon, Undo2Icon } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { parseQuestion } from "@/lib/question-format";
+import { hasRichContent, RichReply } from "./rich-reply";
+import { ReadAloudButton } from "./voice";
 
 interface UserMessageProps {
     content: string;
@@ -77,7 +80,42 @@ interface AssistantMessageProps {
     /** Present when this reply's change can be undone. */
     onUndo?: () => void;
     isUndoing?: boolean;
+    /** Only the newest unanswered question offers its options. */
+    onAnswer?: (answer: string) => void;
+    isAnswering?: boolean;
+    projectId?: string;
 }
+
+/*
+ * A run that stopped to ask (src/agent/ask-user-tool.ts). The suggested
+ * answers are buttons that send themselves as the next message; any typed
+ * reply works the same way, which the hint says.
+ */
+const QuestionBody = ({ content, onAnswer, isAnswering }: { content: string; onAnswer?: (a: string) => void; isAnswering?: boolean }) => {
+    const { question, options } = parseQuestion(content);
+    return (
+        <div className="flex flex-col gap-3 rounded-xl border bg-muted/40 p-4">
+            <div className="flex items-start gap-2">
+                <MessageCircleQuestionIcon className="mt-1.5 size-4 shrink-0 text-muted-foreground" />
+                <span>{question}</span>
+            </div>
+            {onAnswer && options.length > 0 && (
+                <div className="flex flex-wrap gap-2">
+                    {options.map((o) => (
+                        <Button key={o} type="button" size="sm" variant="outline" disabled={isAnswering} onClick={() => onAnswer(o)}>
+                            {o}
+                        </Button>
+                    ))}
+                </div>
+            )}
+            {onAnswer && (
+                <span className="text-xs text-muted-foreground">
+                    {options.length ? "Pick one, or type your own answer below." : "Type your answer below to carry on."}
+                </span>
+            )}
+        </div>
+    );
+};
 
 const AssistantMessage = ({
     content,
@@ -90,6 +128,9 @@ const AssistantMessage = ({
     isResuming,
     onUndo,
     isUndoing,
+    onAnswer,
+    isAnswering,
+    projectId,
 }: AssistantMessageProps) => {
     const stopped = type === "CANCELLED";
     // Ran out of turns with a working site: shown like a result, with Continue.
@@ -108,7 +149,13 @@ const AssistantMessage = ({
               * what made every reply read like a notification.
               */}
             <div className="flex flex-col gap-y-4 text-[15px] leading-7 whitespace-pre-wrap wrap-break-words">
-                <span>{content}</span>
+                {type === "QUESTION" ? (
+                    <QuestionBody content={content} onAnswer={onAnswer} isAnswering={isAnswering} />
+                ) : projectId && hasRichContent(content) ? (
+                    <RichReply content={content} projectId={projectId} />
+                ) : (
+                    <span>{content}</span>
+                )}
                 {fragment && (type === "RESULT" || partial) && (
                     <div className="flex flex-wrap items-center gap-2">
                         <FragmentCard
@@ -152,9 +199,10 @@ const AssistantMessage = ({
                     </div>
                 )}
             </div>
-            <span className="mt-2 text-xs text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100">
-                {format(createdAt, "HH:mm 'on' MMM dd, yyyy")}
-            </span>
+            <div className="mt-2 flex items-center gap-2 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+                <span className="text-xs text-muted-foreground">{format(createdAt, "HH:mm 'on' MMM dd, yyyy")}</span>
+                {type !== "ERROR" && <ReadAloudButton text={content} />}
+            </div>
         </div>
     )
 }
@@ -171,6 +219,9 @@ interface MessageCardProps {
     isResuming?: boolean;
     onUndo?: () => void;
     isUndoing?: boolean;
+    onAnswer?: (answer: string) => void;
+    isAnswering?: boolean;
+    projectId?: string;
 }
 
 export const MessageCard = ({
@@ -185,6 +236,9 @@ export const MessageCard = ({
     isResuming,
     onUndo,
     isUndoing,
+    onAnswer,
+    isAnswering,
+    projectId,
 }: MessageCardProps) => {
     if (role === "ASSISTANT") {
         return (
@@ -199,6 +253,9 @@ export const MessageCard = ({
                 isResuming={isResuming}
                 onUndo={onUndo}
                 isUndoing={isUndoing}
+                onAnswer={onAnswer}
+                isAnswering={isAnswering}
+                projectId={projectId}
             />
         )
     }

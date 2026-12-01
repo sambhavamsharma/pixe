@@ -6,6 +6,7 @@ import { UserButton } from "@clerk/nextjs";
 
 import { useCurrentTheme } from "@/hooks/use-current-theme";
 import { LOCAL_AUTH } from "@/lib/auth-client";
+import { ProfileMenu } from "@/modules/profiles/ui/profile-menu";
 
 interface Props {
     showName?: boolean;
@@ -32,17 +33,9 @@ export const UserControl = ({ showName }: Props) => {
         setMounted(true);
     }, []);
 
-    // Local single-user mode has no account to manage (src/lib/auth.ts).
-    if (LOCAL_AUTH) {
-        return (
-            <span
-                title="Local mode - no sign-in; only this computer can open Pixe"
-                className="inline-flex h-8 shrink-0 items-center rounded-md border px-2 text-[11px] text-muted-foreground"
-            >
-                Local
-            </span>
-        );
-    }
+    // Local mode: profiles instead of a Clerk account (src/lib/local-profiles.ts).
+    // It used to be a grey "Local" badge - no picture, no sign out, no switching.
+    if (LOCAL_AUTH) return <ProfileMenu showName={showName} />;
 
     if (!mounted) {
         return (

@@ -69,6 +69,9 @@ const isImage = (file: File) => file.type.startsWith("image/");
 /** Formats that need extracting on the server rather than reading here. */
 const DOCUMENT_EXTENSIONS = ["pdf", "docx"];
 
+/** Tables the chat's data analyst can run code over (src/lib/data-files.ts). */
+const isDataFile = (file: File) => ["csv", "tsv", "json", "xlsx"].includes(extensionOf(file.name));
+
 const isDocument = (file: File) =>
   file.type === "application/pdf" ||
   DOCUMENT_EXTENSIONS.includes(extensionOf(file.name));
@@ -190,8 +193,14 @@ export function useAttachments(options?: {
    * and large files fall back to being inlined.
    */
   projectId?: string;
+  /**
+   * Chat keeps data files (csv, tsv, json, xlsx) whole on the server for the
+   * data analyst, instead of pasting them into the prompt.
+   */
+  dataAsDocuments?: boolean;
 }): UseAttachments {
   const projectId = options?.projectId;
+  const dataAsDocuments = Boolean(options?.dataAsDocuments && projectId);
 
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [busy, setBusy] = useState(false);
@@ -218,7 +227,7 @@ export function useAttachments(options?: {
      * server; a text file only goes that way when it is too big to paste.
      */
     const documents = rest.filter(
-      (f) => isDocument(f) || f.size > INLINE_LIMIT,
+      (f) => isDocument(f) || f.size > INLINE_LIMIT || (dataAsDocuments && isDataFile(f)) || extensionOf(f.name) === "xlsx",
     );
     const texts = rest.filter(
       (f) => !documents.includes(f) && isTextFile(f),

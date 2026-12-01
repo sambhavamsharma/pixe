@@ -1,5 +1,12 @@
 import { createAgent, createState, type Message } from "@inngest/agent-kit";
-import { makeModel } from "@/lib/model";
+import { makeModel, makeModelFactory } from "@/lib/model";
+import { appendTrace } from "@/lib/call-trace";
+import { resolveIntent, INTENT_LABEL, type ChatIntent, type ResolvedIntent } from "@/lib/chat-intent";
+import { listDataFiles } from "@/lib/data-files";
+import { currentRunId, noteActivity } from "@/lib/run-context";
+import { runDataAnalysis } from "./chat/data-analyst";
+import { runDocsWriter } from "./chat/docs-writer";
+import { runResearch } from "./chat/research";
 
 import prisma from "@/lib/db";
 import { CHAT_PROMPT, DOCUMENT_PROMPT } from "@/prompt-chat";
@@ -15,6 +22,8 @@ import {
 import {
   resolveProviderConfig,
 } from "@/lib/providers";
+import { statusOf } from "@/lib/provider-error";
+import { settingsForRun } from "@/lib/run-settings";
 
 const parseOutput = (output: Message[]): string => {
   const parts: string[] = [];
@@ -43,15 +52,23 @@ const parseOutput = (output: Message[]): string => {
 const HISTORY_CHAR_BUDGET = 48_000;
 
 /**
- * CHAT mode: an ordinary conversation.
+ * CHAT mode: a conversation, and the teams behind it.
  *
- * No sandbox, no tools, no multi-agent network — just the model with the
- * conversation so far. That keeps replies quick, which is what makes chat feel
- * like chat rather than like waiting on a build.
+ * Most messages are answered by one model call with the conversation so far -
+ * quick, which is what makes chat feel like chat. Three kinds of message get a
+ * team instead (src/agent/chat/), chosen by the composer's picker or, on
+ * "auto", by rules in code (src/lib/chat-intent.ts) - never by a model:
+ *
+ *   research  query planner -> keyless search -> reader -> writer -> claim check
+ *   data      analyst writing and running code in a sandbox -> clean re-run check
+ *   docs      outline -> passages -> writer -> claim check against the uploads
+ *
+ * Every team's answer says what was checked and how.
  */
 export async function runChatTask(input: {
   projectId: string;
   value: string;
+  intent?: ChatIntent;
 }) {
   const { projectId } = input;
 
@@ -60,9 +77,10 @@ export async function runChatTask(input: {
     select: { userId: true },
   });
   const settings = project
-    ? await prisma.settings.findUnique({ where: { userId: project.userId } })
+    ? await settingsForRun(project.userId)
     : null;
   const config = resolveProviderConfig(settings, process.env);
+  const localOnly = Boolean((settings as { localOnly?: boolean } | null)?.localOnly);
 
   /*
    * The conversation so far, newest first so the budget drops the oldest.
@@ -113,7 +131,7 @@ export async function runChatTask(input: {
    */
   const documents = await prisma.document.findMany({
     where: { projectId },
-    select: { name: true, chunks: true },
+    select: { name: true, chunks: true, kind: true, createdAt: true },
     orderBy: { createdAt: "asc" },
   });
 
@@ -133,6 +151,57 @@ export async function runChatTask(input: {
    * message that matches nothing still gets a spread of the document rather
    * than an empty context. An attached document is never left unused.
    */
+  /*
+   * Which team answers. A data file that arrived with this message (uploaded
+   * after the last reply) is a strong signal; otherwise words decide, or the
+   * person's own choice in the composer.
+   */
+  const lastReplyAt = recent.find((m) => m.role === "ASSISTANT")?.createdAt ?? new Date(0);
+  const textDocs = documents.filter((d) => d.kind !== "data");
+  const intent: ResolvedIntent = resolveIntent(input.intent, input.value, {
+    dataFiles: listDataFiles(projectId).length,
+    documents: textDocs.length,
+    freshData: documents.some((d) => d.kind === "data" && d.createdAt > lastReplyAt),
+  });
+  appendTrace(projectId, currentRunId(), {
+    kind: "note",
+    agent: "router",
+    label: `gate: router chose ${intent}`,
+    detail: input.intent && input.intent !== "auto" ? "picked in the composer" : "decided by the auto rules",
+  });
+
+  if (intent !== "chat") {
+    await noteActivity("setup", `${INTENT_LABEL[intent]} team`, input.intent && input.intent !== "auto" ? "as chosen" : "chosen automatically");
+    const conversation = history
+      .slice(-6)
+      .map((m) => {
+        const content = (m as { content?: unknown }).content;
+        return `${m.role === "assistant" ? "Assistant" : "User"}: ${typeof content === "string" ? content.slice(0, 600) : ""}`;
+      })
+      .join("\n");
+    const toolModel = makeModelFactory(config)(config.codingModel, 0.1);
+    const writerModel = makeModelFactory(config, { thinking: false })(config.reasoningModel, 0.3, 4096);
+    try {
+      const out =
+        intent === "data"
+          ? await runDataAnalysis({ projectId, question: input.value, conversation, model: toolModel })
+          : intent === "research"
+            ? await runResearch({ question: input.value, conversation, model: writerModel, localOnly })
+            : await runDocsWriter({
+                projectId,
+                request: input.value,
+                conversation,
+                documents: parsed.filter((d) => textDocs.some((t) => t.name === d.name)),
+                model: writerModel,
+              });
+      await prisma.message.create({ data: { projectId, content: out.reply, role: "ASSISTANT", type: "RESULT" } });
+      await noteActivity("done", out.ok ? "Answered" : "Could not finish");
+      return { ok: true, chars: out.reply.length, intent };
+    } catch (e) {
+      return await saveProviderError(projectId, e);
+    }
+  }
+
   const passages = selectPassages(parsed, input.value);
 
   const context = passages.length
@@ -176,8 +245,16 @@ export async function runChatTask(input: {
 
     return { ok: true, chars: reply.length };
   } catch (e) {
+    return await saveProviderError(projectId, e);
+  }
+}
+
+/** One readable message for a provider failure, with its status for key failover. */
+async function saveProviderError(projectId: string, e: unknown) {
+  {
     const raw = (e as Error)?.message ?? String(e);
-    const status = /status code:\s*(\d+)/.exec(raw)?.[1];
+    // A field on the error, not a pattern in its text - see provider-error.ts.
+    const status = statusOf(e);
     const explain =
       status === "402"
         ? "Your model provider is out of credits (402). Top it up, or switch to a local Ollama model in Settings."

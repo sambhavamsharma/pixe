@@ -12,6 +12,23 @@
 
 const cooldowns = new Map<string, number>();
 
+/*
+ * Told about every cooldown that starts or ends, so a server-only module can
+ * share them with other processes (src/lib/key-cooldowns.ts).
+ *
+ * A hook rather than a direct write: providers.ts imports this file and is
+ * bundled into the Settings page in the browser, so it cannot reach Prisma.
+ * Builds run in a separate worker process, and without sharing, the Settings
+ * page - served by the web server - showed every key as available while the
+ * worker was skipping the spent ones.
+ */
+type CooldownListener = (key: string, until: number | null, status?: string) => void;
+let cooldownListener: CooldownListener | null = null;
+
+export function setCooldownListener(listener: CooldownListener | null): void {
+  cooldownListener = listener;
+}
+
 /** How long to rest a key after each kind of rejection. */
 const COOLDOWN_MS: Record<string, number> = {
   // Rate limited: usually a short window, sometimes a daily cap.
@@ -64,12 +81,17 @@ export function pickKey(keys: string[]): string | null {
 /** Rest a key after the provider rejected it. */
 export function markKeyFailed(key: string, status?: string): void {
   const ms = (status && COOLDOWN_MS[status]) || DEFAULT_COOLDOWN_MS;
-  cooldowns.set(key, Date.now() + ms);
+  const until = Date.now() + ms;
+  cooldowns.set(key, until);
+  cooldownListener?.(key, until, status);
 }
 
 /** Clear a key's cooldown, e.g. after it succeeds again. */
 export function markKeyOk(key: string): void {
   cooldowns.delete(key);
+  // Always, not only when this process knew of a cooldown: another process
+  // may have recorded one, and a key that just worked is not resting.
+  cooldownListener?.(key, null);
 }
 
 export interface PoolStatus {

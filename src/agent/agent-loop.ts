@@ -1,6 +1,9 @@
 import { createNetwork, createState, type Agent, type StateData } from "@inngest/agent-kit";
 
 import { lastAssistantTextMessageContent } from "@/inngest/utils";
+import { currentProjectId } from "@/lib/run-context";
+
+import { createRunHarness } from "./harness";
 
 /**
  * Run one agent until it is done, with its tool results in its history.
@@ -26,6 +29,11 @@ export async function runAgentToCompletion<T extends StateData>(
 ): Promise<{ turns: number; finished: boolean; state: T }> {
   let turns = 0;
   let finished = false;
+  // The same harness as the build networks - traced tools, cut results,
+  // repeat reminders, history fitted to the window - when the call belongs
+  // to a project (the repair and visual refinement agents always do).
+  const projectId = currentProjectId();
+  if (projectId) createRunHarness({ projectId }).harnessAgent(agent);
   const network = createNetwork<T>({
     name: opts.name ?? `${agent.name}-loop`,
     agents: [agent],

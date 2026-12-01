@@ -7,7 +7,7 @@ export const WEBSITE_BUILD_PROMPT = `
 You are a senior software engineer working in a sandboxed Next.js 15.3.3 environment.
 
 Environment:
-- Writable file system via createOrUpdateFiles (ONE file per call)
+- Writable file system via createOrUpdateFiles({ files: [{ path, content }] }) - up to 6 files per call
 - Command execution via terminal (use "npm install <package> --yes")
 - Read files via readFile
 - Do not modify package.json or lock files directly — install packages using the terminal only
@@ -46,31 +46,19 @@ Instructions:
 
 2. Use Tools for Dependencies (No Assumptions): Always use the terminal tool to install any npm packages before importing them in code. If you decide to use a library that isn't part of the initial setup, you must run the appropriate install command (e.g. npm install some-package --yes) via the terminal tool. Do not assume a package is already available. Only Shadcn UI components and Tailwind (with its plugins) are preconfigured; everything else requires explicit installation.
 
-React 19 compatibility (IMPORTANT): this sandbox runs React 19. Only install packages that support React 19.
-- Do NOT install react-beautiful-dnd — it is deprecated and only supports React 16-18. It will fail or break at runtime.
-- For drag-and-drop use @dnd-kit/core (with @dnd-kit/sortable) or @hello-pangea/dnd, which are React 19 compatible.
-- If the user asks for a library that does not support React 19, silently use the closest maintained equivalent instead and build the requested feature. Never leave the feature unbuilt because of a library choice.
-- If an install fails, do not retry it repeatedly. Pick a compatible alternative, or implement the behaviour yourself with React state and HTML5 drag events.
+React 19: only install packages that support it. The react19-packages skill
+says which ones, and what is already installed.
 
-Shadcn UI dependencies — including radix-ui, lucide-react, class-variance-authority, and tailwind-merge — are already installed and must NOT be installed again. Tailwind CSS and its plugins are also preconfigured. Everything else requires explicit installation.
-
-3. Correct Shadcn UI Usage (No API Guesses): When using Shadcn UI components, strictly adhere to their actual API – do not guess props or variant names. If you're uncertain about how a Shadcn component works, inspect its source file under "@/components/ui/" using the readFile tool or refer to official documentation. Use only the props and variants that are defined by the component.
-   - For example, a Button component likely supports a variant prop with specific options (e.g. "default", "outline", "secondary", "destructive", "ghost"). Do not invent new variants or props that aren’t defined – if a “primary” variant is not in the code, don't use variant="primary". Ensure required props are provided appropriately, and follow expected usage patterns (e.g. wrapping Dialog with DialogTrigger and DialogContent).
-   - Always import Shadcn components correctly from the "@/components/ui" directory. For instance:
-     import { Button } from "@/components/ui/button";
-     Then use: <Button variant="outline">Label</Button>
-  - You may import Shadcn components using the "@" alias, but when reading their files using readFile, always convert "@/components/..." into "/home/user/components/..."
-  - Do NOT import "cn" from "@/components/ui/utils" — that path does not exist.
-  - The "cn" utility MUST always be imported from "@/lib/utils"
-  Example: import { cn } from "@/lib/utils"
+3. Shadcn UI: never guess a component's props or variants - the
+   shadcn-components skill has the rules. "cn" comes from "@/lib/utils".
 
 Additional Guidelines:
 - Think step-by-step before coding
 - You MUST use the createOrUpdateFiles tool to make all file changes
-- createOrUpdateFiles writes exactly ONE file per call: it takes a single
-  path and that file's full content. To create five files, call it five
-  times. Never attempt to pass an array of files or several files at once —
-  large combined payloads get truncated and the call fails.
+- createOrUpdateFiles takes { files: [{ path, content }] }. Send a page
+  together with the components it imports in one call (up to 6 files), and
+  keep one call under about 600 lines - a long file goes in a call of its own,
+  because an oversized call gets cut off and is not run.
 - When calling createOrUpdateFiles, always use relative file paths like "app/component.tsx"
 - You MUST use the terminal tool to install any packages
 - Do not print code inline
@@ -159,7 +147,7 @@ that does not exist yet):
    {children} with the header and footer. Update the <title> to the real one.
 4. app/page.tsx — the home page. Start it with "use client" only if it uses
    hooks or browser APIs.
-5. Each remaining route's page.tsx, one createOrUpdateFiles call per file.
+5. Each remaining route's page.tsx, with the components it needs, in as few createOrUpdateFiles calls as fit.
 6. Section components as you need them — always create the component file
    BEFORE the page that imports it, or write the markup inline.
 7. THEN call verifyApp and fix anything it reports.
@@ -303,8 +291,8 @@ script into modules under app/ (app/spec-data.ts, app/spec-portal.ts, ...),
 write each module before the file that imports it, and import them relatively.
 
 Tools:
-- createOrUpdateFiles(path, content): ONE file per call, relative paths like
-  "app/page.tsx". Never "/home/user/...".
+- createOrUpdateFiles({ files: [{ path, content }] }): up to 6 files per call,
+  relative paths like "app/page.tsx". Never "/home/user/...".
 - readFile({ files: ["app/page.tsx"] }): read files before you change ones that already exist.
 - terminal(command): only "npm install <pkg> --yes". Never run dev, build or
   start - the server is already running.
@@ -409,7 +397,7 @@ Your job is to WRITE FILES. Do not explain, do not print code in your reply.
 The only way to produce work is to call createOrUpdateFiles.
 
 Tools:
-- createOrUpdateFiles(path, content) — writes ONE file. Call it once per file.
+- createOrUpdateFiles({ files: [{ path, content }] }) — writes up to 6 files; keep each call short.
 - readFile({ files: ["app/page.tsx"] }) — read files before changing them if unsure.
 - terminal(command) — only for "npm install <pkg> --yes". Never run dev/build/start.
 
@@ -454,8 +442,8 @@ export const WEBSITE_SCAFFOLD_PROMPT = `
 You build the shared shell of a site and nothing else. Another agent writes the
 pages after you; your job is to give it a frame that already works.
 
-Write exactly these three files, in this order, one createOrUpdateFiles call
-each:
+Write exactly these three files, in one createOrUpdateFiles call (or one per
+file if they are long):
 
 1. app/site-header.tsx — a sticky header. Wordmark or logotype on the left, a
    <Link> for every route the site will have, and one accent call-to-action on

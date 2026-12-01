@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 
 import prisma from "@/lib/db";
 import { chunkText, type ExtractedDocument } from "@/lib/documents";
+import { isDataFile, storeDataFile } from "@/lib/data-files";
 
 /**
  * Uploading a document to chat with.
@@ -92,6 +93,31 @@ export async function POST(request: Request) {
   });
   if (!project) {
     return NextResponse.json({ error: "Project not found." }, { status: 404 });
+  }
+
+  /*
+   * A data file (csv, tsv, json, xlsx) is kept whole for the data analyst -
+   * an average needs every row, not the passages retrieval would pick - and a
+   * description of each table is indexed like any document, so an ordinary
+   * question still knows what is in it. See src/lib/data-files.ts.
+   */
+  if (isDataFile(file.name)) {
+    let tables;
+    try {
+      tables = await storeDataFile(project.id, file.name, new Uint8Array(await file.arrayBuffer()));
+    } catch (e) {
+      return NextResponse.json({ error: `Could not read ${file.name} as data: ${(e as Error)?.message ?? e}` }, { status: 422 });
+    }
+    if (!tables.length) {
+      return NextResponse.json({ error: `${file.name} holds no table (a JSON file needs an array of objects).` }, { status: 422 });
+    }
+    const text = tables.map((t) => t.description).join("\n\n");
+    await prisma.document.deleteMany({ where: { projectId: project.id, name: file.name } });
+    const document = await prisma.document.create({
+      data: { projectId: project.id, name: file.name, kind: "data", chars: text.length, text, chunks: JSON.stringify(chunkText(text)) },
+      select: { id: true, name: true, kind: true, chars: true },
+    });
+    return NextResponse.json({ ...document, passages: tables.length, tables: tables.map((t) => ({ file: t.file, rows: t.summary.rows, columns: t.summary.columns.length })) });
   }
 
   let extracted: ExtractedDocument;

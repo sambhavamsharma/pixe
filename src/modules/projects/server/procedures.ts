@@ -16,6 +16,8 @@ import { generateSlug } from "random-word-slugs"
 import { z } from "zod"
 import { MAX_PROMPT_CHARS } from "@/lib/limits";
 import { deriveAppSpec, finalizeEditedSpec, staticSpec } from "@/lib/app-spec/derive";
+import { openPullRequest, PullRequestError } from "@/lib/github-pr";
+import { offerFor } from "@/lib/local-fallback";
 
 /**
  * Taste Engine input, as chosen by the user (style pickers, sliders, free
@@ -560,6 +562,8 @@ export const projectsRouter = createTRPCRouter({
                 taste: tasteInputSchema.optional(),
                 /** Website mode: "fast" halves the model calls - see Project.speed. */
                 speed: z.enum(["polished", "fast"]).optional(),
+                /** Website mode: saved components to build the site around (a starter). */
+                starterComponentIds: z.array(z.string().min(1).max(64)).max(6).optional(),
                 /**
                  * Website mode: what the user agreed to in "Here's what I'll
                  * build". An app spec they confirmed (possibly edited), or
@@ -605,6 +609,23 @@ export const projectsRouter = createTRPCRouter({
                 }
             }
 
+            /*
+             * Starter components must be the user's own. Ids arrive from the
+             * browser, and the build pastes their source into its prompt - an
+             * id of someone else's component would be a way to read it.
+             */
+            let starterComponentIds: string | null = null;
+            if (input.mode === "website" && input.starterComponentIds?.length) {
+                const owned = await prisma.savedComponent.findMany({
+                    where: { id: { in: input.starterComponentIds }, userId: ctx.auth.userId },
+                    select: { id: true },
+                });
+                if (owned.length !== new Set(input.starterComponentIds).size) {
+                    throw new TRPCError({ code: "BAD_REQUEST", message: "Some of those components are not in your gallery any more." });
+                }
+                starterComponentIds = JSON.stringify(owned.map((c) => c.id));
+            }
+
             const createdProject = await prisma.project.create({
                 data: {
                     userId: ctx.auth.userId,
@@ -612,6 +633,7 @@ export const projectsRouter = createTRPCRouter({
                     mode: input.mode,
                     speed: input.mode === "website" ? input.speed ?? "polished" : "polished",
                     appSpec,
+                    starterComponentIds,
                     repoUrl: input.mode === "repo" ? input.repoUrl?.trim() : null,
                     baseBranch: input.baseBranch?.trim() || "main",
                     tasteInput:
@@ -695,6 +717,152 @@ export const projectsRouter = createTRPCRouter({
             });
 
             return { ok: true };
+        }),
+
+    /**
+     * Whether to offer running the failed message on a local model - see
+     * src/lib/local-fallback.ts. Only after a run that ended in an error;
+     * nothing is offered otherwise.
+     */
+    localFallback: protectedProcedure
+        .input(z.object({ projectId: z.string().min(1) }))
+        .query(async ({ input, ctx }) => {
+            const project = await prisma.project.findFirst({
+                where: { id: input.projectId, userId: ctx.auth.userId },
+                select: { id: true, mode: true },
+            });
+            if (!project) throw new TRPCError({ code: "NOT_FOUND", message: "Project not found" });
+
+            const last = await prisma.message.findFirst({
+                where: { projectId: project.id, role: "ASSISTANT" },
+                orderBy: { createdAt: "desc" },
+                select: { type: true },
+            });
+            if (last?.type !== "ERROR") return null;
+
+            const settings = await prisma.settings.findUnique({ where: { userId: ctx.auth.userId } });
+            return offerFor(settings, project.mode);
+        }),
+
+    /**
+     * Run the latest message once on the local model the user just accepted.
+     *
+     * The model is checked again here rather than taken from the browser: the
+     * offer is what was verified to work, and nothing else may be run under
+     * it. Settings are not changed - the next message uses them as before.
+     */
+    runLocally: protectedProcedure
+        .input(z.object({ projectId: z.string().min(1), model: z.string().min(1).max(200) }))
+        .mutation(async ({ input, ctx }) => {
+            const project = await prisma.project.findFirst({
+                where: { id: input.projectId, userId: ctx.auth.userId },
+                select: { id: true, mode: true },
+            });
+            if (!project) throw new TRPCError({ code: "NOT_FOUND", message: "Project not found" });
+
+            const activity = await projectActivity(project.id);
+            if (activity.busy && !activity.claimable) {
+                throw new TRPCError({ code: "CONFLICT", message: "This project is already running." });
+            }
+
+            const settings = await prisma.settings.findUnique({ where: { userId: ctx.auth.userId } });
+            const offer = await offerFor(settings, project.mode);
+            if (!offer.available || offer.model !== input.model) {
+                throw new TRPCError({
+                    code: "PRECONDITION_FAILED",
+                    message: offer.reason ?? "That local model is no longer available - reopen the project to check again.",
+                });
+            }
+
+            const lastUser = await prisma.message.findFirst({
+                where: { projectId: project.id, role: "USER" },
+                orderBy: { createdAt: "desc" },
+            });
+            if (!lastUser) throw new TRPCError({ code: "BAD_REQUEST", message: "There is no message to run." });
+
+            // The key error is answered by this run; left in place it would
+            // sit above the new result as if that had failed too.
+            const lastError = await prisma.message.findFirst({
+                where: { projectId: project.id, role: "ASSISTANT", type: "ERROR" },
+                orderBy: { createdAt: "desc" },
+                select: { id: true, createdAt: true },
+            });
+            if (lastError && lastError.createdAt > lastUser.createdAt) {
+                await prisma.message.delete({ where: { id: lastError.id } });
+            }
+
+            await takeProjectFor(
+                project.id,
+                "project-task",
+                { value: lastUser.content, providerOverride: { provider: "ollama", model: offer.model } },
+                "This project is already running.",
+            ).catch((e) => {
+                throw new TRPCError({ code: e instanceof JobError ? e.code : "INTERNAL_SERVER_ERROR", message: (e as Error).message });
+            });
+            return { ok: true, model: offer.model };
+        }),
+
+    /**
+     * Open a pull request from the branch a repo run pushed.
+     *
+     * Only on request, never as part of a run: a pull request notifies the
+     * repository's collaborators and can start their CI. The token is read
+     * here and never leaves the server, and only ever goes to GitHub itself
+     * (src/lib/github-hosts.ts).
+     */
+    openPullRequest: protectedProcedure
+        .input(z.object({
+            fragmentId: z.string().min(1),
+            title: z.string().trim().min(1).max(250),
+            body: z.string().max(60_000),
+            draft: z.boolean(),
+        }))
+        .mutation(async ({ input, ctx }) => {
+            const fragment = await prisma.fragment.findFirst({
+                where: { id: input.fragmentId, message: { project: { userId: ctx.auth.userId } } },
+                select: {
+                    id: true,
+                    pushedBranch: true,
+                    pullRequestUrl: true,
+                    message: { select: { project: { select: { id: true, mode: true, repoUrl: true, baseBranch: true } } } },
+                },
+            });
+            const project = fragment?.message.project;
+            if (!fragment || !project || project.mode !== "repo") {
+                throw new TRPCError({ code: "NOT_FOUND", message: "Change not found" });
+            }
+            if (fragment.pullRequestUrl) return { url: fragment.pullRequestUrl, existing: true };
+            if (!fragment.pushedBranch || !project.repoUrl) {
+                throw new TRPCError({ code: "PRECONDITION_FAILED", message: "This change was not pushed, so there is no branch to open a pull request from." });
+            }
+
+            const settings = await prisma.settings.findUnique({ where: { userId: ctx.auth.userId }, select: { githubToken: true } });
+            const token = settings?.githubToken?.trim() || process.env.GITHUB_TOKEN?.trim();
+            if (!token) {
+                throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Add a GitHub token in Settings first." });
+            }
+
+            try {
+                const pr = await openPullRequest({
+                    repoUrl: project.repoUrl,
+                    token,
+                    head: fragment.pushedBranch,
+                    base: project.baseBranch,
+                    title: input.title,
+                    body: input.body,
+                    draft: input.draft,
+                });
+                await prisma.fragment.update({ where: { id: fragment.id }, data: { pullRequestUrl: pr.url } });
+                await prisma.activityEvent
+                    .create({ data: { projectId: project.id, phase: "done", label: pr.existing ? "Found the open pull request" : "Opened a pull request", detail: pr.url } })
+                    .catch(() => {});
+                return { url: pr.url, existing: pr.existing };
+            } catch (e) {
+                throw new TRPCError({
+                    code: e instanceof PullRequestError ? "BAD_REQUEST" : "INTERNAL_SERVER_ERROR",
+                    message: (e as Error).message,
+                });
+            }
         }),
 
     getTaste: protectedProcedure

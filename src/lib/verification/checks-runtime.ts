@@ -59,7 +59,7 @@ export async function statusOf(target: VerifyTarget, route: string): Promise<num
 export async function responseOf(target: VerifyTarget, route: string): Promise<{ status: number | null; location: string | null }> {
   const r = await runCommand(
     target.sandbox,
-    `curl -s -o /dev/null -m 120 -w "%{http_code} %{redirect_url}" http://localhost:${target.sandbox.internalPort}${route}; true`,
+    `curl -s -o /dev/null -m 120 -w "%{http_code} %{redirect_url}" http://127.0.0.1:${target.sandbox.internalPort}${route}; true`,
   );
   // curl never started: that says nothing about the server, so the check errors.
   if (didNotRun(r)) throw new Error(r.spawnError ?? `the request could not be made (exit ${r.exitCode})`);

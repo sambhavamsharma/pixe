@@ -1,9 +1,10 @@
 "use client";
 
 import { useState } from "react";
+import { useRouter } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { PinIcon, PinOffIcon, Trash2Icon } from "lucide-react";
+import { PinIcon, PinOffIcon, SparklesIcon, Trash2Icon } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -43,6 +44,9 @@ export function ComponentGallery() {
   // Every kind present, taken from the unfiltered list so the filter row does
   // not vanish the moment a filter is applied.
   const { data: all } = useQuery(trpc.components.list.queryOptions(undefined));
+  const router = useRouter();
+  // A starter is what the user pinned: the components they have said are good.
+  const pinned = (all ?? []).filter((c) => c.pinned).slice(0, 6);
   const kinds = [...new Set((all ?? []).map((c) => c.kind))].sort();
 
   const invalidate = () =>
@@ -89,6 +93,24 @@ export function ComponentGallery() {
 
   return (
     <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted/30 p-3">
+        <div className="min-w-0">
+          <p className="text-sm font-medium">Start a site from your pinned components</p>
+          <p className="text-xs text-muted-foreground">
+            {pinned.length
+              ? `${pinned.map((c) => c.name).join(", ")} - the new site is built around them.`
+              : "Pin the components you like, and start new sites from them."}
+          </p>
+        </div>
+        <Button
+          size="sm"
+          disabled={!pinned.length}
+          onClick={() => router.push(`/?starter=${pinned.map((c) => c.id).join(",")}`)}
+        >
+          <SparklesIcon className="size-3.5" /> New site from {pinned.length || "pinned"}
+        </Button>
+      </div>
+
       {kinds.length > 1 && (
         <div className="flex flex-wrap gap-1.5">
           <FilterChip active={kind === null} onClick={() => setKind(null)}>

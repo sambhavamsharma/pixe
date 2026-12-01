@@ -249,10 +249,10 @@ export async function verifyExport(opts: ExportCheckOptions): Promise<{ checks: 
     checks.push(check("export:build", "Builds for production (npm run build)", "passed", "npm run build succeeded", started));
 
     const port = await freePort();
-    const baseUrl = `http://localhost:${port}`;
+    const baseUrl = `http://127.0.0.1:${port}`;
     await opts.log("Export check: npm start", baseUrl);
     started = Date.now();
-    const server = spawn(`npm run start -- -p ${port}`, { shell: true, cwd: dir, env: runEnv, windowsHide: true });
+    const server = spawn(`npm run start -- -H 127.0.0.1 -p ${port}`, { shell: true, cwd: dir, env: runEnv, windowsHide: true });
     serverPid = server.pid;
     serverPort = port;
     let serverLog = "";

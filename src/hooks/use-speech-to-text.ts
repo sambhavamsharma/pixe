@@ -104,5 +104,5 @@ export function useSpeechToText({ onChange, lang }: UseSpeechToTextOptions) {
   // unmount holds the mic open with nothing left to hand results to.
   useEffect(() => () => recognitionRef.current?.stop(), []);
 
-  return { supported, listening, toggle };
+  return { supported, listening, toggle, start, stop };
 }

@@ -2,7 +2,8 @@ import { z } from "zod";
 
 import { prisma } from "@/lib/db";
 import { PROVIDER_INFO, PROVIDERS, resolveProviderConfig } from "@/lib/providers";
-import { MAX_KEYS, parseKeys, poolStatus } from "@/lib/key-pool";
+import { MAX_KEYS, parseKeys } from "@/lib/key-pool";
+import { sharedPoolStatus } from "@/lib/key-cooldowns";
 import { resolveVisionModelDetailed } from "@/lib/model-capabilities";
 import { modelFields } from "@/lib/model";
 import { assessRole, localOnlyViolation } from "@/lib/model-policy";
@@ -274,7 +275,9 @@ export const settingsRouter = createTRPCRouter({
       ),
       vercelTokenFromEnv:
         !settings?.vercelToken?.trim() && Boolean(process.env.VERCEL_TOKEN?.trim()),
-      keyPool: poolStatus(resolved.apiKeys),
+      // Shared, not this process's own: builds run in the worker, which is
+      // where keys are actually rested.
+      keyPool: await sharedPoolStatus(resolved.apiKeys),
       maxKeys: MAX_KEYS,
       // What the pipeline would actually use right now.
       resolved: {

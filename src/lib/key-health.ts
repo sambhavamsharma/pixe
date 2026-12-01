@@ -1,3 +1,4 @@
+import { markKeyFailed } from "./key-pool";
 import type { ResolvedProviderConfig } from "./providers";
 
 /**
@@ -96,6 +97,19 @@ export async function checkKeys(config: ResolvedProviderConfig, fetchImpl: typeo
 
   const results = await Promise.all(config.apiKeys.map(async (key) => ({ key, r: await probeKey(config, key, fetchImpl) })));
   const rejected = results.filter(({ r }) => r.status !== null && REJECTED.has(r.status));
+
+  /*
+   * Rest the keys the provider has just refused, so the failover loop does
+   * not spend a whole attempt finding out again. On a build that attempt is a
+   * sandbox reset and a network turn before the 401 arrives.
+   *
+   * Done here rather than by returning the keys: this result is sent to the
+   * browser (the Settings page and the warning banner), so it may carry a
+   * key's last four characters and never the key. Only a 401/403 rests a key
+   * - a 200 from a metadata endpoint does NOT clear a cooldown, because a key
+   * whose daily allowance is spent still answers OpenRouter's /key with 200.
+   */
+  for (const { key, r } of rejected) markKeyFailed(key, String(r.status));
   const unreachable = results.filter(({ r }) => r.status === null);
   const accepted = results.filter(({ r }) => r.ok);
   // "API key expired." reads better without its own full stop inside the brackets.

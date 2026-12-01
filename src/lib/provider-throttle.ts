@@ -11,8 +11,13 @@
  * everything else passes straight through untouched.
  */
 
+import { ProviderError } from "./provider-error";
+import { repairToolCallsInCompletion } from "./tool-json";
 import { noteActivity } from "./run-context";
 import { noteModelRequest } from "./request-quota";
+import { currentProjectId, currentRunId } from "./run-context";
+import { agentFor, appendTrace, describeRequest, describeResponse, endpointOf, offeredTools } from "./call-trace";
+import { replayFor } from "./replay";
 
 const MIN_INTERVAL_MS = Number(process.env.PROVIDER_MIN_INTERVAL_MS ?? 4500);
 const MAX_RETRIES = Number(process.env.PROVIDER_MAX_RETRIES ?? 4);
@@ -28,8 +33,20 @@ const PROVIDER_PATHS = ["/chat/completions", "/v1/messages", "/api/chat"];
 const isLocal = (url: string): boolean =>
   url.includes("localhost") || url.includes("127.0.0.1") || url.includes("0.0.0.0");
 
+/*
+ * Every model call goes through the error handling below, local or not; only
+ * the PACING depends on where the provider lives.
+ *
+ * This used to exclude local URLs from the wrapper altogether, which threw out
+ * the error handling along with the pacing. agent-kit never checks res.ok, so
+ * a 401 or 429 from a provider on this machine - a LiteLLM proxy pooling
+ * upstream keys, any custom endpoint on localhost - was parsed as if it were a
+ * completion. The runner then found no "status code" in anything, and key
+ * failover never fired. Reproduced in src/agent/key-failover.test.ts: with two
+ * keys on a localhost provider, only the first was ever tried.
+ */
 const isProviderRequest = (url: string): boolean =>
-  !isLocal(url) && PROVIDER_PATHS.some((p) => url.includes(p));
+  PROVIDER_PATHS.some((p) => url.includes(p));
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -148,6 +165,50 @@ const isExhaustedQuota = (body: string): boolean => {
   );
 };
 
+/**
+ * Hands agent-kit tool calls it can parse.
+ *
+ * agent-kit parses each call's arguments itself and throws when it cannot,
+ * which ends the run - "Failed to parse JSON with backticks", one of the most
+ * common recorded failures. This repairs what can be repaired (see
+ * tool-json.ts) and replaces what cannot with a note the model reads next
+ * turn. A response with nothing wrong is returned as the same object.
+ */
+async function withRepairedToolCalls(
+  res: Response,
+  offered: string[],
+  report: { repaired: number; dropped: { tool: string; reason: string }[] },
+): Promise<Response> {
+  const text = await res.clone().text();
+  // Only tools this request offered may be called - see repairToolCallsInCompletion.
+  const fixed = repairToolCallsInCompletion(text, offered.length ? offered : undefined);
+  if (!fixed) return res;
+  report.repaired += fixed.report.repaired.length;
+  report.dropped.push(...fixed.report.dropped);
+
+  const { repaired, dropped } = fixed.report;
+  if (repaired.length) {
+    void noteActivity(
+      "retry",
+      `Repaired ${repaired.length === 1 ? "a malformed tool call" : `${repaired.length} malformed tool calls`}`,
+      repaired.map((r) => `${r.tool}: ${r.repairs.join(", ")}`).join("; "),
+    );
+  }
+  for (const d of dropped) {
+    void noteActivity(
+      "retry",
+      /not available/.test(d.reason) ? `Skipped a call to ${d.tool}, which this step does not offer` : `Skipped an unreadable ${d.tool} call`,
+      `${d.reason}; the model is told and carries on`,
+    );
+  }
+
+  // The body is now a different length, and already decoded.
+  const headers = new Headers(res.headers);
+  headers.delete("content-length");
+  headers.delete("content-encoding");
+  return new Response(fixed.body, { status: res.status, statusText: res.statusText, headers });
+}
+
 /** Honour Retry-After when the provider sends one, else exponential backoff. */
 function backoffMs(res: Response, attempt: number): number {
   const header = res.headers.get("retry-after");
@@ -161,7 +222,6 @@ function backoffMs(res: Response, attempt: number): number {
 }
 
 declare global {
-  // eslint-disable-next-line no-var
   var __pixeThrottleInstalled: boolean | undefined;
 }
 
@@ -186,18 +246,81 @@ export function installProviderThrottle(): void {
           ? input.toString()
           : input.url;
 
-    if (!isProviderRequest(url)) return original(input, init);
+    const cassette = replayFor(url);
+    if (!isProviderRequest(url)) {
+      // A replayed run's key and capability checks: an empty, successful answer.
+      if (cassette) {
+        return new Response(JSON.stringify({ data: [] }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      return original(input, init);
+    }
 
-    return paced(async () => {
+    /*
+     * Every model call is traced (src/lib/call-trace.ts): who asked, how big
+     * the prompt was, what came back and how long it took. Read here, outside
+     * the retry loop, because the run context and the asking agent belong to
+     * the call, not to an attempt.
+     */
+    const projectId = currentProjectId() ?? null;
+    const runId = currentRunId();
+    const agent = agentFor(projectId);
+    const request = describeRequest(init?.body);
+    let offered: string[] = [];
+    try {
+      offered = typeof init?.body === "string" ? offeredTools(JSON.parse(init.body)) : [];
+    } catch {
+      offered = [];
+    }
+    const started = Date.now();
+    let attempts = 0;
+    const repairs = { repaired: 0, dropped: [] as { tool: string; reason: string }[] };
+    const trace = (fields: { status: number | null; ok: boolean; response?: string; error?: string | null }) => {
+      const described = fields.response ? describeResponse(fields.response) : { usage: null, toolCalls: [], finishReason: null };
+      appendTrace(projectId, runId, {
+        kind: "model",
+        agent,
+        endpoint: endpointOf(url),
+        ...request,
+        status: fields.status,
+        ok: fields.ok,
+        latencyMs: Date.now() - started,
+        attempts,
+        ...described,
+        repaired: repairs.repaired,
+        dropped: repairs.dropped,
+        error: fields.error ?? null,
+        replayed: Boolean(cassette),
+        ...(process.env.PIXE_TRACE_BODIES === "off"
+          ? {}
+          : { request: typeof init?.body === "string" ? init.body : undefined, response: fields.response }),
+      });
+    };
+
+    const attemptAll = async () => {
       let attempt = 0;
       let shrunk = false;
       const dropped = new Set<string>();
       let currentInit = init;
 
       for (;;) {
-        // Every attempt is a request against the day's allowance - see request-quota.ts.
-        noteModelRequest(url, currentInit?.body);
-        const res = await original(input, currentInit);
+        attempts += 1;
+        let res: Response;
+        if (cassette) {
+          // A recorded answer, not a request: nothing is sent and nothing is counted.
+          const next = cassette.next(currentInit?.body);
+          if (!next) {
+            throw new ProviderError(
+              500,
+              `The replayed run asked for more model calls than were recorded (${cassette.length}).`,
+              "other",
+            );
+          }
+          res = new Response(next.body, { status: next.status, headers: { "content-type": "application/json" } });
+        } else {
+          // Every attempt is a request against the day's allowance - see request-quota.ts.
+          noteModelRequest(url, currentInit?.body);
+          res = await original(input, currentInit);
+        }
 
         /*
          * Some providers answer with NO body at all - Shakti Studio returns a
@@ -214,9 +337,11 @@ export function installProviderThrottle(): void {
         {
           const body = await res.clone().text();
           if (!body.trim()) {
-            throw new Error(
+            throw new ProviderError(
+              res.status,
               `The model provider returned an empty response (status code: ${res.status}). ` +
                 `Check the endpoint and model in Settings — the Test connection button explains what is wrong.`,
+              "empty",
             );
           }
         }
@@ -273,7 +398,8 @@ export function installProviderThrottle(): void {
           } catch {
             detail = body.slice(0, 200);
           }
-          throw new Error(
+          throw new ProviderError(
+            res.status,
             `The model provider refused the request (status code: ${res.status}).` +
               (detail ? ` ${detail}` : ""),
           );
@@ -281,7 +407,7 @@ export function installProviderThrottle(): void {
 
         // Only a rate limit is worth retrying here; a bad key or an empty
         // balance will not fix itself, and the key pool handles those.
-        if (res.status !== 429) return res;
+        if (res.status !== 429) return res.ok ? withRepairedToolCalls(res, offered, repairs) : res;
 
         const body = await res.clone().text();
 
@@ -294,9 +420,11 @@ export function installProviderThrottle(): void {
             "Rate limited — allowance used up",
             "Not retrying; this will not clear on its own",
           );
-          throw new Error(
+          throw new ProviderError(
+            429,
             `The model provider's allowance is used up (status code: 429). ` +
               `Wait for it to reset, add credit, or choose a different model in Settings.`,
+            "quota",
           );
         }
 
@@ -306,7 +434,8 @@ export function installProviderThrottle(): void {
          * is how a build reached turn 19 of 20 having written nothing.
          */
         if (attempt >= MAX_RETRIES) {
-          throw new Error(
+          throw new ProviderError(
+            429,
             `The model provider is rate limiting this request (status code: 429), ` +
               `and it did not clear after ${MAX_RETRIES} retries. Try again shortly, ` +
               `raise PROVIDER_MIN_INTERVAL_MS to pace calls further apart, or use a model with a higher limit.`,
@@ -328,6 +457,18 @@ export function installProviderThrottle(): void {
         await sleep(wait);
         // currentInit carries any earlier shrink into the retry.
       }
-    });
+    };
+
+    // Pacing serialises every call through one queue, which is right for a
+    // rate-limited cloud provider and only dead time for a local one - and a
+    // replayed answer was never a request at all.
+    try {
+      const res = await (isLocal(url) || cassette ? attemptAll() : paced(attemptAll));
+      trace({ status: res.status, ok: res.ok, response: await res.clone().text().catch(() => undefined) });
+      return res;
+    } catch (e) {
+      trace({ status: (e as { status?: number })?.status ?? null, ok: false, error: (e as Error)?.message ?? String(e) });
+      throw e;
+    }
   }) as typeof fetch;
 }

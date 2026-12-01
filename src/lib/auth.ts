@@ -16,12 +16,21 @@ import { auth as clerkAuth } from "@clerk/nextjs/server";
  *                                     Clerk id that owns existing projects to
  *                                     keep them; otherwise "local-user"
  */
-export const LOCAL_AUTH = process.env.NEXT_PUBLIC_PIXE_AUTH === "local";
+/*
+ * Local single-user mode is the default: a fresh clone runs with no accounts to
+ * set up. NEXT_PUBLIC_PIXE_AUTH=clerk switches to Clerk sign-in. Forgetting it
+ * on a server fails closed - local mode answers only requests to localhost.
+ */
+export const LOCAL_AUTH = process.env.NEXT_PUBLIC_PIXE_AUTH !== "clerk";
 
 export const localUserId = () => process.env.PIXE_LOCAL_USER_ID?.trim() || "local-user";
 
 export async function currentUserId(): Promise<string | null> {
-  if (LOCAL_AUTH) return localUserId();
+  // The chosen local profile (src/lib/local-profiles.ts); null after "Sign out".
+  if (LOCAL_AUTH) {
+    const { currentProfile } = await import("@/lib/local-profiles");
+    return (await currentProfile())?.userId ?? null;
+  }
   const { userId } = await clerkAuth();
   return userId;
 }

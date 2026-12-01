@@ -63,7 +63,9 @@ export const ModelName = {
   Settings: 'Settings',
   Document: 'Document',
   Job: 'Job',
-  WorkerHeartbeat: 'WorkerHeartbeat'
+  WorkerHeartbeat: 'WorkerHeartbeat',
+  Lesson: 'Lesson',
+  LocalProfile: 'LocalProfile'
 } as const
 
 export type ModelName = (typeof ModelName)[keyof typeof ModelName]
@@ -94,10 +96,12 @@ export const ProjectScalarFieldEnum = {
   tasteInput: 'tasteInput',
   designDirection: 'designDirection',
   designDirectionHash: 'designDirectionHash',
+  starterComponentIds: 'starterComponentIds',
   appSpec: 'appSpec',
   generation: 'generation',
   knownGoodCheckpointId: 'knownGoodCheckpointId',
-  speed: 'speed'
+  speed: 'speed',
+  pausedState: 'pausedState'
 } as const
 
 export type ProjectScalarFieldEnum = (typeof ProjectScalarFieldEnum)[keyof typeof ProjectScalarFieldEnum]
@@ -202,6 +206,8 @@ export const FragmentScalarFieldEnum = {
   diff: 'diff',
   branch: 'branch',
   commitSha: 'commitSha',
+  pushedBranch: 'pushedBranch',
+  pullRequestUrl: 'pullRequestUrl',
   sandboxUrl: 'sandboxUrl',
   assetManifest: 'assetManifest',
   checksPassed: 'checksPassed',
@@ -332,6 +338,37 @@ export const WorkerHeartbeatScalarFieldEnum = {
 } as const
 
 export type WorkerHeartbeatScalarFieldEnum = (typeof WorkerHeartbeatScalarFieldEnum)[keyof typeof WorkerHeartbeatScalarFieldEnum]
+
+
+export const LessonScalarFieldEnum = {
+  id: 'id',
+  userId: 'userId',
+  scope: 'scope',
+  scopeKey: 'scopeKey',
+  key: 'key',
+  text: 'text',
+  source: 'source',
+  active: 'active',
+  hits: 'hits',
+  evidence: 'evidence',
+  createdAt: 'createdAt',
+  lastSeenAt: 'lastSeenAt'
+} as const
+
+export type LessonScalarFieldEnum = (typeof LessonScalarFieldEnum)[keyof typeof LessonScalarFieldEnum]
+
+
+export const LocalProfileScalarFieldEnum = {
+  id: 'id',
+  userId: 'userId',
+  name: 'name',
+  color: 'color',
+  avatar: 'avatar',
+  createdAt: 'createdAt',
+  lastUsedAt: 'lastUsedAt'
+} as const
+
+export type LocalProfileScalarFieldEnum = (typeof LocalProfileScalarFieldEnum)[keyof typeof LocalProfileScalarFieldEnum]
 
 
 export const SortOrder = {

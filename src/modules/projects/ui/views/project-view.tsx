@@ -17,6 +17,8 @@ import { ChatSidebar } from "../components/chat-sidebar";
 import { PreviewView } from "../components/preview-view";
 import { CritiquePanel } from "../components/critique-panel";
 import { QualityPanel } from "@/modules/quality/ui/quality-panel";
+import { TracePanel } from "@/modules/harness/ui/trace-panel";
+import { TeamPanel } from "@/modules/harness/ui/team-panel";
 import { HistoryPanel } from "@/modules/quality/ui/history-panel";
 import { SpecPanel } from "@/modules/quality/ui/spec-panel";
 import { routesFromFiles } from "@/lib/routes";
@@ -28,6 +30,8 @@ import {
     GitPullRequestIcon,
     HistoryIcon,
     ShieldCheckIcon,
+    ActivityIcon,
+    UsersIcon,
     Loader2Icon,
     PanelLeftIcon,
     LibraryIcon,
@@ -91,9 +95,11 @@ export const ProjectView = ({ projectId }: Props) => {
     );
     const isWebsite = project.mode === "website";
     const isChat = project.mode === "chat";
+    // Chat has no workspace pane; Team and Trace open one beside the conversation.
+    const [chatPanel, setChatPanel] = useState<null | "team" | "trace">(null);
 
     const [activeFragment, setActiveFragment] = useState<Fragment | null>(null);
-    const [tabState, setTabState] = useState<"diff" | "code" | "checks" | "history" | "spec">("diff");
+    const [tabState, setTabState] = useState<"diff" | "code" | "checks" | "history" | "spec" | "trace" | "team">("diff");
 
     // Back from the dock: the tab it was minimised on. After mount, since the
     // server render cannot know it.
@@ -189,15 +195,28 @@ export const ProjectView = ({ projectId }: Props) => {
      */
     const restored = useRef(false);
     const [previewKey, setPreviewKey] = useState(0);
+    const [previewUnavailable, setPreviewUnavailable] = useState<string | null>(null);
     const restorePreview = useMutation(
         trpc.projects.restorePreview.mutationOptions({
             // The frame loaded while the server was down, or before the files
             // went back; it does not recover on its own.
             onSuccess: (result) => {
-                if (!result.sandboxUrl) return;
+                if (!result.sandboxUrl) {
+                    // Only worth saying when there was something to show: a
+                    // project still building is served by its build instead.
+                    if (activeFragment?.sandboxUrl && !live?.progress) {
+                        setPreviewUnavailable(
+                            "This project's preview could not be started. Open it again to retry, or check System status.",
+                        );
+                    }
+                    return;
+                }
+                setPreviewUnavailable(null);
                 setServedAt(result.sandboxUrl);
                 setPreviewKey((key) => key + 1);
             },
+            onError: () =>
+                setPreviewUnavailable("This project's preview could not be started. Open it again to retry, or check System status."),
         }),
     );
 
@@ -239,6 +258,24 @@ export const ProjectView = ({ projectId }: Props) => {
                 </div>
                 {isChat && (
                     <div className="flex flex-none items-center gap-x-1">
+                        <Button
+                            size="sm"
+                            variant={chatPanel === "team" ? "secondary" : "ghost"}
+                            aria-pressed={chatPanel === "team"}
+                            onClick={() => setChatPanel((p) => (p === "team" ? null : "team"))}
+                            className="gap-1.5"
+                        >
+                            <UsersIcon className="size-4" /> Team
+                        </Button>
+                        <Button
+                            size="sm"
+                            variant={chatPanel === "trace" ? "secondary" : "ghost"}
+                            aria-pressed={chatPanel === "trace"}
+                            onClick={() => setChatPanel((p) => (p === "trace" ? null : "trace"))}
+                            className="gap-1.5"
+                        >
+                            <ActivityIcon className="size-4" /> Trace
+                        </Button>
                         {minimizeButton}
                         <SettingsLink />
                         <UserControl />
@@ -289,7 +326,18 @@ export const ProjectView = ({ projectId }: Props) => {
     );
 
     if (isChat) {
-        return shell(conversation);
+        if (!chatPanel) return shell(conversation);
+        return shell(
+            <ResizablePanelGroup direction="horizontal" autoSaveId="pixe-chat-panel">
+                <ResizablePanel defaultSize={58} minSize={30} className="flex min-h-0 flex-col">
+                    {conversation}
+                </ResizablePanel>
+                <ResizableHandle className="transition-colors hover:bg-primary" />
+                <ResizablePanel defaultSize={42} minSize={25} className="min-h-0 border-l">
+                    {chatPanel === "team" ? <TeamPanel projectId={projectId} /> : <TracePanel projectId={projectId} />}
+                </ResizablePanel>
+            </ResizablePanelGroup>,
+        );
     }
 
     return shell(
@@ -321,6 +369,12 @@ export const ProjectView = ({ projectId }: Props) => {
                             <TabsTrigger value="checks" className={TAB_CLASS}>
                                 <ShieldCheckIcon /> <span>Checks</span>
                             </TabsTrigger>
+                            <TabsTrigger value="team" className={TAB_CLASS}>
+                                <UsersIcon /> <span>Team</span>
+                            </TabsTrigger>
+                            <TabsTrigger value="trace" className={TAB_CLASS}>
+                                <ActivityIcon /> <span>Trace</span>
+                            </TabsTrigger>
                             {isWebsite && (
                                 <>
                                     <TabsTrigger value="history" className={TAB_CLASS}>
@@ -348,6 +402,10 @@ export const ProjectView = ({ projectId }: Props) => {
                                             key={previewKey}
                                             projectId={projectId}
                                             sandboxUrl={previewUrl}
+                                            // progress, not sandboxUrl: the URL outlives the run that
+                                            // recorded it, so only progress says a build is serving.
+                                            starting={restorePreview.isPending && !live?.progress}
+                                            unavailable={previewUnavailable}
                                             canDownload={Object.keys(filesToShow).length > 0}
                                             routes={routes}
                                         />
@@ -374,6 +432,12 @@ export const ProjectView = ({ projectId }: Props) => {
                                 setTabState("history");
                             }}
                         />
+                    </TabsContent>
+                    <TabsContent value="team" className="min-h-0 flex-1">
+                        <TeamPanel projectId={projectId} />
+                    </TabsContent>
+                    <TabsContent value="trace" className="min-h-0 flex-1">
+                        <TracePanel projectId={projectId} />
                     </TabsContent>
                     {isWebsite && (
                         <>

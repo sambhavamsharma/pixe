@@ -13,7 +13,7 @@ import { useSyncExternalStore } from "react";
  * a shortcut - the job itself is untouched.
  */
 
-export type ProjectTab = "diff" | "code" | "checks" | "history" | "spec";
+export type ProjectTab = "diff" | "code" | "checks" | "history" | "spec" | "trace" | "team";
 
 export interface MinimizedJob {
   id: string;

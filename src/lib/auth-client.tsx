@@ -9,7 +9,8 @@ import { SignedIn, SignedOut, useAuth, useClerk } from "@clerk/nextjs";
  * signed-in owner. The mode is fixed when the app is built, so the hooks below
  * branch on a constant and are always called in the same order.
  */
-export const LOCAL_AUTH = process.env.NEXT_PUBLIC_PIXE_AUTH === "local";
+// Local single-user mode unless Clerk is asked for by name (see src/lib/auth.ts).
+export const LOCAL_AUTH = process.env.NEXT_PUBLIC_PIXE_AUTH !== "clerk";
 
 export function useIsSignedIn(): boolean {
   if (LOCAL_AUTH) return true;

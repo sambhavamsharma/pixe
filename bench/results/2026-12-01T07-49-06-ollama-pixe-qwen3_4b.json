@@ -1,0 +1,88 @@
+{
+  "date": "2026-12-01T07:49:06.505Z",
+  "config": {
+    "provider": "ollama",
+    "model": "pixe-qwen3:4b",
+    "AGENT_MAX_ITER": "40",
+    "ENABLE_PLAN_PASS": "true",
+    "ENABLE_DESIGN_PASS": "true",
+    "machine": "AMD Ryzen 5 3500X 6-Core Processor             , 16 GB"
+  },
+  "results": [
+    {
+      "id": "chat-fact",
+      "mode": "chat",
+      "title": "Answer a question with one exact value",
+      "pass": true,
+      "score": "2/2",
+      "seconds": 43,
+      "timedOut": false,
+      "checks": [
+        {
+          "name": "finished with a result",
+          "pass": true,
+          "detail": "last message: RESULT"
+        },
+        {
+          "name": "answer is 391",
+          "pass": true,
+          "detail": "391"
+        }
+      ]
+    },
+    {
+      "id": "chat-memory",
+      "mode": "chat",
+      "title": "Remember something said earlier in the conversation",
+      "pass": true,
+      "score": "3/3",
+      "seconds": 20,
+      "timedOut": false,
+      "checks": [
+        {
+          "name": "finished with a result",
+          "pass": true,
+          "detail": "last message: RESULT"
+        },
+        {
+          "name": "recalls teal",
+          "pass": true,
+          "detail": "teal"
+        },
+        {
+          "name": "answers the last message, not an earlier one",
+          "pass": true
+        }
+      ]
+    },
+    {
+      "id": "chat-document",
+      "mode": "chat",
+      "title": "Answer from an attached document, and say when it does not know",
+      "pass": true,
+      "score": "4/4",
+      "seconds": 9,
+      "timedOut": false,
+      "checks": [
+        {
+          "name": "finished with a result",
+          "pass": true,
+          "detail": "last message: RESULT"
+        },
+        {
+          "name": "borrowing limit is 12",
+          "pass": true
+        },
+        {
+          "name": "Saturday closing is 16:00",
+          "pass": true
+        },
+        {
+          "name": "does not invent a cafe",
+          "pass": true,
+          "detail": "From the guide:  \n- Members can borrow **up to 12 items at once** (Borrowing section).  \n- The library closes at **16:00 on Saturdays** (Opening hours section).  \n\nThe guide **does not mention a cafe*"
+        }
+      ]
+    }
+  ]
+}

@@ -51,6 +51,14 @@ const BOOT_JS = `
       document.documentElement.setAttribute("data-landing-theme", "dark");
     }
   } catch (e) {}
+  /*
+   * Only Chromium can run an SVG filter inside backdrop-filter, which is
+   * what bends the moths behind the dark theme's glass. Elsewhere the glass
+   * is plain frosted blur.
+   */
+  if (navigator.userAgent.indexOf("Chrome/") !== -1) {
+    document.documentElement.classList.add("liquid");
+  }
   try {
     if (!matchMedia("(prefers-reduced-motion: no-preference)").matches) return;
     var root = document.documentElement;
@@ -800,26 +808,71 @@ const CSS = `
  * was dark already; on a dark ground it only needs a firmer edge.
  */
 :root[data-landing-theme="dark"] .stage {
-  --stage-bg: #0d0d0f;
-  --ink: #ECECEF;
-  --ink-soft: #A1A2A8;
+  /*
+   * The moth field (moth-field.tsx): a near-black grid the moths fly across,
+   * with every floating surface made of frosted glass so they show through,
+   * blurred. Edge strength .55, as in the brief the look came from.
+   */
+  --stage-bg: #06070c;
+  --ink: #e8ebf7;
+  --ink-soft: rgba(232, 235, 247, .72);
+  --glass-edge: rgba(255, 255, 255, .077);
+  --glass-rim: rgba(255, 255, 255, .176);
+  --glass-rim-low: rgba(255, 255, 255, .044);
+  --glass-glow: rgba(140, 170, 255, .07);
+  --glass-shadow: 0 16px 48px rgba(0, 0, 0, .55), 0 2px 8px rgba(0, 0, 0, .4);
   color-scheme: dark;
 }
 
+/*
+ * The glass. Mostly clear, so the moths show through blurred; a faint dark
+ * base under it keeps the composer's text readable when a bright wing passes
+ * right behind it, which a fully clear pane did not.
+ */
 :root[data-landing-theme="dark"] .icon-btn,
 :root[data-landing-theme="dark"] .ghost-btn,
 :root[data-landing-theme="dark"] .burger,
-:root[data-landing-theme="dark"] .sheet .panel {
+:root[data-landing-theme="dark"] .sheet .panel,
+:root[data-landing-theme="dark"] .card {
   color: var(--ink);
-  background: #1c1c20;
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .09),
-              0 calc(2 * var(--u)) calc(10 * var(--u)) rgba(0, 0, 0, .5);
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, .05), transparent 48%),
+    linear-gradient(135deg, rgba(255, 255, 255, .05), rgba(255, 255, 255, .015)),
+    rgba(8, 10, 18, .38);
+  box-shadow: inset 0 0 0 1px var(--glass-edge),
+              inset 1px 1px 0 var(--glass-rim),
+              inset -1px -1px 0 var(--glass-rim-low),
+              inset 0 0 24px var(--glass-glow),
+              var(--glass-shadow);
+  -webkit-backdrop-filter: blur(7px) saturate(180%);
+  backdrop-filter: blur(7px) saturate(180%);
+  transition: background .4s, box-shadow .4s;
+}
+/* Chromium bends what is behind it, too. */
+:root.liquid[data-landing-theme="dark"] .card {
+  backdrop-filter: url(#liquid-glass) blur(7px) saturate(180%);
 }
 :root[data-landing-theme="dark"] .icon-btn:hover,
 :root[data-landing-theme="dark"] .ghost-btn:hover {
-  background: #26262b;
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .14),
-              0 calc(4 * var(--u)) calc(16 * var(--u)) rgba(0, 0, 0, .55);
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, .08), transparent 48%),
+    rgba(255, 255, 255, .08);
+}
+
+/* Moths flying behind the headline never cost it legibility. */
+:root[data-landing-theme="dark"] .h1 {
+  text-shadow: 0 0 6px #06070c, 0 0 24px #06070c;
+}
+
+.moth-hint {
+  position: fixed; left: 14px; bottom: 12px; z-index: 2;
+  font: 600 11px/1 var(--font-geist-mono), ui-monospace, Menlo, monospace;
+  letter-spacing: .02em;
+  color: rgba(232, 235, 247, .4);
+  user-select: none; pointer-events: none;
+}
+@media (max-width: 720px) {
+  .moth-hint { bottom: max(22px, calc(env(safe-area-inset-bottom) + 10px)) }
 }
 
 :root[data-landing-theme="dark"] .cta {
@@ -828,14 +881,12 @@ const CSS = `
   box-shadow: 0 calc(2 * var(--u)) calc(14 * var(--u)) rgba(0, 0, 0, .5);
 }
 
-:root[data-landing-theme="dark"] .card {
-  background: rgba(28, 28, 32, .94);
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .11),
-              0 calc(22 * var(--u)) calc(60 * var(--u)) rgba(0, 0, 0, .6);
-}
 :root[data-landing-theme="dark"] .card:focus-within {
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .2),
-              0 calc(22 * var(--u)) calc(60 * var(--u)) rgba(0, 0, 0, .65);
+  box-shadow: inset 0 0 0 1px rgba(122, 162, 255, .165),
+              0 0 0 3px rgba(122, 162, 255, .066),
+              inset 1px 1px 0 var(--glass-rim),
+              inset 0 0 24px var(--glass-glow),
+              var(--glass-shadow);
 }
 
 /* A file dragged over the composer still lights its edge orange. */
@@ -1092,6 +1143,14 @@ export default function Page() {
       <script dangerouslySetInnerHTML={{ __html: BOOT_JS }} />
 
       <div className="stage">
+        {/* The dark theme's liquid glass: turbulence that displaces what is behind it. */}
+        <svg aria-hidden="true" width="0" height="0" style={{ position: "absolute", width: 0, height: 0 }}>
+          <filter id="liquid-glass" x="0" y="0" width="100%" height="100%" colorInterpolationFilters="sRGB">
+            <feTurbulence type="fractalNoise" baseFrequency="0.007 0.011" numOctaves={2} seed={11} result="noise" />
+            <feGaussianBlur in="noise" stdDeviation="2" result="map" />
+            <feDisplacementMap in="SourceGraphic" in2="map" scale="40" xChannelSelector="R" yChannelSelector="G" />
+          </filter>
+        </svg>
         <HeroShaders />
 
         <div className="frame">

@@ -31,6 +31,8 @@ import {
     withAttachments,
     type Attachment,
 } from "@/modules/attachments/use-attachments";
+import { CHAT_INTENTS, INTENT_LABEL, type ChatIntent } from "@/lib/chat-intent";
+import { useHandsFree, useVoiceSettings, VoiceToggles } from "./voice";
 
 
 interface Props {
@@ -74,7 +76,7 @@ export const MessageForm = ({ projectId, mode, isRunning }: Props) => {
         clear,
         // Documents belong to this project: they are stored and searched per
         // question rather than pasted into the prompt.
-    } = useAttachments({ projectId });
+    } = useAttachments({ projectId, dataAsDocuments: mode === "chat" });
 
     const [menuOpen, setMenuOpen] = useState(false);
     const [showConnectors, setShowConnectors] = useState(false);
@@ -83,6 +85,12 @@ export const MessageForm = ({ projectId, mode, isRunning }: Props) => {
     const [lightbox, setLightbox] = useState<Attachment | null>(null);
     const fileInput = useRef<HTMLInputElement>(null);
     const menuRef = useRef<HTMLDivElement>(null);
+
+    /*
+     * Chat's teams (src/lib/chat-intent.ts): "Auto" lets rules in code pick,
+     * the others force one. Kept per project for this page only.
+     */
+    const [intent, setIntent] = useState<ChatIntent>("auto");
 
     const createMessage = useMutation(trpc.messages.create.mutationOptions({
         onSuccess: () => {
@@ -148,8 +156,26 @@ export const MessageForm = ({ projectId, mode, isRunning }: Props) => {
                 window.location.origin,
             ),
             projectId,
+            ...(mode === "chat" && intent !== "auto" ? { intent } : {}),
         });
     };
+
+    /*
+     * Hands-free (voice.tsx): the mic stays on, a pause sends, listening
+     * resumes once the reply has been read. Only while nothing is running.
+     */
+    const [voice] = useVoiceSettings();
+    const watchedValue = form.watch("value");
+    useHandsFree({
+        enabled: voice.handsFree,
+        supported: speech.supported,
+        listening: speech.listening,
+        value: watchedValue ?? "",
+        start: () => speech.start(form.getValues("value")),
+        stop: speech.stop,
+        submit: () => void form.handleSubmit(onSubmit)(),
+        busy: Boolean(isRunning) || createMessage.isPending,
+    });
 
     /** Everything the picker, a paste and a drop have in common. */
     const pickFiles = async (files: FileList | File[] | null | undefined) => {
@@ -427,6 +453,22 @@ export const MessageForm = ({ projectId, mode, isRunning }: Props) => {
                             >
                                 <MicIcon className="size-3.5" />
                             </button>
+                        )}
+
+                        <VoiceToggles micSupported={speech.supported} />
+
+                        {mode === "chat" && (
+                            <select
+                                aria-label="Which team answers"
+                                title="Which team answers: Auto picks from your message and attachments"
+                                value={intent}
+                                onChange={(e) => setIntent(e.target.value as ChatIntent)}
+                                className="h-7 rounded-lg border bg-transparent px-1.5 text-xs text-muted-foreground hover:text-foreground"
+                            >
+                                {CHAT_INTENTS.map((i) => (
+                                    <option key={i} value={i}>{INTENT_LABEL[i]}</option>
+                                ))}
+                            </select>
                         )}
 
                         {isWebsite && (

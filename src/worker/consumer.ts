@@ -1,4 +1,5 @@
 import os from "node:os";
+import { isChatIntent } from "@/lib/chat-intent";
 
 import { runProjectTask } from "@/agent";
 import { runQualityTask, verifyInBackground, type QualityTaskKind } from "@/agent/run-quality-task";
@@ -40,7 +41,14 @@ type Executor = (projectId: string, payload: Record<string, unknown>) => Promise
  * message may take over) until that work ends.
  */
 const EXECUTORS: Record<JobKind, Executor> = {
-  "project-task": async (projectId, p) => runProjectTask({ projectId, value: String(p.value ?? "") }),
+  "project-task": async (projectId, p) =>
+    runProjectTask({
+      projectId,
+      value: String(p.value ?? ""),
+      intent: isChatIntent(p.intent) ? p.intent : undefined,
+      // Only ever the shape the local-fallback procedure writes.
+      providerOverride: isProviderOverride(p.providerOverride) ? p.providerOverride : undefined,
+    }),
   quality: async (projectId, p) => runQualityTask({ projectId, kind: (p.kind as QualityTaskKind) ?? "verify" }),
   "verify-after-edit": async (projectId) => verifyInBackground(projectId),
   "edit-text": async (projectId, p) => {
@@ -63,6 +71,11 @@ const EXECUTORS: Record<JobKind, Executor> = {
 };
 
 /** Jobs a person is waiting on in the web server: an interrupted one is reported, never silently re-run. */
+function isProviderOverride(v: unknown): v is { provider: "ollama"; model: string } {
+  const o = v as { provider?: unknown; model?: unknown } | null;
+  return Boolean(o && o.provider === "ollama" && typeof o.model === "string" && o.model.length > 0 && o.model.length < 200);
+}
+
 const REQUESTS = new Set<string>(["edit-text", "edit-image", "undo", "restore", "restore-preview"]);
 
 interface ConsumerHandle {

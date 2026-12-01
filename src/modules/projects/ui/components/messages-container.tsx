@@ -16,6 +16,8 @@ import { Fragment } from "@/generated/client";
 import { MessageLoading } from "./message-loading";
 import { AgentActivity } from "./agent-activity";
 import { ChatLoading } from "./chat-loading";
+import { LocalFallbackOffer } from "./local-fallback-offer";
+import { useAutoReadReplies } from "./voice";
 
 interface Props {
   projectId: string;
@@ -63,6 +65,9 @@ export const MessagesContainer = ({
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages.length]);
 
+  // Read new replies aloud when the person has asked for it (voice.tsx).
+  useAutoReadReplies(messages);
+
   const lastMessage = messages[messages.length - 1];
   const isLastMessageUser = lastMessage?.role === "USER";
 
@@ -77,6 +82,18 @@ export const MessagesContainer = ({
     lastMessage?.type === "CANCELLED" || lastMessage?.type === "PARTIAL" ? lastMessage.id : undefined;
 
   const queryClient = useQueryClient();
+
+  // The newest message is a run's question: its options answer it.
+  const openQuestionId = lastMessage?.role === "ASSISTANT" && lastMessage.type === "QUESTION" ? lastMessage.id : undefined;
+  const answer = useMutation(
+    trpc.messages.create.mutationOptions({
+      onSuccess: () => {
+        queryClient.invalidateQueries(trpc.messages.getMany.queryOptions({ projectId }));
+        queryClient.invalidateQueries(trpc.projects.activity.queryOptions({ projectId }));
+      },
+      onError: (error) => toast.error(error.message),
+    }),
+  );
 
   const resume = useMutation(
     trpc.projects.resume.mutationOptions({
@@ -175,8 +192,15 @@ export const MessagesContainer = ({
                   : undefined
               }
               isUndoing={undo.isPending && undo.variables?.messageId === message.id}
+              onAnswer={
+                message.id === openQuestionId ? (value) => answer.mutate({ projectId, value }) : undefined
+              }
+              isAnswering={answer.isPending}
+              projectId={projectId}
             />
           ))}
+          {/* After a failure caused by unusable keys only - it decides that itself. */}
+          {lastMessage?.type === "ERROR" && <LocalFallbackOffer key={lastMessage.id} projectId={projectId} />}
           {isLastMessageUser &&
             (mode === "chat" ? (
               <ChatLoading />

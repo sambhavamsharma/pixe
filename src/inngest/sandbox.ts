@@ -22,10 +22,21 @@ import { SANDBOX_TIMEOUT } from "./types";
  *
  * Both providers expose the same minimal surface the agent/tools rely on.
  */
-export const SANDBOX_PROVIDER = process.env.SANDBOX_PROVIDER ?? "e2b";
+// Local by default: it needs nothing but Node and Git Bash. E2B is opt-in.
+export const SANDBOX_PROVIDER = process.env.SANDBOX_PROVIDER ?? "local";
 export const IS_LOCAL_SANDBOX = SANDBOX_PROVIDER === "local";
 
 const E2B_TEMPLATE = "pixe-nextjs-test-912";
+
+/**
+ * The interface preview servers listen on. This computer only, by default:
+ * `next dev` on its own binds every interface, which put every generated app -
+ * its pages, its backend and its data - in reach of anyone on the same Wi-Fi,
+ * shared or not. PIXE_PREVIEW_HOST=0.0.0.0 opts back in to that, for opening a
+ * preview on a phone (the Share menu then lists the network address).
+ */
+export const PREVIEW_HOST = process.env.PIXE_PREVIEW_HOST?.trim() || "127.0.0.1";
+export const PREVIEW_ON_NETWORK = !/^(127\.0\.0\.1|localhost|::1)$/i.test(PREVIEW_HOST);
 
 // The base directory the agent's prompts assume ("/home/user"). For E2B this is
 // the real container path; for local it is remapped onto the workspace dir.
@@ -69,8 +80,9 @@ const LOCAL_ROOT = path.join(process.cwd(), ".local-sandbox");
 const LOCAL_TEMPLATE = path.join(LOCAL_ROOT, "template");
 const LOCAL_PROJECTS = path.join(LOCAL_ROOT, "projects");
 const PORT_REGISTRY = path.join(LOCAL_ROOT, "ports.json");
+// Git Bash on Windows; the system bash everywhere else. PIXE_BASH overrides.
 const BASH =
-  process.env.PIXE_BASH ?? "C:/Program Files/Git/bin/bash.exe";
+  process.env.PIXE_BASH ?? (process.platform === "win32" ? "C:/Program Files/Git/bin/bash.exe" : "bash");
 
 /**
  * One project's own copy of the starter project, its own port, its own log.
@@ -527,7 +539,9 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
  */
 async function probeServer(ws: LocalWorkspace): Promise<number | null> {
   try {
-    const res = await fetch(`http://localhost:${ws.port}`, {
+    // 127.0.0.1, not localhost: it answers whichever interface the server is
+    // bound to, and never waits on an IPv6 attempt first.
+    const res = await fetch(`http://127.0.0.1:${ws.port}`, {
       cache: "no-store",
     });
     return res.status;
@@ -583,7 +597,7 @@ function startServer(ws: LocalWorkspace): void {
 
   const child = spawn(
     BASH,
-    ["-c", `cd "${ws.dirPosix}" && npx next dev -p ${ws.port}`],
+    ["-c", `cd "${ws.dirPosix}" && npx next dev -H ${PREVIEW_HOST} -p ${ws.port}`],
     // The preview runs with its own .env, not Pixe's database or credentials.
     { cwd: ws.dir, env: childEnv(), detached: true, stdio, windowsHide: true }
   );

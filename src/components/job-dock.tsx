@@ -42,6 +42,7 @@ const OUTCOME_LABEL: Record<string, string> = {
   PARTIAL: "Partly built - press Continue to finish",
   ERROR: "Finished with problems",
   CANCELLED: "Stopped",
+  QUESTION: "Needs your answer",
 };
 
 /**

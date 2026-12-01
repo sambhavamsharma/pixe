@@ -30,7 +30,7 @@ export const metadata: Metadata = {
  * no sign-in at all (src/lib/auth.ts).
  */
 function AuthProvider({ children }: { children: React.ReactNode }) {
-  if (process.env.NEXT_PUBLIC_PIXE_AUTH === "local") return <>{children}</>;
+  if (process.env.NEXT_PUBLIC_PIXE_AUTH !== "clerk") return <>{children}</>;
   return (
     <ClerkProvider
       appearance={{

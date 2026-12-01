@@ -74,6 +74,7 @@ import { computeDesignDirection } from "@/agent/taste-agent";
 import { getComponentSource } from "@/agent/component-source";
 import { getComponentMemory } from "@/agent/component-memory-tools";
 import { harvestComponents } from "@/lib/component-memory";
+import { statusOf } from "@/lib/provider-error";
 import {
   clearCritiqueRounds,
   markRoundOutcome,
@@ -81,6 +82,7 @@ import {
 } from "@/lib/critique-store";
 import { runAssetScout } from "@/agent/asset-scout";
 import { createCritiqueDesignTool } from "@/agent/taste-tools";
+import { settingsForRun } from "@/lib/run-settings";
 import {
   codePromptFor,
   composeAssetNote,
@@ -93,6 +95,11 @@ import {
 } from "@/agent/taste-prompt";
 import { runVisualCritiqueLoop } from "@/agent/visual-critique-loop";
 import { isPrescriptiveSpec, specRequirements } from "@/lib/spec-detect";
+import { createRunHarness } from "@/agent/harness";
+import { shouldSendBack, pendingItems, type ChecklistItem } from "@/agent/checklist";
+import { createAskUserTool, questionsAllowed } from "@/agent/ask-user-tool";
+import { lessonsPromptFor } from "@/lib/lessons";
+import { formatQuestion } from "@/lib/question-format";
 import type { AssetManifestEntry, AssetRole, DesignDirection, DesignSystem, TasteInput } from "@/lib/taste/types";
 
 
@@ -119,6 +126,11 @@ interface AgentState {
   assetNote?: string;
   /** Set for a full-stack build - see src/lib/fullstack/codegen.ts backendNote. */
   backendNote?: string;
+  /** The planner asked the user something; the run ends here (src/agent/ask-user-tool.ts). */
+  question?: { text: string; options: string[] } | null;
+  /** The build's checklist (src/agent/checklist.ts). */
+  checklist?: ChecklistItem[];
+  checklistNudges?: number;
 }
 
 /** After this many planning attempts, move on regardless. */
@@ -150,7 +162,7 @@ const QA_ATTEMPT_LIMIT = 6;
 // LLM call, so this is the main lever on run duration and on how hard we hit a
 // provider's rate limits. Rate-limited (429) turns make no progress, so a high
 // cap just grinds — keep it tight and fail fast.
-const AGENT_MAX_ITER = Number(process.env.AGENT_MAX_ITER ?? 12);
+const AGENT_MAX_ITER = Number(process.env.AGENT_MAX_ITER ?? 40);
 
 // The design pass roughly doubles the number of LLM calls. Disable it when you
 // want the fastest possible build.
@@ -247,17 +259,18 @@ function hashTasteInput(input: TasteInput): string {
  * model that spent its whole budget thinking answers with no text message at
  * all, and reading `.type` off that used to throw.
  */
-const parseAgentOutput = (value: Message) => {
-  const output = (value as any)?.[0];
+const parseAgentOutput = (value: unknown): string => {
+  // agent-kit's output is an array of messages; the first is the reply.
+  const output = (Array.isArray(value) ? value[0] : undefined) as { type?: string; content?: unknown } | undefined;
 
   if (output?.type !== "text") {
     return "";
   }
 
   if (Array.isArray(output.content)) {
-    return output.content.map((txt: any) => txt).join("");
+    return output.content.join("");
   } else {
-    return output.content;
+    return String(output.content ?? "");
   }
 };
 
@@ -314,7 +327,12 @@ export async function runWebsiteTask(input: {
      * search and photo search - are skipped too, so nothing about the project
      * leaves the machine.
      */
-    const localOnly = owner.localOnly;
+    /*
+     * The eval runner turns the same online extras off with an environment
+     * flag, so a recorded run can be replayed without component searches or
+     * photo downloads that would answer differently the second time.
+     */
+    const localOnly = owner.localOnly || process.env.PIXE_NO_EXTERNAL_SERVICES === "true";
 
     const loadConfig = async () => {
       const project = await prisma.project.findUnique({
@@ -323,7 +341,7 @@ export async function runWebsiteTask(input: {
       });
 
       const settings = project
-        ? await prisma.settings.findUnique({ where: { userId: project.userId } })
+        ? await settingsForRun(project.userId)
         : null;
 
       return resolveProviderConfig(settings, process.env);
@@ -438,9 +456,33 @@ export async function runWebsiteTask(input: {
      * so a first-ever build is not offered a tool that can only answer
      * "nothing found".
      */
+    /*
+     * The components the site was started from, for its first build only: once
+     * a result exists the site is built around them already, and pasting their
+     * source into every follow-up would spend the prompt on what is on disk.
+     */
+    const starterIds = await (async () => {
+      if (specMode) return [] as string[];
+      const row = await prisma.project.findUnique({
+        where: { id: input.projectId },
+        select: { starterComponentIds: true },
+      });
+      if (!row?.starterComponentIds) return [] as string[];
+      const built = await prisma.message.count({
+        where: { projectId: input.projectId, role: "ASSISTANT", type: "RESULT" },
+      });
+      if (built > 0) return [] as string[];
+      try {
+        const ids = JSON.parse(row.starterComponentIds) as unknown;
+        return Array.isArray(ids) ? ids.filter((x): x is string => typeof x === "string") : [];
+      } catch {
+        return [] as string[];
+      }
+    })();
+
     const { tools: componentMemoryTools, prompt: componentMemoryPrompt } = specMode
       ? { tools: [], prompt: "" }
-      : await getComponentMemory(ownerId);
+      : await getComponentMemory(ownerId, starterIds);
 
     await step.run("start-activity", async () => {
       await prisma.activityEvent.deleteMany({ where: { projectId: input.projectId } });
@@ -854,6 +896,44 @@ export async function runWebsiteTask(input: {
     // src/agent/taste-tools.ts for why only this one, not all 8.
     const critiqueDesignTool = createCritiqueDesignTool<AgentState>();
 
+    /*
+     * The run's harness (src/agent/harness.ts): every tool through one
+     * pipeline - traced, oversized results cut to head and tail, a reminder on
+     * a repeated call - and every turn's history fitted to the model's
+     * context window. Lessons from earlier runs with this model are added to
+     * every agent's system prompt.
+     */
+    const lessonsText = ownerId
+      ? await lessonsPromptFor({ userId: ownerId, model: codingModel, projectId: input.projectId })
+      : "";
+    const harness = createRunHarness({
+      projectId: input.projectId,
+      extraSystem: () => lessonsText,
+      // The coder and the QA agent take turns on the same files, so they share
+      // their history; every other phase sees the others' reports only.
+      phaseGroups: [["code-agent", "qa-agent"]],
+      // The planner writes the checklist, the coder keeps it.
+      checklist: { keepers: ["planning-agent", "code-agent"], planners: ["planning-agent"] },
+    });
+
+    /*
+     * Fewer tools per phase. Every tool schema is resent on every turn, and
+     * small models choose worse from a longer list (statewright took local
+     * models from 2/10 to 10/10 on a SWE-bench subset by shrinking the tool
+     * space alone). A call to a tool the step does not offer is dropped with a
+     * note by the throttle instead of ending the run (src/lib/tool-json.ts),
+     * which is what used to make every agent carry the tools of every other.
+     *
+     * Component search (21st.dev, Componentry) is for writing pages: the
+     * scaffold writes a header and footer and the designer restyles, so
+     * neither gets it - and a small model gets none, its context is better
+     * spent on the request.
+     */
+    const pageComponentTools = useCompactPrompt ? [] : componentSourceTools;
+    const pageComponentPrompt = useCompactPrompt ? "" : componentSourcePrompt;
+    // One question per run, from the planner of a build someone can answer.
+    const askUserTools = questionsAllowed() && !fastMode && !specMode ? [createAskUserTool<AgentState>()] : [];
+
     // --- Agents --------------------------------------------------------------
 
     // 1) Planner: turns the request into a concrete, buildable plan. No tools.
@@ -862,11 +942,11 @@ export async function runWebsiteTask(input: {
       description: "Plans the app before any code is written",
       system: ({ network }) => planningPromptFor(network?.state.data),
       model: model(reasoningModel, 0.3),
-      // The planner keeps the read-only tools. It does not need them to plan,
-      // but the conversation may already contain tool calls and the model will
-      // try to reuse them; without these it requests a tool that does not exist
-      // and the provider rejects the whole turn.
-      tools: [terminalTool, readFileTool],
+      // readFile to look at what is there; askUser for a decision only the
+      // user can make. terminal used to be here only so a reused call from an
+      // earlier phase would not end the run - the throttle now drops such a
+      // call with a note instead.
+      tools: [readFileTool, ...askUserTools],
       lifecycle: {
         onResponse: async ({ result, network }) => {
           const text = lastAssistantTextMessageContent(result);
@@ -917,14 +997,9 @@ export async function runWebsiteTask(input: {
       name: "scaffold-agent",
       description: "Builds the shared header, footer and layout",
       system: ({ network }) =>
-        scaffoldPromptFor(network?.state.data) + componentSourcePrompt + componentMemoryPrompt,
+        scaffoldPromptFor(network?.state.data) + componentMemoryPrompt,
       model: model(codingModel, 0.2),
-      tools: [
-        createOrUpdateFilesTool,
-        readFileTool,
-        ...componentSourceTools,
-        ...componentMemoryTools,
-      ],
+      tools: [createOrUpdateFilesTool, readFileTool, ...componentMemoryTools],
       lifecycle: {
         onResponse: async ({ result, network }) => {
           const text = lastAssistantTextMessageContent(result);
@@ -946,7 +1021,7 @@ export async function runWebsiteTask(input: {
         (specMode
           ? specPromptFor(network?.state.data)
           : codePromptFor(useCompactPrompt, network?.state.data)) +
-        componentSourcePrompt +
+        pageComponentPrompt +
         componentMemoryPrompt,
       model: model(codingModel, 0.1),
       tools: [
@@ -954,7 +1029,7 @@ export async function runWebsiteTask(input: {
         createOrUpdateFilesTool,
         readFileTool,
         verifyAppTool,
-        ...componentSourceTools,
+        ...pageComponentTools,
         ...componentMemoryTools,
       ],
       lifecycle: {
@@ -1005,7 +1080,7 @@ export async function runWebsiteTask(input: {
       name: "design-agent",
       description: "Refines the UI so it doesn't look AI-generated",
       system: ({ network }) =>
-        designPromptFor(network?.state.data) + componentSourcePrompt + componentMemoryPrompt,
+        designPromptFor(network?.state.data) + componentMemoryPrompt,
       model: model(reasoningModel, 0.6),
       tools: [
         terminalTool,
@@ -1013,7 +1088,6 @@ export async function runWebsiteTask(input: {
         readFileTool,
         verifyAppTool,
         critiqueDesignTool,
-        ...componentSourceTools,
         ...componentMemoryTools,
       ],
       lifecycle: {
@@ -1030,6 +1104,8 @@ export async function runWebsiteTask(input: {
     const announced = new Set<string>();
 
     let turn = 0;
+
+    for (const a of [planningAgent, scaffoldAgent, codeAgent, qaAgent, designAgent]) harness.harnessAgent(a);
 
     const network = createNetwork<AgentState>({
       name: "coding-agent-network",
@@ -1048,6 +1124,9 @@ export async function runWebsiteTask(input: {
         if (isCancelled(input.projectId)) return;
 
         const data = network.state.data;
+
+        // The planner asked the user something: nothing more to do until they answer.
+        if (data.question) return;
 
         // The router runs once per turn, so it is where a turn is countable.
         // Clamped: the router can be entered once more than the ceiling as
@@ -1099,6 +1178,22 @@ export async function runWebsiteTask(input: {
         }
 
         /*
+         * Finished, with checklist items still open: back to the coder with
+         * them named (src/agent/checklist.ts). At most twice - a model that
+         * will not finish must not hold the run.
+         */
+        if (shouldSendBack(data)) {
+          data.codingDone = false;
+          await logActivity(
+            input.projectId,
+            "code",
+            "Checklist items still open - back to the pages",
+            pendingItems(data.checklist).map((i) => i.task).join(", "),
+          );
+          return codeAgent;
+        }
+
+        /*
          * 4. Make it actually build. `undefined` means verifyApp was never
          *    called, so an unverified (often broken) build must not count as
          *    done. Once the QA agent has had its attempts, fall back to the
@@ -1136,7 +1231,8 @@ export async function runWebsiteTask(input: {
       result = await network.run(CONVERSATION_INPUT, { state });
     } catch (e) {
       const raw = (e as Error)?.message ?? String(e);
-      const status = /status code:\s*(\d+)/.exec(raw)?.[1];
+      // A field on the error, not a pattern in its text - see provider-error.ts.
+      const status = statusOf(e);
       const explain =
         status === "402"
           ? "Your model provider rejected the request: out of credits (402). Top up the provider, or switch to a local Ollama model in Settings."
@@ -1186,6 +1282,26 @@ export async function runWebsiteTask(input: {
         })
       );
       return { ok: false, reason: "cancelled" };
+    }
+
+    /*
+     * The planner stopped to ask. The question is the reply; the answer will
+     * be the next message, and the run after this one reads both in its
+     * history. Nothing was built yet (only the planner can ask), so there is
+     * nothing to verify or show.
+     */
+    const asked = result?.state.data.question;
+    if (asked) {
+      await logActivity(input.projectId, "done", "Waiting for your answer");
+      await prisma.message.create({
+        data: {
+          projectId: input.projectId,
+          role: "ASSISTANT",
+          type: "QUESTION",
+          content: formatQuestion(asked.text, asked.options),
+        },
+      });
+      return { ok: true, reason: "question" };
     }
 
     /*

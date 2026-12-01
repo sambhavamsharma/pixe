@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { childEnv } from "@/lib/child-env";
 import { killProcessTree } from "@/lib/process-tree";
+import { isGitHubHost, notGitHubMessage } from "@/lib/github-hosts";
 
 /**
  * Repository workspaces.
@@ -22,7 +23,9 @@ import { killProcessTree } from "@/lib/process-tree";
  */
 
 const ROOT = path.join(process.cwd(), ".workspaces");
-const BASH = process.env.PIXE_BASH ?? "C:/Program Files/Git/bin/bash.exe";
+// Git Bash on Windows; the system bash everywhere else. PIXE_BASH overrides.
+const BASH =
+  process.env.PIXE_BASH ?? (process.platform === "win32" ? "C:/Program Files/Git/bin/bash.exe" : "bash");
 
 /** Max characters of command output handed back to the model. */
 const MAX_OUTPUT = 12_000;
@@ -174,6 +177,37 @@ export async function writeRepoFile(
   const abs = resolveInRepo(ws, filePath);
   await fs.mkdir(path.dirname(abs), { recursive: true });
   await fs.writeFile(abs, content, "utf8");
+}
+
+/** File names a project normally has many of, so a second one is no mistake. */
+const USUALLY_REPEATED = new Set([
+  "index.js", "index.ts", "index.tsx", "index.jsx", "index.mjs", "index.cjs", "index.html", "index.css",
+  "page.tsx", "page.jsx", "page.js", "layout.tsx", "layout.jsx", "layout.js", "route.ts", "route.js",
+  "loading.tsx", "error.tsx", "not-found.tsx", "README.md", "package.json", "tsconfig.json",
+  "__init__.py", "mod.rs", "main.go", "types.ts", "utils.ts", "constants.ts", ".gitignore", ".gitkeep",
+]);
+
+/**
+ * Tracked files with the same name as `filePath`, when `filePath` does not
+ * exist yet - the sign of a model about to write a second copy of the file it
+ * was asked to change. Pixe Bench caught it: told to fix sum.js, a small model
+ * created src/sum.js, left the real bug alone, and the tests stayed red.
+ */
+export async function sameNamedFiles(ws: RepoWorkspace, filePath: string): Promise<string[]> {
+  const base = path.posix.basename(filePath.replace(/\\/g, "/"));
+  if (!base || USUALLY_REPEATED.has(base)) return [];
+  const exists = await fs
+    .access(resolveInRepo(ws, filePath))
+    .then(() => true)
+    .catch(() => false);
+  if (exists) return [];
+  const res = await run(ws, `git ls-files`);
+  if (res.exitCode !== 0) return [];
+  const want = path.posix.normalize(filePath.replace(/\\/g, "/").replace(/^\.\//, ""));
+  return res.stdout
+    .split("\n")
+    .map((l) => l.trim())
+    .filter((f) => f && f !== want && path.posix.basename(f) === base);
 }
 
 /**
@@ -536,7 +570,7 @@ export interface PushResult {
 }
 
 /** github.com/owner/repo from an https or ssh remote, if it is one. */
-function githubSlug(remote: string): { host: string; slug: string } | null {
+export function githubSlug(remote: string): { host: string; slug: string } | null {
   const https = /^https?:\/\/(?:[^@/]*@)?([^/]+)\/(.+?)(?:\.git)?\/?$/.exec(remote);
   if (https) return { host: https[1], slug: https[2] };
   const ssh = /^(?:ssh:\/\/)?git@([^:/]+)[:/](.+?)(?:\.git)?\/?$/.exec(remote);
@@ -583,6 +617,15 @@ export async function pushBranch(
 
   const parsed = githubSlug(remote);
   const isHttp = /^https?:\/\//.test(remote);
+
+  /*
+   * The token goes to GitHub and nowhere else (src/lib/github-hosts.ts). The
+   * remote is read here, at push time, so this also covers an origin the
+   * agent changed while it worked - repository contents are untrusted.
+   */
+  if (isHttp && token && !isGitHubHost(parsed?.host ?? "")) {
+    return { pushed: false, compareUrl: null, detail: notGitHubMessage(parsed?.host ?? remote) };
+  }
 
   // An ssh remote authenticates with the user's own keys; an https one needs a
   // token, and saying so plainly beats a git error about terminal prompts.
@@ -771,6 +814,8 @@ async function ensureDependencies(
     .catch(() => false);
   if (installed) return;
 
+  await excludeLocally(ws, "node_modules/");
+
   const { manager } = await detectPackageManager(ws);
   const install =
     manager === "pnpm"
@@ -781,8 +826,27 @@ async function ensureDependencies(
           ? "bun install --frozen-lockfile"
           : (await exists(ws, "package-lock.json"))
             ? "npm ci"
-            : "npm install";
+            : // No lockfile: install without writing one. A plain `npm install`
+              // creates package-lock.json, and the next `git add -A` reported
+              // and committed it as the agent's change (found by Pixe Bench).
+              "npm install --no-package-lock";
   await run(ws, install, { timeoutMs: 600_000 });
+}
+
+/**
+ * Keep a path out of every `git add -A` in this checkout without touching the
+ * repository's own .gitignore: .git/info/exclude is local and never committed.
+ * Needed for node_modules in a repo that does not ignore it - the install
+ * above would otherwise have thousands of files staged as the agent's work.
+ */
+async function excludeLocally(ws: RepoWorkspace, pattern: string): Promise<void> {
+  const where = await run(ws, `git rev-parse --git-path info/exclude`);
+  if (where.exitCode !== 0 || !where.stdout.trim()) return;
+  const file = path.resolve(ws.dir, where.stdout.trim());
+  const current = await fs.readFile(file, "utf8").catch(() => "");
+  if (current.split(/\r?\n/).includes(pattern)) return;
+  await fs.mkdir(path.dirname(file), { recursive: true });
+  await fs.appendFile(file, `${current && !current.endsWith("\n") ? "\n" : ""}${pattern}\n`);
 }
 
 export async function runCheckCommands(

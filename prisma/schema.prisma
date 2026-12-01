@@ -68,6 +68,12 @@ model Project {
   // replan or rescaffold.
   designDirectionHash String?
 
+  // Saved components the user chose to start this site from (a JSON array of
+  // SavedComponent ids, all their own). The first build is given their source
+  // and builds around them; see getComponentMemory in
+  // src/agent/component-memory-tools.ts.
+  starterComponentIds String?
+
   // The application spec for a full-stack build, as validated JSON
   // (src/lib/app-spec/schema.ts AppSpec). Null for a site of pages. Shown to
   // the user, turned into the data layer, and tested against.
@@ -86,6 +92,12 @@ model Project {
   // most one visual review round and only repairs that need no model - about
   // half the model calls, for a free tier that allows 50 a day.
   speed String @default("polished")
+
+  // What a run had worked out before it stopped to ask the user a question
+  // (src/lib/ask-user.ts), as JSON - e.g. a repo run's findings - so the run
+  // that carries on with the answer does not explore the repository again.
+  // Cleared by the run that consumes it.
+  pausedState String?
 
   messages Message[]
   documents Document[]
@@ -241,6 +253,11 @@ model Fragment {
   diff String @default("")
   branch String?
   commitSha String?
+  // Repo mode: the branch that actually reached the remote, which is not
+  // always the checked-out one ("git branch fruity" is never checked out),
+  // and the pull request opened from it, once the user asks for one.
+  pushedBranch String?
+  pullRequestUrl String?
 
   // Website mode: URL of the running preview.
   sandboxUrl String?
@@ -470,3 +487,52 @@ model WorkerHeartbeat {
   /** JSON: ids of the jobs it is running. */
   jobs String @default("[]")
 }
+
+// Lessons carried from one run to the next (src/lib/lessons.ts), injected into
+// the agents' prompts. Only two things can write one: code that derives it from
+// a run's own trace with a fixed sentence (source "observed"), and the user
+// (source "user"). Nothing a model wrote, and nothing read from a repository or
+// a web page, ever becomes a lesson - a planted instruction must not be able to
+// persist itself into every later run.
+model Lesson {
+  id         String   @id @default(uuid())
+  userId     String
+  // "model" (scopeKey = model id), "repo" (repo URL), "project" (project id) or "global".
+  scope      String
+  scopeKey   String   @default("")
+  // Stable identity for dedupe, e.g. "repeat-loop:terminal".
+  key        String
+  text       String
+  // "observed" | "user"
+  source     String
+  active     Boolean  @default(true)
+  // Runs that produced the evidence again.
+  hits       Int      @default(1)
+  evidence   String?
+  createdAt  DateTime @default(now())
+  lastSeenAt DateTime @default(now())
+
+  @@unique([userId, scope, scopeKey, key])
+  @@index([userId, active])
+}
+
+/**
+ * A person using Pixe in local mode (NEXT_PUBLIC_PIXE_AUTH=local), like a
+ * browser profile: their own projects, settings and keys, chosen from an
+ * account menu instead of signed into. userId is what every other table is
+ * keyed by; the first profile takes PIXE_LOCAL_USER_ID so existing projects
+ * stay where they are. Not a security boundary - anyone at this computer can
+ * switch profiles - see src/lib/local-profiles.ts.
+ */
+model LocalProfile {
+  id String @id @default(cuid())
+  userId String @unique
+  name String
+  /** Background of the initials when there is no picture. */
+  color String @default("#6366f1")
+  /** A small data: URL (resized in the browser), or null for initials. */
+  avatar String?
+  createdAt DateTime @default(now())
+  lastUsedAt DateTime @default(now())
+}
+

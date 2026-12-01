@@ -404,7 +404,9 @@ export const ModelName = {
   Settings: 'Settings',
   Document: 'Document',
   Job: 'Job',
-  WorkerHeartbeat: 'WorkerHeartbeat'
+  WorkerHeartbeat: 'WorkerHeartbeat',
+  Lesson: 'Lesson',
+  LocalProfile: 'LocalProfile'
 } as const
 
 export type ModelName = (typeof ModelName)[keyof typeof ModelName]
@@ -420,7 +422,7 @@ export type TypeMap<ExtArgs extends runtime.Types.Extensions.InternalArgs = runt
     omit: GlobalOmitOptions
   }
   meta: {
-    modelProps: "project" | "qualityRun" | "repairAttempt" | "checkpoint" | "run" | "message" | "fragment" | "activityEvent" | "usage" | "savedComponent" | "critiqueRound" | "settings" | "document" | "job" | "workerHeartbeat"
+    modelProps: "project" | "qualityRun" | "repairAttempt" | "checkpoint" | "run" | "message" | "fragment" | "activityEvent" | "usage" | "savedComponent" | "critiqueRound" | "settings" | "document" | "job" | "workerHeartbeat" | "lesson" | "localProfile"
     txIsolationLevel: TransactionIsolationLevel
   }
   model: {
@@ -1534,6 +1536,154 @@ export type TypeMap<ExtArgs extends runtime.Types.Extensions.InternalArgs = runt
         }
       }
     }
+    Lesson: {
+      payload: Prisma.$LessonPayload<ExtArgs>
+      fields: Prisma.LessonFieldRefs
+      operations: {
+        findUnique: {
+          args: Prisma.LessonFindUniqueArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$LessonPayload> | null
+        }
+        findUniqueOrThrow: {
+          args: Prisma.LessonFindUniqueOrThrowArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$LessonPayload>
+        }
+        findFirst: {
+          args: Prisma.LessonFindFirstArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$LessonPayload> | null
+        }
+        findFirstOrThrow: {
+          args: Prisma.LessonFindFirstOrThrowArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$LessonPayload>
+        }
+        findMany: {
+          args: Prisma.LessonFindManyArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$LessonPayload>[]
+        }
+        create: {
+          args: Prisma.LessonCreateArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$LessonPayload>
+        }
+        createMany: {
+          args: Prisma.LessonCreateManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        createManyAndReturn: {
+          args: Prisma.LessonCreateManyAndReturnArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$LessonPayload>[]
+        }
+        delete: {
+          args: Prisma.LessonDeleteArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$LessonPayload>
+        }
+        update: {
+          args: Prisma.LessonUpdateArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$LessonPayload>
+        }
+        deleteMany: {
+          args: Prisma.LessonDeleteManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        updateMany: {
+          args: Prisma.LessonUpdateManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        updateManyAndReturn: {
+          args: Prisma.LessonUpdateManyAndReturnArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$LessonPayload>[]
+        }
+        upsert: {
+          args: Prisma.LessonUpsertArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$LessonPayload>
+        }
+        aggregate: {
+          args: Prisma.LessonAggregateArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.AggregateLesson>
+        }
+        groupBy: {
+          args: Prisma.LessonGroupByArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.LessonGroupByOutputType>[]
+        }
+        count: {
+          args: Prisma.LessonCountArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.LessonCountAggregateOutputType> | number
+        }
+      }
+    }
+    LocalProfile: {
+      payload: Prisma.$LocalProfilePayload<ExtArgs>
+      fields: Prisma.LocalProfileFieldRefs
+      operations: {
+        findUnique: {
+          args: Prisma.LocalProfileFindUniqueArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$LocalProfilePayload> | null
+        }
+        findUniqueOrThrow: {
+          args: Prisma.LocalProfileFindUniqueOrThrowArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$LocalProfilePayload>
+        }
+        findFirst: {
+          args: Prisma.LocalProfileFindFirstArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$LocalProfilePayload> | null
+        }
+        findFirstOrThrow: {
+          args: Prisma.LocalProfileFindFirstOrThrowArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$LocalProfilePayload>
+        }
+        findMany: {
+          args: Prisma.LocalProfileFindManyArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$LocalProfilePayload>[]
+        }
+        create: {
+          args: Prisma.LocalProfileCreateArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$LocalProfilePayload>
+        }
+        createMany: {
+          args: Prisma.LocalProfileCreateManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        createManyAndReturn: {
+          args: Prisma.LocalProfileCreateManyAndReturnArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$LocalProfilePayload>[]
+        }
+        delete: {
+          args: Prisma.LocalProfileDeleteArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$LocalProfilePayload>
+        }
+        update: {
+          args: Prisma.LocalProfileUpdateArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$LocalProfilePayload>
+        }
+        deleteMany: {
+          args: Prisma.LocalProfileDeleteManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        updateMany: {
+          args: Prisma.LocalProfileUpdateManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        updateManyAndReturn: {
+          args: Prisma.LocalProfileUpdateManyAndReturnArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$LocalProfilePayload>[]
+        }
+        upsert: {
+          args: Prisma.LocalProfileUpsertArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$LocalProfilePayload>
+        }
+        aggregate: {
+          args: Prisma.LocalProfileAggregateArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.AggregateLocalProfile>
+        }
+        groupBy: {
+          args: Prisma.LocalProfileGroupByArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.LocalProfileGroupByOutputType>[]
+        }
+        count: {
+          args: Prisma.LocalProfileCountArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.LocalProfileCountAggregateOutputType> | number
+        }
+      }
+    }
   }
 } & {
   other: {
@@ -1585,10 +1735,12 @@ export const ProjectScalarFieldEnum = {
   tasteInput: 'tasteInput',
   designDirection: 'designDirection',
   designDirectionHash: 'designDirectionHash',
+  starterComponentIds: 'starterComponentIds',
   appSpec: 'appSpec',
   generation: 'generation',
   knownGoodCheckpointId: 'knownGoodCheckpointId',
-  speed: 'speed'
+  speed: 'speed',
+  pausedState: 'pausedState'
 } as const
 
 export type ProjectScalarFieldEnum = (typeof ProjectScalarFieldEnum)[keyof typeof ProjectScalarFieldEnum]
@@ -1693,6 +1845,8 @@ export const FragmentScalarFieldEnum = {
   diff: 'diff',
   branch: 'branch',
   commitSha: 'commitSha',
+  pushedBranch: 'pushedBranch',
+  pullRequestUrl: 'pullRequestUrl',
   sandboxUrl: 'sandboxUrl',
   assetManifest: 'assetManifest',
   checksPassed: 'checksPassed',
@@ -1823,6 +1977,37 @@ export const WorkerHeartbeatScalarFieldEnum = {
 } as const
 
 export type WorkerHeartbeatScalarFieldEnum = (typeof WorkerHeartbeatScalarFieldEnum)[keyof typeof WorkerHeartbeatScalarFieldEnum]
+
+
+export const LessonScalarFieldEnum = {
+  id: 'id',
+  userId: 'userId',
+  scope: 'scope',
+  scopeKey: 'scopeKey',
+  key: 'key',
+  text: 'text',
+  source: 'source',
+  active: 'active',
+  hits: 'hits',
+  evidence: 'evidence',
+  createdAt: 'createdAt',
+  lastSeenAt: 'lastSeenAt'
+} as const
+
+export type LessonScalarFieldEnum = (typeof LessonScalarFieldEnum)[keyof typeof LessonScalarFieldEnum]
+
+
+export const LocalProfileScalarFieldEnum = {
+  id: 'id',
+  userId: 'userId',
+  name: 'name',
+  color: 'color',
+  avatar: 'avatar',
+  createdAt: 'createdAt',
+  lastUsedAt: 'lastUsedAt'
+} as const
+
+export type LocalProfileScalarFieldEnum = (typeof LocalProfileScalarFieldEnum)[keyof typeof LocalProfileScalarFieldEnum]
 
 
 export const SortOrder = {
@@ -2029,6 +2214,8 @@ export type GlobalOmitConfig = {
   document?: Prisma.DocumentOmit
   job?: Prisma.JobOmit
   workerHeartbeat?: Prisma.WorkerHeartbeatOmit
+  lesson?: Prisma.LessonOmit
+  localProfile?: Prisma.LocalProfileOmit
 }
 
 /* Types for Logging */

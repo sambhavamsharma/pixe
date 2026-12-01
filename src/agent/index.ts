@@ -6,6 +6,8 @@ import {
   markKeyOk,
 } from "@/lib/key-pool";
 import { keyHealth } from "@/lib/key-health";
+import { installCooldownSharing } from "@/lib/key-cooldowns";
+import { withOverride } from "@/lib/run-settings";
 import { assessForMode, explainAssessments, localOnlyViolation } from "@/lib/model-policy";
 import { resolveProviderConfig } from "@/lib/providers";
 import { installProviderThrottle } from "@/lib/provider-throttle";
@@ -17,7 +19,12 @@ import {
   markRunActive,
   markRunFinished,
   withRunContext,
+  type ProviderOverride,
 } from "@/lib/run-context";
+import { noteAgent } from "@/lib/call-trace";
+import type { ChatIntent } from "@/lib/chat-intent";
+import { recordRunLessons } from "@/lib/lessons";
+import { noteContextWindow } from "./harness";
 import { runAgentTask } from "./run-task";
 import { runChatTask } from "./run-chat-task";
 import { runWebsiteTask } from "./run-website-task";
@@ -49,9 +56,18 @@ const isProviderRejection = (result: unknown): result is RunnerResult => {
 export async function runProjectTask(input: {
   projectId: string;
   value: string;
+  /**
+   * This message only, on a provider the user picked for it - the local-model
+   * fallback. Settings are not touched; the next message uses them as before.
+   */
+  providerOverride?: ProviderOverride;
+  /** Chat only: which team answers (src/lib/chat-intent.ts). */
+  intent?: ChatIntent;
 }) {
   // Pace provider calls and retry rate limits before any model runs.
   installProviderThrottle();
+  // Record key cooldowns where the Settings page - another process - can see them.
+  installCooldownSharing();
 
   /*
    * Deliberately NOT clearing the previous run's files.
@@ -78,10 +94,23 @@ export async function runProjectTask(input: {
         ? runAgentTask
         : runChatTask;
 
-  const settings = project
-    ? await prisma.settings.findUnique({ where: { userId: project.userId } })
-    : null;
+  const settings = withOverride(
+    project ? await prisma.settings.findUnique({ where: { userId: project.userId } }) : null,
+    input.providerOverride,
+  );
   const resolved = resolveProviderConfig(settings, process.env);
+  if (input.providerOverride) {
+    await prisma.activityEvent
+      .create({
+        data: {
+          projectId: input.projectId,
+          phase: "setup",
+          label: `Running on ${input.providerOverride.model} (local)`,
+          detail: "For this message only - your Settings are unchanged",
+        },
+      })
+      .catch(() => {});
+  }
   const { apiKeys } = resolved;
 
   const maxAttempts = Math.max(1, apiKeys.length);
@@ -126,6 +155,12 @@ export async function runProjectTask(input: {
    */
   const assessments = await assessForMode(resolved, mode).catch(() => []);
   const blocking = assessments.filter((a) => !a.ok && a.definitive);
+  // The smallest window any role is served with bounds the history (src/agent/harness.ts).
+  const windows = assessments.map((a) => a.contextWindow).filter((n): n is number => typeof n === "number" && n > 0);
+  noteContextWindow(
+    input.projectId,
+    windows.length ? Math.min(...windows) : resolved.provider === "ollama" ? Number(process.env.OLLAMA_CONTEXT_LENGTH ?? 8192) : null,
+  );
   if (blocking.length) {
     return await refuse(
       `The configured model cannot run this ${mode === "chat" ? "conversation" : "build"} yet:\n\n` +
@@ -168,7 +203,7 @@ export async function runProjectTask(input: {
     // retry against the right project. The runners return different shapes, so
     // the union is collapsed here - the caller treats it as unknown anyway.
     const run = runner as (i: typeof input) => Promise<unknown>;
-    lastResult = await withRunContext(input.projectId, () => run(input), runId);
+    lastResult = await withRunContext(input.projectId, () => run(input), runId, input.providerOverride);
 
     if (!isProviderRejection(lastResult)) {
       if (apiKey) markKeyOk(apiKey);
@@ -205,7 +240,18 @@ export async function runProjectTask(input: {
     // However this ended - finished, failed, stopped, threw - it is no longer
     // running, and the UI must stop showing a spinner for it.
     markRunFinished(input.projectId);
+    noteAgent(input.projectId, null);
     await finishRun(runId, runStatus, runError);
+    /*
+     * What this run's trace shows about the model and the harness, kept for
+     * the next run (src/lib/lessons.ts). Derived by code from the trace with
+     * fixed sentences - never text a model wrote.
+     */
+    if (project && mode !== "chat") {
+      await recordRunLessons({ userId: project.userId, projectId: input.projectId, runId, model: resolved.codingModel }).catch((e) =>
+        console.warn("[lessons] not recorded:", (e as Error)?.message),
+      );
+    }
   }
 }
 

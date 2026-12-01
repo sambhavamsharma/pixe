@@ -107,7 +107,10 @@ describe("run records and interruption recovery", () => {
 
     // Once only.
     expect(await runs.recoverInterruptedRuns(p.id)).toBe(0);
-  });
+    // Only database writes, but a dozen of them: under a loaded machine (tsc
+    // and the rest of the suite in parallel) this crossed Vitest's 5 s
+    // default at 5,004 ms and failed with every assertion true.
+  }, 60_000);
 
   it("leaves a run alone while its job is still in the queue", async () => {
     // Runs happen in the worker now; the queue, not this process's memory, says whether one is going.
@@ -142,5 +145,60 @@ describe("ownership through the tRPC router", () => {
     // Unverified: deploying without accepting that is refused on the server.
     await expect(alice.projects.deploy({ projectId: mine.id })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
     // Importing the whole router (agents, providers, Clerk) is slow on a cold start.
+  }, 180_000);
+
+  it("refuses another user's project on the share, pull request and local-run procedures", async () => {
+    const { appRouter } = await import("@/trpc/routers/_app");
+    const { createCallerFactory } = await import("@/trpc/init");
+    const caller = (userId: string) =>
+      createCallerFactory(appRouter)({ auth: { userId } } as unknown as Parameters<ReturnType<typeof createCallerFactory>>[0]);
+
+    const site = await prisma.project.create({ data: { name: "site", userId: "alice", mode: "website" } });
+    const repo = await prisma.project.create({
+      data: {
+        name: "repo",
+        userId: "alice",
+        mode: "repo",
+        repoUrl: "https://github.com/alice/r.git",
+        messages: {
+          create: {
+            role: "ASSISTANT",
+            type: "RESULT",
+            content: "done",
+            fragment: { create: { title: "t", files: {}, branch: "pixe/x", pushedBranch: "pixe/x" } },
+          },
+        },
+      },
+      include: { messages: { include: { fragment: true } } },
+    });
+    const fragmentId = repo.messages[0].fragment!.id;
+
+    const bob = caller("bob");
+    const notFound = { code: "NOT_FOUND" };
+    await expect(bob.share.info({ projectId: site.id })).rejects.toMatchObject(notFound);
+    await expect(bob.share.startPublic({ projectId: site.id })).rejects.toMatchObject(notFound);
+    await expect(bob.share.stopPublic({ projectId: site.id })).rejects.toMatchObject(notFound);
+    await expect(bob.projects.localFallback({ projectId: site.id })).rejects.toMatchObject(notFound);
+    await expect(bob.projects.runLocally({ projectId: site.id, model: "pixe-qwen3:4b" })).rejects.toMatchObject(notFound);
+    await expect(bob.projects.openPullRequest({ fragmentId, title: "t", body: "", draft: true })).rejects.toMatchObject(notFound);
+  }, 180_000);
+
+  /*
+   * Starter components' source is pasted into the build prompt, so starting
+   * a site from someone else's component id would be a way to read it.
+   */
+  it("refuses to start a site from another user's saved component", async () => {
+    const { appRouter } = await import("@/trpc/routers/_app");
+    const { createCallerFactory } = await import("@/trpc/init");
+    const caller = (userId: string) =>
+      createCallerFactory(appRouter)({ auth: { userId } } as unknown as Parameters<ReturnType<typeof createCallerFactory>>[0]);
+
+    const theirs = await prisma.savedComponent.create({
+      data: { userId: "alice", name: "Secret", kind: "hero", summary: "s", source: "x", sourceHash: "guards-starter" },
+    });
+    await expect(
+      caller("bob").projects.create({ value: "a site", mode: "website", deferRun: true, starterComponentIds: [theirs.id] }),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(await prisma.project.count({ where: { userId: "bob" } })).toBe(0);
   }, 180_000);
 });

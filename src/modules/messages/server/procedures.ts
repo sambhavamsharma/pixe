@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/db"
+import { CHAT_INTENTS } from "@/lib/chat-intent";
 import { JobError, projectActivity, takeProjectFor } from "@/lib/jobs";
 import { createTRPCRouter, protectedProcedure } from "@/trpc/init"
 import { TRPCError } from "@trpc/server";
@@ -38,6 +39,8 @@ export const messagesRouter = createTRPCRouter({
                     .min(1, { message: "Value is required" })
                     .max(MAX_PROMPT_CHARS, { message: "Value is too long" }),
                 projectId: z.string().min(1, { message: "Project ID is required" }),
+                // Chat only: which team answers (src/lib/chat-intent.ts). Omitted = auto.
+                intent: z.enum(CHAT_INTENTS).optional(),
             }),
         )
         .mutation(async ({ input, ctx }) => {
@@ -82,7 +85,7 @@ export const messagesRouter = createTRPCRouter({
 
             // The worker runs it (src/worker/); the client follows progress via
             // the activity feed and the messages list.
-            await takeProjectFor(input.projectId, "project-task", { value: input.value }, "This project is already running.").catch((e) => {
+            await takeProjectFor(input.projectId, "project-task", { value: input.value, ...(input.intent ? { intent: input.intent } : {}) }, "This project is already running.").catch((e) => {
                 throw new TRPCError({ code: e instanceof JobError ? e.code : "INTERNAL_SERVER_ERROR", message: (e as Error).message });
             });
 

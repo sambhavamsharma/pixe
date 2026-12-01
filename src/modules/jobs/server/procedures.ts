@@ -82,7 +82,7 @@ export const jobsRouter = createTRPCRouter({
           stage: activity?.label ?? null,
           detail: activity?.detail ?? null,
           progress: isRunning ? parseProgress(p.liveProgress) : null,
-          outcome: isRunning ? null : last ? (last.type as "RESULT" | "PARTIAL" | "ERROR" | "CANCELLED") : null,
+          outcome: isRunning ? null : last ? (last.type as "RESULT" | "PARTIAL" | "ERROR" | "CANCELLED" | "QUESTION") : null,
           /** Queued or interrupted with no worker alive to run it. */
           waitingForWorker: isRunning && !worker,
           finishedAt: isRunning ? null : last?.createdAt ?? null,

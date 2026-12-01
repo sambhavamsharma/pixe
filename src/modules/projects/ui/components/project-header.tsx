@@ -1,3 +1,4 @@
+import { useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { useTheme } from "next-themes";
@@ -5,8 +6,11 @@ import { useSuspenseQuery } from "@tanstack/react-query";
 import {
   ChevronDownIcon,
   ChevronLeftIcon,
+  PaletteIcon,
   SunMoonIcon,
 } from "lucide-react";
+
+import { TasteEditor } from "@/modules/taste/ui/taste-editor";
 
 import { useTRPC } from "@/trpc/client";
 import { Button } from "@/components/ui/button";
@@ -35,6 +39,7 @@ export const ProjectHeader = ({ projectId }: Props) => {
   );
 
   const { setTheme, theme } = useTheme();
+  const [tasteOpen, setTasteOpen] = useState(false);
 
   return (
     <header className="p-2 flex justify-between items-center border-b">
@@ -62,6 +67,12 @@ export const ProjectHeader = ({ projectId }: Props) => {
             </Link>
           </DropdownMenuItem>
           <DropdownMenuSeparator />
+          {project.mode === "website" && (
+            <DropdownMenuItem onSelect={() => setTasteOpen(true)} className="gap-2">
+              <PaletteIcon className="size-4 text-muted-foreground" />
+              <span>Design style…</span>
+            </DropdownMenuItem>
+          )}
           <DropdownMenuSub>
             <DropdownMenuSubTrigger className="gap-2">
               <SunMoonIcon className="size-4 text-muted-foreground" />
@@ -77,7 +88,7 @@ export const ProjectHeader = ({ projectId }: Props) => {
                             <span>Dark</span>
                         </DropdownMenuRadioItem>
                         <DropdownMenuRadioItem value="system">
-                            <span>Systen</span>
+                            <span>System</span>
                         </DropdownMenuRadioItem>
                     </DropdownMenuRadioGroup>
                 </DropdownMenuSubContent>
@@ -85,6 +96,9 @@ export const ProjectHeader = ({ projectId }: Props) => {
           </DropdownMenuSub>
         </DropdownMenuContent>
       </DropdownMenu>
+      {project.mode === "website" && (
+        <TasteEditor projectId={projectId} open={tasteOpen} onOpenChange={setTasteOpen} />
+      )}
     </header>
   );
 };

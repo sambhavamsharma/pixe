@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "next dev --turbopack",
+    "dev": "next dev --turbopack -H 127.0.0.1",
     "build": "next build",
     "start": "next start -H 127.0.0.1 -p 3001",
     "lint": "next lint",
@@ -11,7 +11,9 @@
     "test:watch": "vitest",
     "postinstall": "prisma generate",
     "worker": "tsx --env-file=.env src/worker/index.ts",
-    "pixe": "node scripts/start-pixe.mjs"
+    "bench": "tsx src/bench/run.ts",
+    "pixe": "node scripts/start-pixe.mjs",
+    "eval": "tsx scripts/eval.mts"
   },
   "dependencies": {
     "@axe-core/playwright": "^4.14.0",
@@ -61,7 +63,6 @@
     "dotenv": "^17.2.3",
     "embla-carousel-react": "^8.6.0",
     "framer-motion": "^12.23.24",
-    "inngest": "^4.20.0",
     "input-otp": "^1.4.2",
     "jszip": "^3.10.2",
     "lucide-react": "^0.553.0",
@@ -72,7 +73,6 @@
     "prisma": "^6.19.0",
     "prismjs": "^1.30.0",
     "random-word-slugs": "^0.1.7",
-    "rate-limiter-flexible": "^8.2.1",
     "react": "^19.0.0",
     "react-day-picker": "^9.11.1",
     "react-dom": "^19.0.0",

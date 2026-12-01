@@ -22,6 +22,7 @@ import type { VerifyTarget } from "@/lib/verification/context";
 
 import { runQualityPipeline } from "./quality-pipeline";
 import { makeAgentRepairer } from "./repair-agent";
+import { settingsForRun } from "@/lib/run-settings";
 
 /**
  * Verification, repair and export checks started from the project page,
@@ -80,7 +81,7 @@ export async function runQualityTask(input: {
         return;
       }
 
-      const settings = await prisma.settings.findUnique({ where: { userId: project.userId } });
+      const settings = await settingsForRun(project.userId);
       const config = resolveProviderConfig(settings, process.env);
       const sandbox = await connectSandbox(`local:${projectId}`, projectId);
       await whenServerReady(projectId);
