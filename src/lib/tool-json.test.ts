@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { repairJson, repairToolCallsInCompletion, textToolCalls } from "./tool-json";
+import { repairJson, repairToolCallsInCompletion, taggedToolCalls, textToolCalls } from "./tool-json";
 
 /** agent-kit's own parser, copied verbatim, so the tests prove the hand-off. */
 const agentKitParse = (str: string) => {
@@ -181,5 +181,51 @@ describe("tool calls written as text", () => {
     expect(textToolCalls('{"name": "Ada", "age": 36}', offered)).toBeNull();
     // Without offered tools - a plain chat - nothing is converted at all.
     expect(repairToolCallsInCompletion(completion('{"name": "listFiles", "arguments": {}}'))).toBeNull();
+  });
+});
+
+/*
+ * The reply qwen2.5-coder:7b actually sent once told to edit (Pixe Bench,
+ * repo-bugfix, 2026-12-02) - the right fix, written as tool-named tags.
+ */
+describe("tool calls written as tags named after the tool", () => {
+  const offered = ["readFiles", "editFile", "runChecks"];
+  const reply =
+    '<editFile>\n{\n  "path": "sum.js",\n  "oldText": "return a - b;",\n  "newText": "return a + b;"\n}\n</editFile>\n\n' +
+    '<runChecks>\n{\n  "command": "npm test"\n}\n</runChecks>\n\n' +
+    "<task_summary>\nFixed the bug in sum.js.\n</task_summary>";
+
+  it("turns each tag into the call it names, in order, and keeps the other text", () => {
+    const out = taggedToolCalls(reply, offered)!;
+    expect(out.calls.map((c) => c.function!.name)).toEqual(["editFile", "runChecks"]);
+    expect(JSON.parse(out.calls[0].function!.arguments!)).toEqual({ path: "sum.js", oldText: "return a - b;", newText: "return a + b;" });
+    expect(out.rest).toBe("<task_summary>\nFixed the bug in sum.js.\n</task_summary>");
+  });
+
+  it("is applied to a completion that has no real tool call", () => {
+    const body = JSON.stringify({ choices: [{ finish_reason: "stop", message: { role: "assistant", content: reply } }] });
+    const out = repairToolCallsInCompletion(body, offered)!;
+    const choice = JSON.parse(out.body).choices[0];
+    expect(choice.finish_reason).toBe("tool_calls");
+    expect(choice.message.tool_calls).toHaveLength(2);
+    expect(choice.message.content).toContain("<task_summary>");
+  });
+
+  it("ignores tags for tools that were not offered, and tags that hold prose", () => {
+    expect(taggedToolCalls('<deleteRepo>{"all": true}</deleteRepo>', offered)).toBeNull();
+    expect(taggedToolCalls("<editFile>change the sum function</editFile>", offered)).toBeNull();
+    expect(taggedToolCalls("Use <b>bold</b> here.", offered)).toBeNull();
+  });
+});
+
+describe("calls wrapped in a tag of the model's choosing", () => {
+  it("reads <task>{name, arguments}</task> (the integration agent's reply, Pixe Bench)", () => {
+    const calls = textToolCalls('<task> {"name": "editFile", "arguments": {"path": "text.js", "oldText": "a", "newText": "b"}} </task>', ["editFile"])!;
+    expect(calls.map((c) => c.function!.name)).toEqual(["editFile"]);
+  });
+
+  it("still refuses a tag around prose, or a tag around a tool that was not offered", () => {
+    expect(textToolCalls("<task>Fix the bug in sum.js</task>", ["editFile"])).toBeNull();
+    expect(textToolCalls('<task>{"name": "dropDatabase", "arguments": {}}</task>', ["editFile"])).toBeNull();
   });
 });

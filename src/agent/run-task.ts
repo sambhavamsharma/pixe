@@ -22,6 +22,7 @@ import {
   readBaseline,
   readRepoFile,
   runCheckCommands,
+  asksToFixChecks,
   summariseChecks,
   pushBranch,
   run,
@@ -59,6 +60,7 @@ import {
 import { statusOf } from "@/lib/provider-error";
 import { settingsForRun } from "@/lib/run-settings";
 import { createRunHarness } from "@/agent/harness";
+import { applyEdit } from "@/lib/text-edit";
 import { shouldSendBack, pendingItems, type ChecklistItem } from "@/agent/checklist";
 import { createAskUserTool, questionsAllowed } from "@/agent/ask-user-tool";
 import { lessonsPromptFor } from "@/lib/lessons";
@@ -184,6 +186,17 @@ export function chooseRepoPhase(d: RepoRouterState): RepoPhase | null {
     return "integrate";
   }
   return null;
+}
+
+/**
+ * File paths a plan or findings mention ("sum.js", "src/lib/text.ts"), in
+ * order, without repeats. The repo editor is shown these files when it has
+ * changed nothing yet. Version numbers and sentence ends are not paths: a
+ * path's extension starts with a letter.
+ */
+export function filesNamedIn(text: string, limit = 12): string[] {
+  const found = text.match(/[\w./-]*\w\.[A-Za-z][A-Za-z0-9]{0,4}\b/g) ?? [];
+  return [...new Set(found.map((f) => f.replace(/^\.\//, "")))].slice(0, limit);
 }
 
 /**
@@ -588,18 +601,24 @@ export async function runAgentTask(input: {
           try {
             content = await readRepoFile(ws, filePath);
           } catch {
-            return `ERROR: ${filePath} does not exist. Use writeFile to create it.`;
+            // A made-up path for a real file ("src/text.js" for text.js) is
+            // pointed at the real one; "use writeFile" only led to a copy.
+            const twin = (await sameNamedFiles(ws, filePath).catch(() => []))[0];
+            return twin
+              ? `ERROR: ${filePath} does not exist, but ${twin} does - that is the file to change. Call editFile again with path "${twin}".`
+              : `ERROR: ${filePath} does not exist. Use writeFile to create it.`;
           }
 
-          const occurrences = content.split(oldText).length - 1;
-          if (occurrences === 0) {
+          // Tolerates CRLF files and inserts newText literally (src/lib/text-edit.ts).
+          const edit = applyEdit(content, oldText, newText);
+          if (!edit.ok && edit.reason === "not-found") {
             return `ERROR: oldText was not found in ${filePath}. Read the file again and copy the exact text, including whitespace.`;
           }
-          if (occurrences > 1) {
-            return `ERROR: oldText appears ${occurrences} times in ${filePath}. Include more surrounding context so it matches exactly once.`;
+          if (!edit.ok) {
+            return `ERROR: oldText appears ${edit.count} times in ${filePath}. Include more surrounding context so it matches exactly once.`;
           }
 
-          await writeRepoFile(ws, filePath, content.replace(oldText, newText));
+          await writeRepoFile(ws, filePath, edit.content);
           await logActivity(projectId, "edit", "Edited file", filePath);
           return `OK: updated ${filePath}`;
         });
@@ -752,7 +771,10 @@ export async function runAgentTask(input: {
        * for it anyway.
        */
       const baseline = (await readBaseline(ws)) ?? {};
-      const { passed, report } = summariseChecks(outcomes, baseline);
+      // ...unless making those checks pass is what was asked for.
+      const { passed, report } = summariseChecks(outcomes, baseline, {
+        taskIsToFixChecks: asksToFixChecks(event.data.value),
+      });
       return { passed, report };
     };
 
@@ -900,23 +922,47 @@ export async function runAgentTask(input: {
       continueTurn: async (agentName, network) => {
         const d = network?.state.data as AgentState | undefined;
         if (agentName !== "edit-agent" || !d) return undefined;
-        if ((d.edits ?? 0) > 0 || (d.repoOps ?? 0) > 0) return undefined;
+        if ((d.edits ?? 0) > 0 || (d.repoOps ?? 0) > 0) {
+          // Changed, but the checks fail: say so, with what they printed.
+          if (d.checksPassed !== false) return undefined;
+          return (
+            "The repository's checks fail with your change, so the task is not done. Fix the code with editFile " +
+            "(read the file first if you are unsure what it contains now), run the checks again, and only write " +
+            "<task_summary> once they pass. What the checks printed:\n\n" +
+            truncate(d.checksOutput ?? "(no output)", 2500)
+          );
+        }
         /*
          * The files the plan names, as they are now. Phase scoping hides the
          * explorer's reads from the editor, so it starts blind and must call
          * readFiles first - the step small models skip. With the text in
          * front of it, the next move is simply editFile.
          */
-        const named = [...new Set(`${d.plan ?? ""}\n${d.findings ?? ""}`.match(/[\w./-]+\.[A-Za-z]{1,5}/g) ?? [])].slice(0, 12);
+        const named = filesNamedIn(`${d.plan ?? ""}\n${d.findings ?? ""}`);
         const shown: string[] = [];
         let budget = 6_000;
         const ws = await getWs().catch(() => null);
+        const seen = new Set<string>();
         for (const f of named) {
           if (!ws || shown.length >= 4 || budget <= 0) break;
-          const text = await readRepoFile(ws, f.replace(/^\.\//, "")).catch(() => null);
-          if (text === null || text.length > budget) continue;
+          /*
+           * A path the plan made up ("src/utils/text.js" for a root text.js -
+           * Pixe Bench, repo-feature) is resolved to the real file with that
+           * name, and the editor is told, instead of showing it nothing.
+           */
+          let real = f;
+          let text = await readRepoFile(ws, f).catch(() => null);
+          if (text === null) {
+            const twin = (await sameNamedFiles(ws, f).catch(() => []))[0];
+            if (twin) {
+              real = twin;
+              text = await readRepoFile(ws, twin).catch(() => null);
+            }
+          }
+          if (text === null || text.length > budget || seen.has(real)) continue;
+          seen.add(real);
           budget -= text.length;
-          shown.push(`--- ${f} ---\n${text}`);
+          shown.push(real === f ? `--- ${f} ---\n${text}` : `--- ${real} (${f} does not exist; this is the file) ---\n${text}`);
         }
         return (
           "Nothing in the repository has changed yet - no file has been edited, and a <task_summary> written " +
@@ -996,6 +1042,28 @@ export async function runAgentTask(input: {
               (network.state.data.editTries ?? 0) + 1;
             if (text && text.includes("<task_summary>")) {
               network.state.data.summary = text;
+              /*
+               * "Done" with changes made but no check run: the harness runs
+               * the checks itself rather than take the model's word. Pixe
+               * Bench: qwen2.5-coder:7b replaced shout() with capitalize(),
+               * declared success without testing, and the branch went on to
+               * integration with the tests failing.
+               */
+              const d = network.state.data;
+              const changed = (d.edits ?? 0) > 0 || (d.repoOps ?? 0) > 0;
+              if (changed && d.checksPassed === undefined) {
+                const outcome = await runRepoChecks(await getWs()).catch(() => null);
+                if (outcome) {
+                  d.checksPassed = outcome.passed;
+                  d.checksOutput = outcome.report;
+                  await logActivity(
+                    projectId,
+                    "verify",
+                    outcome.passed ? "Checks passed" : "Checks failed",
+                    outcome.passed ? "run by Pixe after the agent said it was done" : "the agent said it was done; fixing the failures",
+                  );
+                }
+              }
             }
           }
           return result;

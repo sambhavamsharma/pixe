@@ -927,9 +927,26 @@ export async function ensureBaseline(
  * only counts against the change when that same command was passing on the
  * pristine checkout.
  */
+/**
+ * Whether a request asks for the repository's checks to pass - tests, lint,
+ * build or type checks named together with passing or fixing them.
+ */
+export function asksToFixChecks(request: string): boolean {
+  const check = /\b(tests?|specs?|test suite|lint(ing|er)?|build|type ?check(s|ing)?|ci|npm (run )?test|pytest|jest|vitest)\b/i;
+  const fix = /\b(pass(es|ing)?|green|fix(es|ing)?|failing|fails?|broken|make .* work)\b/i;
+  return check.test(request) && fix.test(request);
+}
+
 export function summariseChecks(
   outcomes: CheckOutcome[],
-  baseline: Record<string, boolean>
+  baseline: Record<string, boolean>,
+  /*
+   * The request is to make the checks pass ("... so that npm test passes").
+   * Then a check that was failing before is the task, not background, and
+   * excusing it reported "CHECKS PASSED" on a change that fixed nothing
+   * (Pixe Bench, repo-feature: the tests still failed when run on their own).
+   */
+  opts: { taskIsToFixChecks?: boolean } = {}
 ): { passed: boolean; preExisting: number; report: string } {
   const sections: string[] = [];
   let passed = true;
@@ -938,6 +955,16 @@ export function summariseChecks(
   for (const outcome of outcomes) {
     if (outcome.passed) {
       sections.push(`$ ${outcome.command}\npassed`);
+      continue;
+    }
+
+    if (baseline[outcome.command] === false && opts.taskIsToFixChecks) {
+      passed = false;
+      sections.push(
+        `$ ${outcome.command}\n` +
+          "[was failing before this change - making it pass is the task]\n" +
+          outcome.output
+      );
       continue;
     }
 

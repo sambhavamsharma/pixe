@@ -44,15 +44,21 @@ export const CONVERSATION_INPUT = "";
 /**
  * The full conversation, oldest first, with the new message last.
  *
- * `prior` must not already contain the new message - agent-kit sends the state
- * verbatim, so a duplicate would be shown to the model twice.
+ * agent-kit sends the state verbatim, so a duplicate would be shown to the
+ * model twice. A caller that loads the history after the new message was
+ * saved has it as the last entry already (repo mode did - every request went
+ * to the model twice); that copy is dropped here rather than trusted to every
+ * caller.
  */
 export function conversationMessages(
   prior: Message[],
   current: string,
 ): Message[] {
+  const last = prior[prior.length - 1];
+  const alreadyThere =
+    last?.type === "text" && last.role === "user" && typeof last.content === "string" && last.content.trim() === current.trim();
   return [
-    ...prior,
+    ...(alreadyThere ? prior.slice(0, -1) : prior),
     { type: "text", role: "user", content: current } as Message,
   ];
 }

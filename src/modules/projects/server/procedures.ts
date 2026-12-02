@@ -471,7 +471,7 @@ export const projectsRouter = createTRPCRouter({
                         ownsWorkspace: await workspaceIsSeeded(input.projectId),
                         verification: archiveVerification(gate),
                         credits: manifest
-                            .filter((a) => a.attribution && !/^(cc0|pdm)/i.test(a.license ?? ""))
+                            .filter((a) => a.attribution && !/^(cc0|pdm)\b/i.test(a.license ?? ""))
                             .map((a) => a.attribution as string),
                     },
                 });

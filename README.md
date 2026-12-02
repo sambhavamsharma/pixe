@@ -97,16 +97,18 @@ result mechanically. For example:
 
 Results are written to [`bench/results/`](bench/results).
 
-Current results on a 6 GB GPU (GTX 1660 SUPER) with `qwen3:4b`, 8k context:
+Results so far, all on one machine with a 6 GB GPU (GTX 1660 SUPER), local
+models at 8k context:
 
-| Mode | Passed |
-|---|---|
-| Chat | 3 / 3 |
-| Repo | 0 / 2 |
-| Website | 0 / 2 |
+| Mode | Model | Passed | Notes |
+|---|---|---|---|
+| Chat | `qwen3:4b` | 3 / 3 | |
+| Repo | `qwen2.5-coder:7b` | 1 / 2 | Bug fix passes consistently; the feature task varies run to run |
+| Website | `qwen3:4b` | 0 / 1 | Only the landing-page task has been run |
 
-The build modes need a stronger model than a 4B one at 8k context. Results for
-larger local and cloud models are welcome as pull requests.
+Every failure is recorded in a trace (`.traces/`), and most of the fixes that
+got repo mode passing came from reading them. Results for larger local and
+cloud models are welcome as pull requests.
 
 ## Development
 

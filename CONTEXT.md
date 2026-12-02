@@ -849,6 +849,15 @@ Change the schema with `npx prisma db push --skip-generate && npx prisma generat
    - Cause: each agent's conversation ended on an assistant message (the previous phase's report, which `scopeHistory` keeps as assistant text), so the model had nothing to add. The request was also sent twice.
    - Fix: `endOnUserTurn` (`phase-history.ts`) drops the duplicate and hands the turn back with a user message. Runners can make that message specific (`continueTurn`); the repo editor is told plainly when nothing has changed yet.
    - Also fixed: tool calls written as text are now turned into real calls (`textToolCalls`, `tool-json.ts`).
+13. **Repo mode on a local 7B model (2026-12-02).** Pixe Bench `repo-bugfix` now passes 5/5 on `qwen2.5-coder:7b`, the first repo-mode pass on any model. Each fix below came from reading a run's trace:
+   - **The request went to the model twice.** The history was loaded after the new message was saved, then the message was appended again. `conversationMessages` now drops the trailing copy.
+   - **The editor was never shown the files its plan named.** A backspace character sat where `\b` was meant in the file-name pattern; one more was in `projects/server/procedures.ts`. `src/lib/no-control-chars.test.ts` now fails on any control character in the source.
+   - **Correct edits were refused on Windows.** Git checks files out with CRLF line endings, and models write LF. `applyEdit` (`src/lib/text-edit.ts`) retries in the file's own line ending, and now inserts `$` characters literally.
+   - **More text formats for tool calls.** Tool-named tags (`<editFile>{…}</editFile>`) and any single wrapper tag around `{name, arguments}` (`<task>`) are now recovered.
+   - **Slow local calls died at 300 s.** That is Node's default `fetch` limit. An `undici` dispatcher now raises it to `PIXE_MODEL_TIMEOUT_MS` (30 minutes by default).
+   - **Made-up paths.** A path like `src/text.js` for a root `text.js` is resolved to the real file in both `editFile`'s error message and the hand-back.
+   - **No more trusting "done" without checks.** When the editor writes `<task_summary>` with changes made and no checks run, the harness runs them itself. A failure is handed back with the checks' output.
+   - **No false "checks passed".** A check that was failing before the change is no longer excused when the request is to make the checks pass (`asksToFixChecks`). It reported "passed" for a change that fixed nothing.
 7. **UI panels: partly verified 2026-11-21** (local sign-in now lets an automated browser in). Settings (key pool, resting keys, vision model), `/status`, and a project's Preview/Checks/History/Spec tabs render with no console errors. Not yet seen: the export dialogs, a Checks panel with real results, History diffing between two versions, a running preview.
 8. **The generic form smoke test can misjudge** a `noValidate` form that shows its errors without `role="alert"` or `aria-invalid`. It is warning-level only.
 9. **No quality evaluation exists:** no ablation, no baseline, no human rating. See `docs/PIXE-RESEARCH-CONTEXT.md` §17.

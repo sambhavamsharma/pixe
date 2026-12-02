@@ -226,10 +226,13 @@ export function textToolCalls(content: string, allowed: readonly string[]): Chat
   const text = content.trim();
   if (!text) return null;
   let pieces: string[];
-  const tagged = [...text.matchAll(/<tool_call>([\s\S]*?)<\/tool_call>/g)];
+  // <tool_call>, or any other single wrapper tag a model picks (<task>,
+  // <function_call>...): the body must still be {"name", "arguments"} below.
+  const wrapper = /<([A-Za-z_][\w-]*)>([\s\S]*?)<\/\1>/g;
+  const tagged = [...text.matchAll(wrapper)];
   if (tagged.length) {
-    if (text.replace(/<tool_call>[\s\S]*?<\/tool_call>/g, "").trim()) return null;
-    pieces = tagged.map((m) => m[1]);
+    if (text.replace(wrapper, "").trim()) return null;
+    pieces = tagged.map((m) => m[2]);
   } else {
     const fenced = /^```(?:json)?\s*([\s\S]*?)\s*```$/.exec(text);
     pieces = [fenced ? fenced[1] : text];
@@ -261,6 +264,55 @@ export function textToolCalls(content: string, allowed: readonly string[]): Chat
     }
   }
   return calls.length ? calls : null;
+}
+
+/**
+ * Calls written as tags named after the tool, the format qwen2.5-coder fell
+ * into once it had been asked plainly to edit (Pixe Bench, repo-bugfix):
+ *
+ *   <editFile>{"path": "sum.js", "oldText": "return a - b;", ...}</editFile>
+ *   <runChecks>{"command": "npm test"}</runChecks>
+ *   <task_summary>Fixed ...</task_summary>
+ *
+ * A tag only counts when it names a tool this request offered and holds a
+ * JSON object (or nothing), so prose that happens to contain angle brackets
+ * is never turned into an action. Text outside the converted tags - here the
+ * summary - is kept as the reply's text.
+ */
+export function taggedToolCalls(
+  content: string,
+  allowed: readonly string[],
+): { calls: ChatToolCall[]; rest: string } | null {
+  if (!allowed.length || !content.includes("<")) return null;
+  const names = allowed.map((n) => n.replace(/[^A-Za-z0-9_-]/g, "")).filter(Boolean);
+  if (!names.length) return null;
+  const pattern = new RegExp(`<(${names.join("|")})>\\s*([\\s\\S]*?)\\s*</\\1>`, "g");
+  const calls: ChatToolCall[] = [];
+  let rest = content;
+  for (const m of content.matchAll(pattern)) {
+    const [whole, name, body] = m;
+    let args = "{}";
+    if (body.trim()) {
+      if (!body.trim().startsWith("{")) continue;
+      let value: unknown;
+      try {
+        value = JSON.parse(body);
+      } catch {
+        const fixed = repairJson(body);
+        if (!fixed.ok) continue;
+        value = JSON.parse(fixed.json);
+      }
+      if (!value || typeof value !== "object" || Array.isArray(value)) continue;
+      args = JSON.stringify(value);
+    }
+    calls.push({
+      id: `call_tag_${calls.length}_${Math.random().toString(36).slice(2, 10)}`,
+      type: "function",
+      function: { name, arguments: args },
+    } as ChatToolCall);
+    rest = rest.replace(whole, "");
+  }
+  return calls.length ? { calls, rest: rest.trim() } : null;
 }
 
 /**
@@ -301,6 +353,14 @@ export function repairToolCallsInCompletion(
         message.content = "";
         choice.finish_reason = "tool_calls";
         for (const c of calls) report.repaired.push({ tool: c.function!.name!, repairs: ["tool call written as text"] });
+        continue;
+      }
+      const tagged = taggedToolCalls(message.content, allowed);
+      if (tagged) {
+        message.tool_calls = tagged.calls;
+        message.content = tagged.rest;
+        choice.finish_reason = "tool_calls";
+        for (const c of tagged.calls) report.repaired.push({ tool: c.function!.name!, repairs: ["tool call written as a tag"] });
         continue;
       }
     }

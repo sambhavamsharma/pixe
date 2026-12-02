@@ -1,0 +1,77 @@
+{
+  "date": "2026-12-02T14:28:11.209Z",
+  "config": {
+    "provider": "ollama",
+    "model": "pixe-qwen2.5-coder:7b",
+    "AGENT_MAX_ITER": "40",
+    "ENABLE_PLAN_PASS": "false",
+    "ENABLE_DESIGN_PASS": "true",
+    "machine": "AMD Ryzen 5 3500X 6-Core Processor             , 16 GB"
+  },
+  "results": [
+    {
+      "id": "repo-bugfix",
+      "mode": "repo",
+      "title": "Fix a failing test in an existing repository",
+      "pass": true,
+      "score": "5/5",
+      "seconds": 84,
+      "timedOut": false,
+      "checks": [
+        {
+          "name": "finished with a result",
+          "pass": true,
+          "detail": "RESULT"
+        },
+        {
+          "name": "Pixe's checks passed",
+          "pass": true,
+          "detail": "true"
+        },
+        {
+          "name": "changed sum.js",
+          "pass": true,
+          "detail": "sum.js"
+        },
+        {
+          "name": "left the test alone",
+          "pass": true
+        },
+        {
+          "name": "tests pass when run independently",
+          "pass": true
+        }
+      ]
+    },
+    {
+      "id": "repo-feature",
+      "mode": "repo",
+      "title": "Add a small feature that an existing test expects",
+      "pass": false,
+      "score": "0/4",
+      "seconds": 1051,
+      "timedOut": false,
+      "checks": [
+        {
+          "name": "finished with a result",
+          "pass": false,
+          "detail": "ERROR: The agent reported success but changed nothing in the repository — no files were edited and no git operation was performed."
+        },
+        {
+          "name": "Pixe's checks passed",
+          "pass": false
+        },
+        {
+          "name": "changed text.js",
+          "pass": false,
+          "detail": "nothing"
+        },
+        {
+          "name": "tests pass when run independently",
+          "pass": false,
+          "detail": "er/test:1201:25)\n      at Test.processPendingSubtests (node:internal/test_runner/test:831:18)\n      at Test.postRun (node:internal/test_runner/test:1330:19)\n      at Test.run (node:internal/test_runner/test:1258:12)\n      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:385:3)\n"
+        }
+      ]
+    }
+  ]
+}

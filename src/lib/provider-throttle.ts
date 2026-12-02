@@ -11,6 +11,8 @@
  * everything else passes straight through untouched.
  */
 
+import { Agent, setGlobalDispatcher } from "undici";
+
 import { ProviderError } from "./provider-error";
 import { repairToolCallsInCompletion } from "./tool-json";
 import { noteActivity } from "./run-context";
@@ -232,6 +234,17 @@ declare global {
 export function installProviderThrottle(): void {
   if (globalThis.__pixeThrottleInstalled) return;
   globalThis.__pixeThrottleInstalled = true;
+
+  /*
+   * Node's fetch gives up on a response after 300 s without headers. A local
+   * model partly on the CPU can take longer than that to answer a long
+   * prompt, and every such call failed as "fetch failed" at 303 s (Pixe
+   * Bench, qwen2.5-coder:7b on a 6 GB GPU) - ending runs that were working.
+   * Model calls get PIXE_MODEL_TIMEOUT_MS instead (default 30 minutes);
+   * cancelling a run still stops them at once.
+   */
+  const timeout = Number(process.env.PIXE_MODEL_TIMEOUT_MS ?? 30 * 60_000);
+  setGlobalDispatcher(new Agent({ headersTimeout: timeout, bodyTimeout: timeout }));
 
   const original = globalThis.fetch.bind(globalThis);
 

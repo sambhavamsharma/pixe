@@ -87,6 +87,7 @@
     "sonner": "^2.0.7",
     "superjson": "^2.2.5",
     "tailwind-merge": "^3.4.0",
+    "undici": "7.24.4",
     "unpdf": "^1.8.1",
     "vaul": "^1.1.2",
     "zod": "^4.1.12"
