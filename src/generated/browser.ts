@@ -150,3 +150,33 @@ export type Lesson = Prisma.LessonModel
  *  * switch profiles - see src/lib/local-profiles.ts.
  */
 export type LocalProfile = Prisma.LocalProfileModel
+/**
+ * Model Operator
+ *
+ */
+export type Operator = Prisma.OperatorModel
+/**
+ * Model OperatorWork
+ *
+ */
+export type OperatorWork = Prisma.OperatorWorkModel
+/**
+ * Model OperatorReport
+ *
+ */
+export type OperatorReport = Prisma.OperatorReportModel
+/**
+ * Model OperatorMemory
+ *
+ */
+export type OperatorMemory = Prisma.OperatorMemoryModel
+/**
+ * Model OperatorAudit
+ *
+ */
+export type OperatorAudit = Prisma.OperatorAuditModel
+/**
+ * Model OperatorControl
+ *
+ */
+export type OperatorControl = Prisma.OperatorControlModel

@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { SignInButton, SignUpButton } from "@clerk/nextjs";
+import { RadioTower } from "lucide-react";
 import { WhenSignedIn, WhenSignedOut } from "@/lib/auth-client";
 
 import { UserControl } from "@/components/user-components";
@@ -83,6 +84,9 @@ export const HeroNavActions = () => {
           </WhenSignedOut>
 
           <WhenSignedIn>
+            <Link href="/operators" className="icon-btn" aria-label="Operators" title="Operators">
+              <RadioTower aria-hidden />
+            </Link>
             <HistoryButton />
             <Link
               href="/settings"

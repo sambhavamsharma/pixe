@@ -10,7 +10,7 @@ import { allMembers, NETWORK_ALIASES, type TeamRoster } from "./team-roster";
  * record - a member that left no trace line is "idle", not guessed at.
  */
 
-export type MemberState = "working" | "done" | "failed" | "idle" | "passed" | "warning";
+export type MemberState = "working" | "done" | "failed" | "idle" | "passed" | "warning" | "incomplete";
 
 export interface MemberStatus {
   id: string;
@@ -28,7 +28,9 @@ export interface MemberStatus {
   /** The member's last reply, or for a check its last verdict. */
   last: string | null;
   lastAt: string | null;
-  recentTools: { tool: string; args: string; ok: boolean; resultChars: number; at: string }[];
+  model: string | null;
+  filesWritten: string[];
+  recentTools: { tool: string; args: string; ok: boolean; resultChars: number; at: string; filesWritten?: string[] }[];
   gateNotes: { label: string; detail: string; at: string }[];
 }
 
@@ -46,14 +48,14 @@ export interface TeamStatus {
   timeline: TimelineSegment[];
   totals: { calls: number; requests: number; tokens: number; modelMs: number; wallMs: number };
   insights: string[];
+  events: { id: string; at: string; label: string; kind: "agent" | "tool" | "decision"; filesWritten?: string[]; failed?: boolean }[];
 }
 
 export interface TeamFacts {
   running: boolean;
-  /** Final message type of the run's reply, if any. */
-  outcome: string | null;
-  /** Website: the latest full verification outcome. */
+  /** Website: the full verification attached to this run. */
   verification?: string | null;
+  verificationRunning?: boolean;
   /** Repo: whether the delivered branch's checks passed. */
   checksPassed?: boolean | null;
 }
@@ -61,14 +63,13 @@ export interface TeamFacts {
 const idOf = (agent: string | null) => (agent ? (NETWORK_ALIASES[agent] ?? agent) : "?");
 
 function lastReply(e: ModelCallEntry): string | null {
-  if (!e.response) return e.error ?? null;
+  if (!e.response) return null;
   try {
-    const parsed = JSON.parse(e.response) as { choices?: { message?: { content?: unknown; tool_calls?: { function?: { name?: string } }[] } }[] };
+    const parsed = JSON.parse(e.response) as { choices?: { message?: { content?: unknown } }[] };
     const msg = parsed.choices?.[0]?.message;
     const text = typeof msg?.content === "string" ? msg.content.trim() : "";
-    if (text) return text.slice(0, 600);
-    const calls = (msg?.tool_calls ?? []).map((c) => c.function?.name).filter(Boolean);
-    return calls.length ? `(called ${calls.join(", ")})` : null;
+    if (text) return text.replace(/<\/?(?:task_summary|phase_report|plan_summary|final_answer)>/gi, "").trim().slice(0, 2400);
+    return null;
   } catch {
     return null;
   }
@@ -89,6 +90,8 @@ const blank = (id: string): MemberStatus => ({
   errors: [],
   last: null,
   lastAt: null,
+  model: null,
+  filesWritten: [],
   recentTools: [],
   gateNotes: [],
 });
@@ -102,6 +105,7 @@ export function buildTeamStatus(roster: TeamRoster, entries: TraceEntry[], facts
   let branchUsed: string | null = null;
   let lastActor: string | null = null;
   const timeline: TimelineSegment[] = [];
+  const events: TeamStatus["events"] = [];
 
   for (const e of entries) {
     const t = Date.parse(e.at);
@@ -112,6 +116,7 @@ export function buildTeamStatus(roster: TeamRoster, entries: TraceEntry[], facts
       m.tokensIn += e.usage?.prompt ?? e.estTokens;
       m.tokensOut += e.usage?.completion ?? 0;
       m.modelMs += e.latencyMs;
+      m.model = e.model ?? m.model;
       if (!e.ok && e.error) m.errors.push(e.error.slice(0, 200));
       m.last = lastReply(e) ?? m.last;
       m.lastAt = e.at;
@@ -123,6 +128,7 @@ export function buildTeamStatus(roster: TeamRoster, entries: TraceEntry[], facts
         prev.end = t;
         prev.calls += 1;
       } else timeline.push({ id: m.id, start, end: t, calls: 1 });
+      if (!e.ok || !e.toolCalls.length) events.push({ id: m.id, at: e.at, label: e.ok ? "Model reply recorded" : "Model call failed", kind: "agent", failed: !e.ok });
     } else if (e.kind === "tool") {
       const m = get(idOf(e.agent));
       m.toolMs += e.latencyMs;
@@ -133,10 +139,20 @@ export function buildTeamStatus(roster: TeamRoster, entries: TraceEntry[], facts
       if (!e.ok) c.errors += 1;
       per.set(e.tool, c);
       toolCounts.set(m.id, per);
-      m.recentTools.push({ tool: e.tool, args: (e as ToolCallEntry).args.slice(0, 160), ok: e.ok, resultChars: e.resultChars, at: e.at });
+      m.recentTools.push({ tool: e.tool, args: (e as ToolCallEntry).args.slice(0, 160), ok: e.ok, resultChars: e.resultChars, at: e.at, filesWritten: e.filesWritten });
+      if (e.filesWritten?.length) m.filesWritten = [...new Set([...m.filesWritten, ...e.filesWritten])].slice(0, 60);
       if (m.recentTools.length > 8) m.recentTools.shift();
       m.lastAt = e.at;
+      if (m.calls === 0) m.state = e.ok ? "done" : "failed";
+      lastActor = m.id;
+      events.push({ id: m.id, at: e.at, label: e.tool, kind: "tool", filesWritten: e.filesWritten, failed: !e.ok });
     } else if (e.kind === "note") {
+      if (e.label === "agent: turn started") {
+        const m = get(idOf(e.agent));
+        lastActor = m.id;
+        m.lastAt = e.at;
+        continue;
+      }
       if (e.label.startsWith("history fitted")) {
         get(idOf(e.agent)).historyTrims += 1;
         continue;
@@ -149,6 +165,7 @@ export function buildTeamStatus(roster: TeamRoster, entries: TraceEntry[], facts
       m.lastAt = e.at;
       m.state = /fail|nothing/.test(label) ? "failed" : "passed";
       lastActor = m.id;
+      events.push({ id: m.id, at: e.at, label, kind: "decision", failed: m.state === "failed" });
       const chose = /^router chose (\w+)/.exec(label);
       if (chose) branchUsed = chose[1];
     }
@@ -160,10 +177,8 @@ export function buildTeamStatus(roster: TeamRoster, entries: TraceEntry[], facts
 
   // Checks recorded elsewhere than the trace.
   if (roster.mode === "website") {
-    if (facts.outcome === "RESULT" || facts.outcome === "PARTIAL") get("quick-gate").state = "passed";
     const v = facts.verification;
-    if (v) get("full-checks").state = v === "verified" ? "passed" : v === "verified_with_warnings" ? "warning" : "failed";
-    if (v) get("full-checks").last = `Latest verification: ${v.replace(/_/g, " ")}`;
+    if (v) get("full-checks").state = v === "verified" ? "passed" : v === "verified_with_warnings" ? "warning" : v === "incomplete" ? "incomplete" : "failed";
   }
   if (roster.mode === "repo" && facts.checksPassed != null) {
     get("integration-gate").state = facts.checksPassed ? "passed" : "failed";
@@ -171,7 +186,7 @@ export function buildTeamStatus(roster: TeamRoster, entries: TraceEntry[], facts
   }
   if (roster.mode !== "chat") branchUsed = roster.branches[0]?.id ?? null;
 
-  const active = facts.running ? lastActor : null;
+  const active = facts.running ? (facts.verificationRunning ? "full-checks" : lastActor) : null;
   if (active) get(active).state = "working";
 
   const all = Object.values(members);
@@ -183,7 +198,7 @@ export function buildTeamStatus(roster: TeamRoster, entries: TraceEntry[], facts
     wallMs: timeline.length ? timeline.at(-1)!.end - timeline[0].start : 0,
   };
 
-  return { branchUsed, active, members, timeline, totals, insights: insights(all, totals) };
+  return { branchUsed, active, members, timeline, totals, insights: insights(all, totals), events: events.slice(-60).reverse() };
 }
 
 function insights(all: MemberStatus[], totals: TeamStatus["totals"]): string[] {

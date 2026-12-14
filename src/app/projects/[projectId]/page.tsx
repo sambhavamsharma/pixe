@@ -10,10 +10,13 @@ interface Props {
     params: Promise<{
         projectId: string;
     }>;
+    searchParams: Promise<{ tab?: string; revision?: string }>;
 }
 
-const Page = async ({ params }: Props) => {
+const Page = async ({ params, searchParams }: Props) => {
     const { projectId } = await params;
+    const { tab, revision } = await searchParams;
+    const parsedRevision = typeof revision === "string" && /^\d+$/.test(revision) ? Number(revision) : NaN;
 
     const queryClient = getQueryClient();
     void queryClient.prefetchQuery(
@@ -27,7 +30,10 @@ const Page = async ({ params }: Props) => {
         <HydrationBoundary state={dehydrate(queryClient)}>
             <ErrorBoundary fallback={<p>Error!</p>}>
                 <Suspense fallback={<p>Loading...</p>}>
-                    <ProjectView projectId={projectId} />
+                    <ProjectView key={`${projectId}:${tab ?? ""}:${revision ?? ""}`} projectId={projectId}
+                        openHistory={tab === "history"}
+                        revision={Number.isSafeInteger(parsedRevision) && parsedRevision <= 2147483647 ? parsedRevision : undefined}
+                    />
                 </Suspense>
             </ErrorBoundary>
         </HydrationBoundary>

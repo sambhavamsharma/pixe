@@ -5,6 +5,7 @@ import type { Metadata, Viewport } from "next";
 import { HeroComposer } from "@/modules/home/ui/components/hero-composer";
 import { HeroShaders } from "@/modules/home/ui/components/hero-shaders";
 import { HeroNavActions } from "@/modules/home/ui/components/hero-nav-actions";
+import { OperatorHomeActivity } from "@/modules/operator/ui/home-activity";
 
 /**
  * Pixe landing hero.
@@ -302,6 +303,7 @@ const CSS = `
   gap: calc(var(--hero-gap) * var(--vu));
   padding-bottom: calc(4 * var(--vu));
 }
+.hero:has([aria-label="Operator activity"]) { gap: clamp(14px, 3.5vh, 38px); }
 
 .h1 {
   font-family: var(--font-display);
@@ -1190,6 +1192,7 @@ export default function Page() {
           <main className="hero">
             <h1 className="h1">Describe it. Pixe builds it.</h1>
             <HeroComposer />
+            <OperatorHomeActivity />
           </main>
 
           <footer className="proof">

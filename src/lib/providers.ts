@@ -113,7 +113,7 @@ export const PROVIDER_INFO: Record<ProviderId, ProviderInfo> = {
     local: true,
     needsApiKey: false,
     defaultBaseUrl: "http://localhost:5273/v1",
-    hint: 'Start it with "foundry service start", then "foundry model run <model>".',
+    hint: 'Run "foundry server start", then "foundry model load <model>". Use the endpoint reported by "foundry server status".',
     recommended: [
       "qwen2.5-coder-7b-instruct-generic-gpu",
       "qwen2.5-0.5b-instruct-generic-gpu",

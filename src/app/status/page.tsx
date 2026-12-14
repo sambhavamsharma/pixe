@@ -36,6 +36,7 @@ const PROVIDER_NAME: Record<string, string> = {
 
 const JOB_LABEL: Record<string, string> = {
   "project-task": "Build",
+  "operator-website": "Operator website build",
   quality: "Checks",
   "verify-after-edit": "Re-check",
   "edit-text": "Text edit",

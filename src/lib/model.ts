@@ -135,7 +135,7 @@ export const makeModelFactory = (
       });
     }
 
-    return openai({
+    const model = openai({
       model: modelId,
       baseUrl: config.baseUrl,
       apiKey: config.apiKey,
@@ -152,6 +152,17 @@ export const makeModelFactory = (
         ...(noThink ? { reasoning_effort: "none" } : {}),
       } as unknown as OpenAiParams,
     });
+    if (config.provider === "foundry") {
+      const applyDefaults = model.onCall;
+      model.onCall = (adapter, body) => {
+        applyDefaults?.(adapter, body);
+        // Foundry accepts function schemas but currently rejects constrained decoding.
+        for (const tool of body.tools ?? []) {
+          if (tool.type === "function") tool.function.strict = false;
+        }
+      };
+    }
+    return model;
   };
 };
 

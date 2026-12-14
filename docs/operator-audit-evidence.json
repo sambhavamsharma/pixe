@@ -1,0 +1,466 @@
+{
+  "startedAt": "2026-12-13T16:16:39.186Z",
+  "finishedAt": "2026-12-13T16:27:38.553Z",
+  "runs": [
+    {
+      "id": "initial-production-audit",
+      "startedAt": "2026-12-13T16:16:39.186Z",
+      "finishedAt": "2026-12-13T16:19:56.450Z",
+      "appPort": 56694,
+      "casesUsed": [
+        "A11",
+        "A14"
+      ]
+    },
+    {
+      "id": "updated-production-audit",
+      "startedAt": "2026-12-13T16:23:31.634Z",
+      "finishedAt": "2026-12-13T16:25:35.275Z",
+      "appPort": 58183,
+      "casesUsed": [
+        "A01",
+        "A02",
+        "A03",
+        "A04",
+        "A05",
+        "A06",
+        "A07",
+        "A08",
+        "A09",
+        "A10",
+        "A12",
+        "A13",
+        "A15",
+        "A16"
+      ]
+    },
+    {
+      "id": "verification-and-model-retest",
+      "startedAt": "2026-12-13T16:26:10.559Z",
+      "finishedAt": "2026-12-13T16:27:38.553Z",
+      "appPort": 62923,
+      "casesUsed": [
+        "A11",
+        "A14"
+      ]
+    },
+    {
+      "id": "autonomy-retest",
+      "startedAt": "2026-12-13T16:26:59.277Z",
+      "finishedAt": "2026-12-13T16:27:20.995Z",
+      "appPort": 53364,
+      "casesUsed": [
+        "A17"
+      ]
+    }
+  ],
+  "cases": [
+    {
+      "id": "A01",
+      "name": "Personal wizard, named successor, real scope, Shadow and early activation denial",
+      "status": "PASS",
+      "elapsedMs": 1260,
+      "evidence": {
+        "operator": "cmxm1zk7j0009ga8c6vgjhnjg",
+        "status": "shadow",
+        "level": 1,
+        "project": "105502e1-cf56-454d-b11d-eecfad19d7d9",
+        "shadowEndsAt": "2026-12-27T16:23:41.927Z",
+        "publishPolicy": "blocked",
+        "monthlyPaise": 25000,
+        "dailyActions": 30
+      },
+      "run": "updated-production-audit"
+    },
+    {
+      "id": "A02",
+      "name": "Enterprise wizard, separate local admin decision and Shadow website guard",
+      "status": "PASS",
+      "elapsedMs": 8436,
+      "evidence": {
+        "operator": "cmxm1zl2z000vga8c3wbeopfy",
+        "status": "shadow",
+        "level": 2,
+        "proposal": "cmxm1zly30016ga8cde3nq0t7",
+        "websiteJobs": 0,
+        "decision": {
+          "id": "cmxm1zljn0013ga8csvzi8wa4",
+          "operatorId": "cmxm1zl2z000vga8c3wbeopfy",
+          "actor": "operator-audit-default",
+          "event": "autonomy_approved",
+          "target": null,
+          "policy": null,
+          "correlationId": "d4c921fb-bd4c-4855-a2e7-c62f2688899d",
+          "step": null,
+          "costPaise": 0,
+          "detail": "Approved for the isolated local Shadow review.",
+          "createdAt": "2026-12-13T16:23:43.564Z"
+        }
+      },
+      "run": "updated-production-audit"
+    },
+    {
+      "id": "A03",
+      "name": "Real clock schedules work and produces self-originated work with evidence",
+      "status": "PASS",
+      "elapsedMs": 2616,
+      "evidence": {
+        "scheduled": "cmxm1zkfx000kga8c3d5jswm2",
+        "work": [
+          {
+            "id": "cmxm1zkfx000kga8c3d5jswm2",
+            "origin": "schedule",
+            "status": "recommended"
+          },
+          {
+            "id": "cmxm1zkg4000oga8cnpap0acl",
+            "origin": "self",
+            "status": "recommended"
+          }
+        ]
+      },
+      "run": "updated-production-audit"
+    },
+    {
+      "id": "A04",
+      "name": "Evaluate now in the browser, recommend, record agreement and scan accessibility",
+      "status": "PASS",
+      "elapsedMs": 7979,
+      "evidence": {
+        "work": "cmxm1zt7j0024ga8c07a40szg",
+        "agreement": {
+          "reviewed": 1,
+          "agreed": 1
+        },
+        "dashboardGoalCount": 3,
+        "mobileOverflow": false,
+        "axeViolations": []
+      },
+      "run": "updated-production-audit"
+    },
+    {
+      "id": "A05",
+      "name": "Real local profiles reject cross-owner scope, mutation and project removal",
+      "status": "PASS",
+      "elapsedMs": 7588,
+      "evidence": {
+        "foreignDetail": 404,
+        "foreignQueue": 404,
+        "foreignDeletion": 404,
+        "foreignScopeBinding": 403
+      },
+      "run": "updated-production-audit"
+    },
+    {
+      "id": "A06",
+      "name": "Pause, prioritize and dismiss user work, then promote, edit and forget its memory",
+      "status": "PASS",
+      "elapsedMs": 758,
+      "evidence": {
+        "work": "cmxm205570034ga8csonee13s",
+        "memory": "cmxm205bl003fga8c90r972z8",
+        "provenance": "work:cmxm205570034ga8csonee13s",
+        "expiresAt": "2027-03-13T16:24:09.192Z",
+        "confidence": 50
+      },
+      "run": "updated-production-audit"
+    },
+    {
+      "id": "A07",
+      "name": "Real process restart preserves paused work and memory, then resume executes it once",
+      "status": "PASS",
+      "elapsedMs": 8029,
+      "evidence": {
+        "work": "cmxm205ns003yga8c2zuz51cz",
+        "recoveredStatus": "recommended"
+      },
+      "run": "updated-production-audit"
+    },
+    {
+      "id": "A08",
+      "name": "Operator-type and global stops hold actual queued work until released",
+      "status": "PASS",
+      "elapsedMs": 30342,
+      "evidence": {
+        "types": [
+          "personal",
+          "enterprise",
+          "all"
+        ],
+        "heldForMsEach": 4700,
+        "nonAdminDenied": 403,
+        "released": true
+      },
+      "run": "updated-production-audit"
+    },
+    {
+      "id": "A09",
+      "name": "Real action accounting warns at the budget boundary and enforces the daily cap",
+      "status": "PASS",
+      "elapsedMs": 12304,
+      "evidence": [
+        {
+          "cap": "monthly",
+          "operator": "cmxm20z9j0036ga9sgqcmc799",
+          "costPaise": 10,
+          "reason": "The monthly spending limit would be exceeded.",
+          "warned": true
+        },
+        {
+          "cap": "daily",
+          "operator": "cmxm214680048ga9shdqnfcbq",
+          "costPaise": 10,
+          "reason": "The daily action limit would be exceeded.",
+          "warned": false
+        }
+      ],
+      "run": "updated-production-audit"
+    },
+    {
+      "id": "A10",
+      "name": "Actual due review date auto-suspends and recertification returns to Shadow",
+      "status": "PASS",
+      "elapsedMs": 16237,
+      "evidence": {
+        "operator": "cmxm218rc0056ga9s63yzjtei",
+        "originalReviewDate": "2026-12-13T16:25:14.302Z",
+        "record": {
+          "id": "cmxm21l07006dga9sfzwcr9xt",
+          "operatorId": "cmxm218rc0056ga9s63yzjtei",
+          "actor": "pixe:operator-worker",
+          "event": "suspended",
+          "target": null,
+          "policy": "blocked",
+          "correlationId": "921e837e-581e-4456-a50d-84c3a782366d",
+          "step": null,
+          "costPaise": 0,
+          "detail": "The recertification date passed.",
+          "createdAt": "2026-12-13T16:25:16.178Z"
+        },
+        "newReviewDate": "2027-03-13T16:25:16.310Z"
+      },
+      "run": "updated-production-audit"
+    },
+    {
+      "id": "A11",
+      "name": "Real Pixie website verification creates one scoped local job event",
+      "status": "PASS",
+      "elapsedMs": 56509,
+      "evidence": {
+        "preview": "http://localhost:3251",
+        "qualityRun": "cmxm23dyo0024ga2ox1e0iu0k",
+        "outcome": "verified_with_warnings",
+        "checksPassed": 15,
+        "blocking": 0,
+        "findings": [
+          {
+            "id": "a11y:/",
+            "status": "failed",
+            "severity": "warning",
+            "message": "1 serious or critical violation(s): Documents must have <title> element to aid in navigation"
+          }
+        ],
+        "job": "cmxm23d6f0022ga2oqkupxe64",
+        "observedWork": "cmxm240zm002nga2osxbd80f4",
+        "eventDelayMs": 1237,
+        "failedVerification": {
+          "qualityRun": "cmxm249a9003dga2o9x1ewnay",
+          "outcome": "failed",
+          "blocking": 3,
+          "failedCheck": "stylesheet-import"
+        }
+      },
+      "run": "verification-and-model-retest"
+    },
+    {
+      "id": "A12",
+      "name": "Actual project removal immediately hides former scoped work and memory",
+      "status": "PASS",
+      "elapsedMs": 1125,
+      "evidence": {
+        "operator": "cmxm1zk7j0009ga8c6vgjhnjg",
+        "immediateProject": null,
+        "visibleWork": 0,
+        "visibleMemory": 0,
+        "suspension": {
+          "id": "cmxm21mdu006rga9swfgnoyyp",
+          "operatorId": "cmxm1zk7j0009ga8c6vgjhnjg",
+          "actor": "pixe:operator-worker",
+          "event": "suspended",
+          "target": null,
+          "policy": "blocked",
+          "correlationId": "09c7395f-6bba-4eb4-ab57-312c623880b7",
+          "step": null,
+          "costPaise": 0,
+          "detail": "The owner lost access to the scoped project.",
+          "createdAt": "2026-12-13T16:25:17.964Z"
+        }
+      },
+      "run": "updated-production-audit"
+    },
+    {
+      "id": "A13",
+      "name": "Real local emergency stop cancels queued work and freezes memory",
+      "status": "PASS",
+      "elapsedMs": 305,
+      "evidence": {
+        "status": "stopped",
+        "elapsedToConfirmedStopMs": 128,
+        "audit": {
+          "id": "cmxm21mq20070ga9swxz5qh7s",
+          "operatorId": "cmxm1zl2z000vga8c3wbeopfy",
+          "actor": "local-de0b783e-1072-4a96-8e43-cf05378cd941",
+          "event": "stop",
+          "target": null,
+          "policy": null,
+          "correlationId": "edf43138-f482-4439-a6fb-3eb1e3c8f3ce",
+          "step": null,
+          "costPaise": 0,
+          "detail": "Audited emergency stop of local work.",
+          "createdAt": "2026-12-13T16:25:18.406Z"
+        }
+      },
+      "run": "updated-production-audit"
+    },
+    {
+      "id": "A14",
+      "name": "Real local model drafts and refines a structured mission through Pixie",
+      "status": "PASS",
+      "elapsedMs": 10357,
+      "evidence": {
+        "model": "pixie-audit-qwen",
+        "modelsStatus": 200,
+        "initialNotice": "Draft goals are ready for review.",
+        "initial": [
+          {
+            "metric": "completedJobs",
+            "target": 4
+          },
+          {
+            "metric": "verificationRuns",
+            "target": 2
+          },
+          {
+            "metric": "verifiedReports",
+            "target": 1
+          }
+        ],
+        "revisedNotice": "Refinement applied to the draft.",
+        "revised": [
+          {
+            "metric": "completedJobs",
+            "target": 4
+          },
+          {
+            "metric": "verificationRuns",
+            "target": 12
+          },
+          {
+            "metric": "verifiedReports",
+            "target": 1
+          }
+        ]
+      },
+      "run": "verification-and-model-retest"
+    },
+    {
+      "id": "A15",
+      "name": "Local-only rejects a hosted-model configuration before drafting and keeps template onboarding available",
+      "status": "PASS",
+      "elapsedMs": 104,
+      "evidence": {
+        "denied": 403,
+        "fallbackSource": "template",
+        "goalCount": 3
+      },
+      "run": "updated-production-audit"
+    },
+    {
+      "id": "A16",
+      "name": "Emergency incident recovery requires an administrator and redeploys into Shadow",
+      "status": "PASS",
+      "elapsedMs": 391,
+      "evidence": {
+        "recoveredStatus": "shadow",
+        "cancelledWorkRemainsClosed": true,
+        "recoveryAudit": [
+          {
+            "event": "release",
+            "actor": "operator-audit-default",
+            "correlationId": "52f88b86-bf1e-43c3-b01c-3bb7caa42054"
+          },
+          {
+            "event": "beginReview",
+            "actor": "operator-audit-default",
+            "correlationId": "5ebfde67-0fad-4dd7-894c-adfa5b21e8a5"
+          }
+        ]
+      },
+      "run": "updated-production-audit"
+    },
+    {
+      "id": "A17",
+      "name": "Changes to autonomy are audited and premature Level 3 is rejected",
+      "status": "PASS",
+      "elapsedMs": 318,
+      "evidence": {
+        "current": 2,
+        "pendingLevel3": null,
+        "decisions": [
+          {
+            "actor": "local-86376db8-04e1-404a-a278-712baa39d653",
+            "description": "Requested autonomy level 2 (previous level 1).",
+            "correlationId": "9190d32d-898b-4ae5-9de3-1f53b643987f"
+          },
+          {
+            "actor": "local-86376db8-04e1-404a-a278-712baa39d653",
+            "description": "Requested autonomy level 1 (previous level 2).",
+            "correlationId": "212665e6-3bc0-416a-bd14-f6adeeff8c68"
+          }
+        ]
+      },
+      "run": "autonomy-retest"
+    }
+  ],
+  "baselineRegressions": [
+    {
+      "id": "A11",
+      "name": "Real Pixie website verification creates one scoped local job event",
+      "status": "PASS",
+      "elapsedMs": 62787,
+      "evidence": {
+        "preview": "http://localhost:3129",
+        "qualityRun": "cmxm1sw0i0061gatwibyq9zdk",
+        "outcome": "verified_with_warnings",
+        "checksPassed": 15,
+        "blocking": 0,
+        "findings": [
+          {
+            "id": "a11y:/",
+            "status": "error",
+            "severity": "warning",
+            "message": "axe could not analyse the page: page.evaluate: ReferenceError: t is not defined\n    at o (eval at evaluate (:311:30), <anonymous>:1:351)\n    at eval (eval at evaluate (:311:30), <anonymous>:1:657207)\n    at eval (<anonymous>)\n    at UtilityScript.evaluate (<anonymous>:311:30)\n    at UtilityScript.<anonymous> (<anonymous>:1:44)"
+          }
+        ],
+        "job": "cmxm1sv3c005ygatwtd81qcbm",
+        "observedWork": "cmxm1tn0d006ugatwxjn0rd32",
+        "eventDelayMs": 1127,
+        "failedVerification": {
+          "qualityRun": "cmxm1tvbj007ngatwy9lpmqa1",
+          "outcome": "failed",
+          "blocking": 3,
+          "failedCheck": "stylesheet-import"
+        }
+      },
+      "run": "initial-production-audit"
+    },
+    {
+      "id": "A14",
+      "name": "Real local model drafts and refines a structured mission through Pixie",
+      "status": "FAIL",
+      "elapsedMs": 29924,
+      "evidence": "The refined browser form needs a verificationRuns goal.",
+      "run": "initial-production-audit"
+    }
+  ]
+}

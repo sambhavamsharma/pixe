@@ -65,7 +65,13 @@ export const ModelName = {
   Job: 'Job',
   WorkerHeartbeat: 'WorkerHeartbeat',
   Lesson: 'Lesson',
-  LocalProfile: 'LocalProfile'
+  LocalProfile: 'LocalProfile',
+  Operator: 'Operator',
+  OperatorWork: 'OperatorWork',
+  OperatorReport: 'OperatorReport',
+  OperatorMemory: 'OperatorMemory',
+  OperatorAudit: 'OperatorAudit',
+  OperatorControl: 'OperatorControl'
 } as const
 
 export type ModelName = (typeof ModelName)[keyof typeof ModelName]
@@ -369,6 +375,134 @@ export const LocalProfileScalarFieldEnum = {
 } as const
 
 export type LocalProfileScalarFieldEnum = (typeof LocalProfileScalarFieldEnum)[keyof typeof LocalProfileScalarFieldEnum]
+
+
+export const OperatorScalarFieldEnum = {
+  id: 'id',
+  name: 'name',
+  avatar: 'avatar',
+  mission: 'mission',
+  kind: 'kind',
+  ownerId: 'ownerId',
+  successorId: 'successorId',
+  projectId: 'projectId',
+  status: 'status',
+  resumeStatus: 'resumeStatus',
+  autonomy: 'autonomy',
+  pendingLevel: 'pendingLevel',
+  level2Since: 'level2Since',
+  shadowEndsAt: 'shadowEndsAt',
+  reviewAt: 'reviewAt',
+  expiresAt: 'expiresAt',
+  rhythm: 'rhythm',
+  schedule: 'schedule',
+  timezone: 'timezone',
+  scheduleKey: 'scheduleKey',
+  eventAt: 'eventAt',
+  eventId: 'eventId',
+  proactive: 'proactive',
+  proactiveKey: 'proactiveKey',
+  weeklyReport: 'weeklyReport',
+  weeklyKey: 'weeklyKey',
+  capabilities: 'capabilities',
+  publishPolicy: 'publishPolicy',
+  monthlyPaise: 'monthlyPaise',
+  dailyActions: 'dailyActions',
+  planDepth: 'planDepth',
+  goals: 'goals',
+  createdAt: 'createdAt',
+  updatedAt: 'updatedAt'
+} as const
+
+export type OperatorScalarFieldEnum = (typeof OperatorScalarFieldEnum)[keyof typeof OperatorScalarFieldEnum]
+
+
+export const OperatorWorkScalarFieldEnum = {
+  id: 'id',
+  operatorId: 'operatorId',
+  origin: 'origin',
+  sourceKey: 'sourceKey',
+  sourceRef: 'sourceRef',
+  revisionNote: 'revisionNote',
+  websiteBrief: 'websiteBrief',
+  websiteJobId: 'websiteJobId',
+  title: 'title',
+  priority: 'priority',
+  status: 'status',
+  plan: 'plan',
+  nextStep: 'nextStep',
+  observation: 'observation',
+  draft: 'draft',
+  approvalStatus: 'approvalStatus',
+  approvalUntil: 'approvalUntil',
+  decidedBy: 'decidedBy',
+  decidedAt: 'decidedAt',
+  decisionReason: 'decisionReason',
+  shadowMatch: 'shadowMatch',
+  reason: 'reason',
+  attempts: 'attempts',
+  retryAt: 'retryAt',
+  createdAt: 'createdAt',
+  updatedAt: 'updatedAt'
+} as const
+
+export type OperatorWorkScalarFieldEnum = (typeof OperatorWorkScalarFieldEnum)[keyof typeof OperatorWorkScalarFieldEnum]
+
+
+export const OperatorReportScalarFieldEnum = {
+  workId: 'workId',
+  projectId: 'projectId',
+  body: 'body',
+  createdAt: 'createdAt',
+  verifiedAt: 'verifiedAt',
+  retractedAt: 'retractedAt'
+} as const
+
+export type OperatorReportScalarFieldEnum = (typeof OperatorReportScalarFieldEnum)[keyof typeof OperatorReportScalarFieldEnum]
+
+
+export const OperatorMemoryScalarFieldEnum = {
+  id: 'id',
+  operatorId: 'operatorId',
+  kind: 'kind',
+  content: 'content',
+  provenance: 'provenance',
+  sensitivity: 'sensitivity',
+  confidence: 'confidence',
+  status: 'status',
+  expiresAt: 'expiresAt',
+  createdAt: 'createdAt',
+  updatedAt: 'updatedAt'
+} as const
+
+export type OperatorMemoryScalarFieldEnum = (typeof OperatorMemoryScalarFieldEnum)[keyof typeof OperatorMemoryScalarFieldEnum]
+
+
+export const OperatorAuditScalarFieldEnum = {
+  id: 'id',
+  operatorId: 'operatorId',
+  actor: 'actor',
+  event: 'event',
+  target: 'target',
+  policy: 'policy',
+  correlationId: 'correlationId',
+  step: 'step',
+  costPaise: 'costPaise',
+  detail: 'detail',
+  createdAt: 'createdAt'
+} as const
+
+export type OperatorAuditScalarFieldEnum = (typeof OperatorAuditScalarFieldEnum)[keyof typeof OperatorAuditScalarFieldEnum]
+
+
+export const OperatorControlScalarFieldEnum = {
+  id: 'id',
+  stopped: 'stopped',
+  actor: 'actor',
+  updatedAt: 'updatedAt'
+} as const
+
+export type OperatorControlScalarFieldEnum = (typeof OperatorControlScalarFieldEnum)[keyof typeof OperatorControlScalarFieldEnum]
 
 
 export const SortOrder = {

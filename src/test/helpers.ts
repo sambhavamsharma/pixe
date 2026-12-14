@@ -83,7 +83,10 @@ export async function writeTree(dir: string, files: Record<string, string>): Pro
  */
 export function useTempDatabase(): string {
   const dir = tempDir("db");
-  const url = `file:${path.join(dir, "test.db").replace(/\\/g, "/")}`;
+  const file = path.join(dir, "test.db");
+  // The Prisma schema engine on Windows expects the SQLite file to exist.
+  fsSync.writeFileSync(file, "");
+  const url = `file:${file.replace(/\\/g, "/")}`;
   execSync("npx prisma db push --skip-generate", {
     cwd: path.resolve(__dirname, "../.."),
     env: { ...process.env, DATABASE_URL: url },

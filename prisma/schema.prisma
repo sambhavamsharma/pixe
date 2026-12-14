@@ -536,3 +536,134 @@ model LocalProfile {
   lastUsedAt DateTime @default(now())
 }
 
+model Operator {
+  id            String   @id @default(cuid())
+  name          String
+  avatar        String   @default("comet")
+  mission       String
+  kind          String
+  ownerId       String
+  successorId   String
+  projectId     String
+  status        String   @default("draft")
+  resumeStatus  String?
+  autonomy      Int
+  pendingLevel  Int?
+  level2Since   DateTime?
+  shadowEndsAt  DateTime?
+  reviewAt      DateTime
+  expiresAt     DateTime?
+  rhythm        String
+  schedule      String
+  timezone      String
+  scheduleKey   String?
+  eventAt       DateTime?
+  eventId       String?
+  proactive     Boolean  @default(false)
+  proactiveKey  String?
+  weeklyReport  Boolean  @default(false)
+  weeklyKey     String?
+  capabilities  String
+  publishPolicy String
+  monthlyPaise  Int
+  dailyActions  Int
+  planDepth     Int
+  goals         String
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  work    OperatorWork[]
+  memory  OperatorMemory[]
+  audit   OperatorAudit[]
+
+  @@index([ownerId, createdAt])
+  @@index([successorId, status])
+  @@index([status])
+}
+
+model OperatorWork {
+  id             String   @id @default(cuid())
+  operatorId     String
+  operator       Operator @relation(fields: [operatorId], references: [id], onDelete: Cascade)
+  origin         String
+  sourceKey      String?
+  sourceRef      String?
+  revisionNote   String?
+  websiteBrief   String?
+  websiteJobId   String?  @unique
+  title          String
+  priority       Int
+  status         String   @default("queued")
+  plan           String?
+  nextStep       Int      @default(0)
+  observation    String?
+  draft          String?
+  approvalStatus String?
+  approvalUntil  DateTime?
+  decidedBy      String?
+  decidedAt      DateTime?
+  decisionReason String?
+  shadowMatch    Boolean?
+  reason         String?
+  attempts       Int      @default(0)
+  retryAt        DateTime?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  report OperatorReport?
+
+  @@unique([operatorId, sourceKey])
+  @@index([operatorId, status, priority, createdAt])
+}
+
+model OperatorReport {
+  workId     String   @id
+  work       OperatorWork @relation(fields: [workId], references: [id], onDelete: Cascade)
+  projectId  String
+  body       String
+  createdAt  DateTime @default(now())
+  verifiedAt DateTime?
+  retractedAt DateTime?
+}
+
+model OperatorMemory {
+  id         String   @id @default(cuid())
+  operatorId String
+  operator   Operator @relation(fields: [operatorId], references: [id], onDelete: Cascade)
+  kind       String
+  content    String
+  provenance String
+  sensitivity String
+  confidence Int
+  status     String
+  expiresAt  DateTime
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([operatorId, expiresAt])
+}
+
+model OperatorAudit {
+  id            String   @id @default(cuid())
+  operatorId    String
+  operator      Operator @relation(fields: [operatorId], references: [id], onDelete: Cascade)
+  actor         String
+  event         String
+  target        String?
+  policy        String?
+  correlationId String
+  step          String?
+  costPaise     Int      @default(0)
+  detail        String?
+  createdAt     DateTime @default(now())
+
+  @@index([operatorId, createdAt])
+}
+
+model OperatorControl {
+  id        String   @id
+  stopped   Boolean  @default(false)
+  actor     String
+  updatedAt DateTime @updatedAt
+}
+

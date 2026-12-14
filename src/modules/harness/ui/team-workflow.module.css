@@ -1,0 +1,103 @@
+.shell {
+  container-type: inline-size;
+  --workflow-accent: light-dark(#087b69, #70dcc3);
+  --workflow-line: color-mix(in oklab, var(--workflow-accent) 19%, var(--border));
+  background: var(--background);
+}
+
+.hero {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  background: radial-gradient(ellipse at 85% 5%, color-mix(in oklab, var(--workflow-accent) 12%, transparent), transparent 59%),
+    linear-gradient(150deg, var(--card), var(--background) 85%);
+}
+
+.hero::after {
+  position: absolute;
+  inset: 0 0 0 22%;
+  z-index: -1;
+  background-image: radial-gradient(circle, var(--workflow-accent) 0.65px, transparent 0.85px);
+  background-size: 13px 13px;
+  mask-image: linear-gradient(116deg, transparent 28%, #000 85%);
+  opacity: 0.24;
+  content: "";
+  pointer-events: none;
+}
+
+.workspace {
+  display: grid;
+  align-items: start;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+@container (min-width: 730px) {
+  .workspace {
+    grid-template-columns: minmax(245px, 0.9fr) minmax(330px, 1.2fr);
+  }
+
+  .inspector {
+    position: sticky;
+    top: 0;
+  }
+}
+
+.route {
+  border-inline-start: 1px solid var(--workflow-line);
+  margin-inline-start: 6px;
+  padding-inline-start: 17px;
+}
+
+.step {
+  position: relative;
+}
+
+.step::before {
+  position: absolute;
+  z-index: 1;
+  inset: 27px auto auto -22px;
+  width: 9px;
+  height: 9px;
+  border: 1px solid var(--workflow-line);
+  border-radius: 50%;
+  background: var(--background);
+  content: "";
+}
+
+.step[data-recorded="true"]::before {
+  border-color: var(--workflow-accent);
+  background: color-mix(in oklab, var(--workflow-accent) 58%, var(--background));
+}
+
+.node {
+  border-color: color-mix(in oklab, var(--border) 85%, transparent);
+  background: color-mix(in oklab, var(--card), var(--background) 22%);
+  transition: background 160ms ease, border-color 160ms ease, box-shadow 160ms ease;
+}
+
+.node:hover {
+  border-color: color-mix(in oklab, var(--workflow-accent) 38%, var(--border));
+  background: var(--accent);
+}
+
+.node[aria-pressed="true"] {
+  border-color: color-mix(in oklab, var(--workflow-accent) 53%, var(--border));
+  background: linear-gradient(105deg, color-mix(in oklab, var(--workflow-accent) 11%, var(--card)), var(--card));
+  box-shadow: inset 2px 0 0 color-mix(in oklab, var(--workflow-accent) 68%, transparent);
+}
+
+.node:focus-visible {
+  outline: 2px solid var(--workflow-accent);
+  outline-offset: 2px;
+}
+
+.inspector {
+  border-color: color-mix(in oklab, var(--workflow-accent) 15%, var(--border));
+  box-shadow: 0 8px 28px color-mix(in oklab, #000 11%, transparent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .node {
+    transition: none;
+  }
+}

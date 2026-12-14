@@ -7,6 +7,9 @@ import prisma from "@/lib/db";
 import { replaceImageOp, replaceTextOp, restoreOp, restorePreviewOp, undoOp, type ReplaceTextInput } from "@/lib/edit-ops";
 import { encodeJobError, enqueueJob, WORKER_STALE_MS, type JobKind } from "@/lib/jobs";
 import { backgroundSettled, clearCancel, hasBackgroundWork, requestCancel } from "@/lib/run-context";
+import { runOperatorTick } from "@/modules/operator/server/runtime";
+import { captureOperatorRevision } from "@/modules/operator/server/comparison";
+import { startApprovedWebsiteRun } from "@/modules/operator/server/website";
 
 /**
  * The worker's side of the job queue (src/lib/jobs.ts): claim queued jobs, run
@@ -32,7 +35,7 @@ const HEARTBEAT_EVERY = 5;
 const RECOVER_EVERY = 10;
 const MAX_ATTEMPTS = 2;
 
-type Executor = (projectId: string, payload: Record<string, unknown>) => Promise<unknown>;
+type Executor = (projectId: string, payload: Record<string, unknown>, jobId: string) => Promise<unknown>;
 
 /*
  * What each kind of job does. Anything that leaves background work behind -
@@ -49,6 +52,15 @@ const EXECUTORS: Record<JobKind, Executor> = {
       // Only ever the shape the local-fallback procedure writes.
       providerOverride: isProviderOverride(p.providerOverride) ? p.providerOverride : undefined,
     }),
+  "operator-website": async (projectId, p, jobId) => {
+    if (typeof p.operatorId !== "string" || typeof p.workId !== "string") throw new Error("The Operator website job is missing its approval.");
+    const { operatorId, workId } = p;
+    return runProjectTask({ projectId, value: "", operatorJobId: jobId, prepareWebsiteRun: async () => {
+      const prepared = await startApprovedWebsiteRun({ projectId, jobId, operatorId, workId });
+      await captureOperatorRevision(jobId, "before").catch(() => {});
+      return prepared;
+    } });
+  },
   quality: async (projectId, p) => runQualityTask({ projectId, kind: (p.kind as QualityTaskKind) ?? "verify" }),
   "verify-after-edit": async (projectId) => verifyInBackground(projectId),
   "edit-text": async (projectId, p) => {
@@ -66,7 +78,11 @@ const EXECUTORS: Record<JobKind, Executor> = {
     verifyInBackground(projectId);
     return result;
   },
-  restore: async (projectId, p) => restoreOp({ projectId, checkpointId: String(p.checkpointId) }),
+  restore: async (projectId, p) => {
+    const result = await restoreOp({ projectId, checkpointId: String(p.checkpointId) });
+    verifyInBackground(projectId);
+    return result;
+  },
   "restore-preview": async (projectId) => restorePreviewOp({ projectId }),
 };
 
@@ -94,6 +110,7 @@ export function startJobConsumer(opts: { mode: "inline" | "external"; maxConcurr
   let ticks = 0;
   let busy = false;
   let stopped = false;
+  let operatorTick: Promise<void> | undefined;
 
   const log = (msg: string) => console.log(`[worker ${opts.mode}] ${msg}`);
 
@@ -135,6 +152,17 @@ export function startJobConsumer(opts: { mode: "inline" | "external"; maxConcurr
         data: { status: "error", stage: null, completedAt: new Date(), error: "Interrupted by a worker restart" },
       });
 
+      if (job.kind === "operator-website") {
+        await prisma.job.update({
+          where: { id: job.id },
+          data: {
+            status: job.stopRequested ? "cancelled" : "failed", finishedAt: new Date(),
+            error: encodeJobError(new Error("The website job was interrupted. Review the preview and approve a fresh request.")),
+          },
+        });
+        continue;
+      }
+
       if (job.status === "background") {
         // The result was already delivered; only its checks were cut short, so they run again.
         await prisma.job.update({ where: { id: job.id }, data: { status: "done", finishedAt: new Date() } });
@@ -171,14 +199,18 @@ export function startJobConsumer(opts: { mode: "inline" | "external"; maxConcurr
     try {
       if (!executor) throw new Error(`Unknown job kind "${job.kind}"`);
       const payload = JSON.parse(job.payload || "{}") as Record<string, unknown>;
-      const result = await executor(job.projectId, payload);
+      const result = await executor(job.projectId, payload, job.id);
       const encoded = result === undefined ? null : JSON.stringify(result);
       if (hasBackgroundWork(job.projectId)) {
         // The answer is out; what is left are checks a newer job may stop.
         await prisma.job.update({ where: { id: job.id }, data: { status: "background", result: encoded } });
         await backgroundSettled(job.projectId);
       }
-      await prisma.job.update({ where: { id: job.id }, data: { status: "done", result: encoded, finishedAt: new Date() } });
+      if (job.kind === "operator-website" || job.kind === "quality") await captureOperatorRevision(job.id, "after").catch(() => {});
+      const cancelled = job.kind === "operator-website" && await prisma.job.findFirst({
+        where: { id: job.id, stopRequested: true }, select: { id: true },
+      });
+      await prisma.job.update({ where: { id: job.id }, data: { status: cancelled ? "cancelled" : "done", result: encoded, finishedAt: new Date() } });
     } catch (e) {
       log(`${job.kind} ${job.id} failed: ${(e as Error)?.message}`);
       await prisma.job
@@ -225,6 +257,12 @@ export function startJobConsumer(opts: { mode: "inline" | "external"; maxConcurr
       if (ticks === 1 || ticks % RECOVER_EVERY === 0) await recover();
       if (await separateWorkerAlive()) return;
 
+      if (!operatorTick && (ticks === 1 || ticks % 2 === 0)) {
+        operatorTick = runOperatorTick().catch((error) => {
+          console.warn("[operator] Worker tick failed:", error instanceof Error ? error.message : error);
+        }).finally(() => { operatorTick = undefined; });
+      }
+
       let capacity = maxConcurrent - running.size;
       if (capacity <= 0) return;
       const taken = new Set(
@@ -263,6 +301,7 @@ export function startJobConsumer(opts: { mode: "inline" | "external"; maxConcurr
     stop: async () => {
       stopped = true;
       clearInterval(timer);
+      await operatorTick;
       await prisma.workerHeartbeat.delete({ where: { id: workerId } }).catch(() => {});
     },
   };

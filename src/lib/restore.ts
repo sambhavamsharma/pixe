@@ -3,11 +3,14 @@ import { connectSandbox } from "@/inngest/sandbox";
 
 import {
   applyPlan,
+  checkpointVersionMetadata,
   createCheckpoint,
   loadCheckpoint,
   manifestOf,
   planRestore,
-  readWorkspaceFiles,
+  parseManifest,
+  readVersionFiles,
+  saveWebsiteVersion,
   syncLiveFilesAfterRestore,
 } from "./checkpoints";
 import prisma from "./db";
@@ -34,12 +37,13 @@ export async function restoreCheckpoint(projectId: string, checkpointId: string,
   const { runId, generation } = await startRun(projectId, "restore");
   try {
     const sandbox = await connectSandbox(`local:${projectId}`, projectId);
-    const current = await readWorkspaceFiles(sandbox);
+    const current = await readVersionFiles(sandbox);
     const undo = await createCheckpoint({
       projectId,
       kind: "pre-restore",
       label: `Before restoring "${loaded.row.label}"`,
-      files: current,
+      files: current.files,
+      version: { assets: current.assets },
       generation,
       runId,
     });
@@ -52,10 +56,26 @@ export async function restoreCheckpoint(projectId: string, checkpointId: string,
       ...Object.keys(await readLiveFiles(projectId)),
       ...repairs.flatMap((r) => parseJsonArray(r.filesChanged) as string[]),
     ]);
-    const plan = planRestore({ target: loaded.manifest, current: manifestOf(current), pixeOwned });
+    if (checkpointVersionMetadata(loaded.row.manifest)?.assets) {
+      const pastVersions = await prisma.checkpoint.findMany({
+        where: { projectId, kind: { in: ["version", "pre-edit", "pre-run"] } },
+        select: { manifest: true },
+      });
+      for (const saved of pastVersions) {
+        for (const file of Object.keys(parseManifest(saved.manifest))) {
+          if (file.startsWith("public/uploads/")) pixeOwned.add(file);
+        }
+      }
+    }
+    const plan = planRestore({ target: loaded.manifest, current: manifestOf(current.files), pixeOwned });
     const applied = await applyPlan(sandbox, plan);
     await syncLiveFilesAfterRestore(projectId, applied.written, applied.deleted);
     if ("prisma/schema.prisma" in applied.written) await syncDatabase(sandbox);
+    await saveWebsiteVersion({
+      projectId, kind: "version", label: activityLabel, generation, runId,
+      sandbox, restoredFrom: loaded.row.id,
+      request: `Restore the files from revision ${loaded.row.generation}.`,
+    });
 
     await prisma.activityEvent.create({
       data: {
@@ -72,6 +92,7 @@ export async function restoreCheckpoint(projectId: string, checkpointId: string,
       deleted: applied.deleted,
       kept: plan.kept,
       undoCheckpointId: undo.id,
+      generation,
     };
   } catch (e) {
     await finishRun(runId, "failed", (e as Error).message);

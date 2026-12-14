@@ -268,8 +268,12 @@ export class ToolPipeline {
       }
 
       const chars = typeof result === "string" ? result.length : JSON.stringify(result ?? "").length;
-      const failed = typeof result === "string" && /^(error|command failed)\b/i.test(result.trim());
-      this.record({ agent, tool: tool.name, args: argText, started, resultChars: chars, ok: !failed, pruned, repeat: count, reminder: Boolean(reminder), error: failed ? String(result).slice(0, 200) : null });
+      const failed = typeof result === "string" && /^(error|command failed|not written)\b/i.test(result.trim());
+      const writesFiles = ["createOrUpdateFiles", "editFile", "writeFile"].includes(tool.name);
+      const filesWritten = writesFiles && typeof result === "string"
+        ? Array.from(result.matchAll(/^OK: (?:wrote|updated) ([^\r\n]{1,300})$/gm), (match) => match[1]).slice(0, 12)
+        : undefined;
+      this.record({ agent, tool: tool.name, args: argText, started, resultChars: chars, ok: !failed, pruned, repeat: count, reminder: Boolean(reminder), error: failed ? String(result).slice(0, 200) : null, filesWritten });
       return out;
     }) as Handler;
     return Object.assign(Object.create(Object.getPrototypeOf(tool)), tool, { handler, __piped: true }) as T;
@@ -286,6 +290,7 @@ export class ToolPipeline {
     repeat: number;
     reminder: boolean;
     error: string | null;
+    filesWritten?: string[];
   }): void {
     appendTrace(this.opts.projectId, this.opts.runId, {
       kind: "tool",
@@ -299,6 +304,7 @@ export class ToolPipeline {
       repeat: e.repeat,
       reminder: e.reminder,
       error: e.error,
+      filesWritten: e.filesWritten,
     });
   }
 }

@@ -133,6 +133,7 @@ describe("ownership through the tRPC router", () => {
     const notFound = { code: "NOT_FOUND" };
     await expect(bob.quality.latest({ projectId: mine.id })).rejects.toMatchObject(notFound);
     await expect(bob.quality.checkpoints({ projectId: mine.id })).rejects.toMatchObject(notFound);
+    await expect(bob.quality.versions({ projectId: mine.id })).rejects.toMatchObject(notFound);
     await expect(bob.quality.start({ projectId: mine.id, kind: "repair" })).rejects.toMatchObject(notFound);
     await expect(bob.quality.restore({ projectId: mine.id, checkpointId: "x" })).rejects.toMatchObject(notFound);
     await expect(bob.quality.spec({ projectId: mine.id })).rejects.toMatchObject(notFound);

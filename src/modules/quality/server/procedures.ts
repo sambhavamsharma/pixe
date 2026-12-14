@@ -1,16 +1,17 @@
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 
-import { connectSandbox, IS_LOCAL_SANDBOX } from "@/inngest/sandbox";
+import { connectSandbox, IS_LOCAL_SANDBOX, workspaceIsSeeded } from "@/inngest/sandbox";
 import { readStoredSpec } from "@/lib/app-spec/parse";
 import { validateAppSpec } from "@/lib/app-spec/schema";
-import { diffManifests, manifestOf, parseManifest, readBlob, readWorkspaceFiles, unifiedDiff } from "@/lib/checkpoints";
+import { checkpointVersionMetadata, diffManifests, isVersionAsset, manifestOf, parseManifest, readBlob, readVersionFiles, readWorkspaceFiles, unifiedDiff } from "@/lib/checkpoints";
 import prisma from "@/lib/db";
 import { exportGate } from "@/lib/export-gate";
 import { parseReport } from "@/lib/quality-store";
 import { enqueueJob, isProjectBusy, JobError, runJob } from "@/lib/jobs";
 import { recoverInterruptedRuns } from "@/lib/run-records";
 import { createTRPCRouter, protectedProcedure } from "@/trpc/init";
+import { websiteVersions } from "./versions";
 
 /**
  * Verification, repair, version history and the app spec, for the project page.
@@ -130,15 +131,35 @@ export const qualityRouter = createTRPCRouter({
       return { ok: true };
     }),
 
-  checkpoints: protectedProcedure.input(z.object({ projectId: z.string().min(1) })).query(async ({ input, ctx }) => {
+  versions: protectedProcedure.input(z.object({
+    projectId: z.string().min(1),
+    atOrBefore: z.number().int().nonnegative().optional(),
+    cursor: z.number().int().nonnegative().optional(),
+  })).query(async ({ input, ctx }) => {
+    const project = await ownedProject(input.projectId, ctx.auth.userId);
+    if (project.mode !== "website") throw new TRPCError({ code: "BAD_REQUEST", message: "Website history is available on website projects." });
+    return websiteVersions({
+      projectId: project.id, ownerId: ctx.auth.userId, currentGeneration: project.generation,
+      stableCheckpointId: project.knownGoodCheckpointId, before: input.cursor, atOrBefore: input.atOrBefore,
+    });
+  }),
+
+  checkpoints: protectedProcedure.input(z.object({ projectId: z.string().min(1), include: z.string().optional() })).query(async ({ input, ctx }) => {
     const project = await ownedProject(input.projectId, ctx.auth.userId);
     const rows = await prisma.checkpoint.findMany({
-      where: { projectId: project.id },
+      where: { projectId: project.id, kind: { not: "version" } },
       orderBy: { createdAt: "desc" },
       take: 40,
       select: { id: true, kind: true, label: true, fileCount: true, bytes: true, generation: true, createdAt: true, runId: true },
     });
-    return rows.map((r) => ({ ...r, knownGood: r.id === project.knownGoodCheckpointId }));
+    if (input.include && !rows.some((row) => row.id === input.include)) {
+      const included = await prisma.checkpoint.findFirst({
+        where: { id: input.include, projectId: project.id },
+        select: { id: true, kind: true, label: true, fileCount: true, bytes: true, generation: true, createdAt: true, runId: true },
+      });
+      if (included) rows.unshift(included);
+    }
+    return rows;
   }),
 
   /**
@@ -152,29 +173,44 @@ export const qualityRouter = createTRPCRouter({
       const from = await prisma.checkpoint.findFirst({ where: { id: input.checkpointId, projectId: project.id } });
       if (!from) throw new TRPCError({ code: "NOT_FOUND", message: "Checkpoint not found" });
       const fromManifest = parseManifest(from.manifest);
+      const fromMetadata = checkpointVersionMetadata(from.manifest);
 
       let toManifest: Record<string, string>;
       let toContent: (p: string) => Promise<string | null>;
+      let comparableAssets = false;
       if (input.against === "current") {
         if (!IS_LOCAL_SANDBOX) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Comparing with the live workspace needs the local sandbox." });
+        if (!await workspaceIsSeeded(project.id)) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Open Preview to start the workspace before comparing its live files." });
         const sandbox = await connectSandbox(`local:${project.id}`, project.id);
-        const files = await readWorkspaceFiles(sandbox);
+        const snapshot = fromMetadata
+          ? await readVersionFiles(sandbox)
+          : { files: await readWorkspaceFiles(sandbox), assets: false };
+        const { files } = snapshot;
+        comparableAssets = Boolean(fromMetadata?.assets && snapshot.assets);
         toManifest = manifestOf(files);
         toContent = async (p) => files[p] ?? null;
       } else {
         const to = await prisma.checkpoint.findFirst({ where: { id: input.against, projectId: project.id } });
         if (!to) throw new TRPCError({ code: "NOT_FOUND", message: "Checkpoint not found" });
         toManifest = parseManifest(to.manifest);
+        comparableAssets = Boolean(fromMetadata?.assets && checkpointVersionMetadata(to.manifest)?.assets);
         toContent = async (p) => (toManifest[p] ? readBlob(toManifest[p]) : null);
       }
 
+      if (!comparableAssets) {
+        for (const file of new Set([...Object.keys(fromManifest), ...Object.keys(toManifest)])) {
+          if (!file.startsWith("public/") || (file in fromManifest && file in toManifest)) continue;
+          delete fromManifest[file];
+          delete toManifest[file];
+        }
+      }
       const d = diffManifests(fromManifest, toManifest);
       const changed = [...d.modified, ...d.added, ...d.removed];
       const patches: { file: string; status: "modified" | "added" | "removed"; patch: string; truncated: boolean }[] = [];
       for (const file of changed.slice(0, MAX_PATCH_FILES)) {
-        const before = fromManifest[file] ? await readBlob(fromManifest[file]) : null;
-        const after = await toContent(file);
-        const patch = unifiedDiff(file, before, after);
+        const patch = isVersionAsset(file)
+          ? "Binary asset changed."
+          : unifiedDiff(file, fromManifest[file] ? await readBlob(fromManifest[file]) : null, await toContent(file));
         patches.push({
           file,
           status: d.added.includes(file) ? "added" : d.removed.includes(file) ? "removed" : "modified",
@@ -182,7 +218,7 @@ export const qualityRouter = createTRPCRouter({
           truncated: patch.length > MAX_PATCH_CHARS,
         });
       }
-      return { ...d, patches, omitted: Math.max(0, changed.length - MAX_PATCH_FILES) };
+      return { ...d, patches, comparableAssets, omitted: Math.max(0, changed.length - MAX_PATCH_FILES) };
     }),
 
   /**
@@ -200,7 +236,7 @@ export const qualityRouter = createTRPCRouter({
     .mutation(async ({ input, ctx }) => {
       const project = await ownedProject(input.projectId, ctx.auth.userId);
       if (!IS_LOCAL_SANDBOX) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Restoring needs the local sandbox." });
-      return runJob<{ written: string[]; deleted: string[]; kept: string[]; undoCheckpointId: string }>(
+      return runJob<{ written: string[]; deleted: string[]; kept: string[]; undoCheckpointId: string; generation: number }>(
         project.id,
         "restore",
         { checkpointId: input.checkpointId },

@@ -19,7 +19,7 @@ import { CritiquePanel } from "../components/critique-panel";
 import { QualityPanel } from "@/modules/quality/ui/quality-panel";
 import { TracePanel } from "@/modules/harness/ui/trace-panel";
 import { TeamPanel } from "@/modules/harness/ui/team-panel";
-import { HistoryPanel } from "@/modules/quality/ui/history-panel";
+import { HistoryPanel, RepoHistoryPanel } from "@/modules/quality/ui/history-panel";
 import { SpecPanel } from "@/modules/quality/ui/spec-panel";
 import { routesFromFiles } from "@/lib/routes";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -55,6 +55,8 @@ import { ErrorBoundary } from "react-error-boundary";
 
 interface Props {
     projectId: string;
+    openHistory?: boolean;
+    revision?: number;
 };
 
 /**
@@ -87,7 +89,7 @@ const ComponentsLink = () => (
     </Hint>
 );
 
-export const ProjectView = ({ projectId }: Props) => {
+export const ProjectView = ({ projectId, openHistory, revision }: Props) => {
     const trpc = useTRPC();
     const router = useRouter();
     const { data: project } = useSuspenseQuery(
@@ -99,14 +101,14 @@ export const ProjectView = ({ projectId }: Props) => {
     const [chatPanel, setChatPanel] = useState<null | "team" | "trace">(null);
 
     const [activeFragment, setActiveFragment] = useState<Fragment | null>(null);
-    const [tabState, setTabState] = useState<"diff" | "code" | "checks" | "history" | "spec" | "trace" | "team">("diff");
+    const [tabState, setTabState] = useState<"diff" | "code" | "checks" | "history" | "spec" | "trace" | "team">(openHistory ? "history" : "diff");
 
     // Back from the dock: the tab it was minimised on. After mount, since the
     // server render cannot know it.
     useEffect(() => {
         const tab = takeRestoredTab(projectId);
-        if (tab) setTabState(tab);
-    }, [projectId]);
+        if (tab && !openHistory) setTabState(tab);
+    }, [projectId, openHistory]);
 
     /*
      * Minimise: the run carries on on the server - it always did - and a card
@@ -220,17 +222,13 @@ export const ProjectView = ({ projectId }: Props) => {
         }),
     );
 
-    /*
-     * On arrival at any website project, not only a finished one: the project
-     * already in the workspace can still be behind a dead dev server, and the
-     * procedure is what brings it back. It decides what, if anything, to do.
-     */
+    // History can be browsed offline. Only starting the Preview needs a sandbox job.
     useEffect(() => {
-        if (restored.current || !isWebsite) return;
+        if (restored.current || !isWebsite || tabState !== "diff") return;
         restored.current = true;
         restorePreview.mutate({ projectId });
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [projectId, isWebsite]);
+    }, [projectId, isWebsite, tabState]);
 
     /**
      * The collapse toggle belongs at the top-left corner of the window, next to
@@ -375,15 +373,13 @@ export const ProjectView = ({ projectId }: Props) => {
                             <TabsTrigger value="trace" className={TAB_CLASS}>
                                 <ActivityIcon /> <span>Trace</span>
                             </TabsTrigger>
+                            <TabsTrigger value="history" className={TAB_CLASS}>
+                                <HistoryIcon /> <span>History</span>
+                            </TabsTrigger>
                             {isWebsite && (
-                                <>
-                                    <TabsTrigger value="history" className={TAB_CLASS}>
-                                        <HistoryIcon /> <span>History</span>
-                                    </TabsTrigger>
-                                    <TabsTrigger value="spec" className={TAB_CLASS}>
-                                        <DatabaseIcon /> <span>Spec</span>
-                                    </TabsTrigger>
-                                </>
+                                <TabsTrigger value="spec" className={TAB_CLASS}>
+                                    <DatabaseIcon /> <span>Spec</span>
+                                </TabsTrigger>
                             )}
                         </TabsList>
                         <div className="ml-auto flex items-center gap-x-2">
@@ -439,15 +435,15 @@ export const ProjectView = ({ projectId }: Props) => {
                     <TabsContent value="trace" className="min-h-0 flex-1">
                         <TracePanel projectId={projectId} />
                     </TabsContent>
+                    <TabsContent value="history" className="min-h-0 flex-1">
+                        {isWebsite
+                            ? <HistoryPanel key={historyFocus?.checkpointId ?? revision ?? "versions"} projectId={projectId} revision={revision} focus={historyFocus} />
+                            : <RepoHistoryPanel projectId={projectId} onOpen={(commit) => { setActiveFragment(commit); setTabState("diff"); }} />}
+                    </TabsContent>
                     {isWebsite && (
-                        <>
-                            <TabsContent value="history" className="min-h-0 flex-1">
-                                <HistoryPanel projectId={projectId} focus={historyFocus} />
-                            </TabsContent>
-                            <TabsContent value="spec" className="min-h-0 flex-1">
-                                <SpecPanel projectId={projectId} />
-                            </TabsContent>
-                        </>
+                        <TabsContent value="spec" className="min-h-0 flex-1">
+                            <SpecPanel projectId={projectId} />
+                        </TabsContent>
                     )}
                     <TabsContent value="code" className="min-h-0 flex-1">
                         {Object.keys(filesToShow).length > 0 ? (

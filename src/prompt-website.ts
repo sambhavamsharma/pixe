@@ -140,9 +140,9 @@ that does not exist yet):
 1. app/site-header.tsx — a sticky header: wordmark or logotype on the left,
    a <Link> for every route you are about to create, one accent call-to-action.
    It must collapse sensibly on mobile.
-2. app/site-footer.tsx — a real footer: three or four columns (navigation,
-   contact, and something specific to the subject), a divider, and a bottom bar
-   with the copyright. Never a single centred line of text.
+2. app/site-footer.tsx — close with the links or contact details the audience
+   needs. A compact site can use one row. Use grouped columns when there are
+   enough links to justify them.
 3. app/layout.tsx — keep the existing font and metadata setup, and wrap
    {children} with the header and footer. Update the <title> to the real one.
 4. app/page.tsx — the home page. Start it with "use client" only if it uses
@@ -407,7 +407,7 @@ Rules:
 - Put a header and footer in app/layout.tsx around {children} so every route
   has them. Write app/site-header.tsx and app/site-footer.tsx FIRST, then
   layout.tsx, then the pages — never import a file you have not written yet.
-- The footer is three or four columns and a bottom bar, not one centred line.
+- Size the footer to the content. Use grouped columns only for substantial navigation.
 - Start app/page.tsx with "use client" on the very first line.
 - Write a TSX module: export default function Page() { return ( ...JSX... ); }
   Never write <!DOCTYPE html>, <html>, <head> or <body> — layout.tsx handles those.
@@ -449,9 +449,8 @@ file if they are long):
    <Link> for every route the site will have, and one accent call-to-action on
    the right. Import Link from "next/link". It must not overflow on mobile:
    hide the nav links below md and show a compact alternative.
-2. app/site-footer.tsx — a real footer. Three or four columns (navigation,
-   contact, and something specific to this subject), a divider, then a bottom
-   bar with the copyright. Never a single centred line.
+2. app/site-footer.tsx — pick a compact row or grouped columns according to
+   how much useful navigation and contact information the site needs.
 3. app/layout.tsx — rewrite it, but KEEP the two lines already in it that
    matter: \`import "./globals.css";\` and the font setup. Dropping the
    stylesheet import is the single most damaging thing you can do to this

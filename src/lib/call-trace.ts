@@ -79,6 +79,8 @@ export interface ToolCallEntry {
   repeat: number;
   reminder: boolean;
   error: string | null;
+  /** Files the tool confirmed it wrote, without file contents. */
+  filesWritten?: string[];
 }
 
 export interface NoteEntry {

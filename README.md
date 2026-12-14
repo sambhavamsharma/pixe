@@ -69,6 +69,66 @@ Optional extras:
 
 Every setting is listed in [`.env.example`](.env.example).
 
+## Operators
+
+Open **Operators** from the home navigation, then select **Hire an Operator**.
+Pick a template or describe a mission, select a project you own, and name a
+successor. In local mode, use a second Pixie profile for the successor. If you
+are upgrading an existing checkout, run `npx prisma db push` before restarting
+the web server and worker.
+
+Operators monitor Pixie job and verification summaries. Scheduled evaluations,
+project job completions, and manually assigned reviews all enter the same work
+queue. A new Operator spends 14 days in Shadow, where the owner can review its
+recommendations. At Level 2, an active Operator asks the project owner to approve
+internal publication. Pixie verifies the resulting report record, and the
+project owner can retract it. The workspace includes approval expiry, scoped
+memory, progress and spending dashboards, audit history, and emergency controls.
+
+The local default profile administers Operators. A Clerk deployment can list
+administrator account IDs in `PIXE_OPERATOR_ADMIN_IDS`. Level 3 requires a
+separate administrator, at least 28 active days at Level 2, and a completed
+Shadow review. Level 4 requires an active Level 3 Operator and a separate
+administrator promotion review. Its enabled preview work runs independently
+inside the project grant. Internal report publication follows the selected
+policy. The worker enforces the configured daily limit and the monthly
+budget against `PIXE_OPERATOR_STEP_COST_PAISE`, which defaults to zero for local
+processing. Optionally use your configured Pixie model to draft or refine the
+hire specification. The running Operator uses the project data and capabilities
+you bind during setup.
+
+Home shows deployed Operators and their current assignments. Select an avatar
+to see its activity. Operators can be renamed and assigned a new avatar from
+their detail page. For existing databases, `npx prisma db push` applies the
+avatar field and gives existing Operators the Comet avatar.
+
+Run the Operator integration tests with `npx vitest run src/modules/operator/server/runtime.test.ts`.
+
+### Website delivery
+
+For an existing SQLite database from the reporting-only Operator, run
+`npx prisma db execute --file prisma/upgrade-operator-websites.sql --schema prisma/schema.prisma`
+once before `npx prisma db push`. Fresh installs use the current Prisma schema.
+
+Choose **Website Delivery Operator** in the hire wizard and bind one owned Website
+project. The wizard can create an empty Website project for the first brief.
+In **Work queue**, choose **Build or revise the website preview**, then describe
+the change and the behavior you expect to see. Shadow records a recommendation.
+At Levels 2 and 3, approve the change to start Pixie’s website builder.
+At Level 4, an enabled build can start directly. Pixie verifies the resulting
+revision and links back to its preview and checks. A plan tied to an older
+revision closes and can be requeued against the current project.
+
+When proactive work is enabled, a failed website verification or an actionable
+link, form, or accessibility check can produce a repair proposal. Level 4
+can run this follow-up independently. Website jobs use the project owner’s
+configured model. Preview builds, public sharing, and deployment use their
+respective Pixie controls.
+
+Run the booking and waitlist acceptance scenario with
+`npx vitest run --config vitest.e2e.config.mts src/e2e/operator-website.e2e.test.ts`.
+It uses a synthetic OpenAI-compatible provider and a real browser preview.
+
 ## Security model
 
 Pixe runs code a model wrote, on your machine. It is built around that:

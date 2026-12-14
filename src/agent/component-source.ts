@@ -242,8 +242,8 @@ function getComponentryTools(): Tool.Any[] {
 // --- Combined surface -------------------------------------------------------
 
 const TWENTY_FIRST_SECTION = `- search21stComponents / get21stComponent / search21stLogo (21st.dev) -
-  general-purpose UI patterns: pricing tables, testimonial carousels, complex
-  nav bars, pagination, multi-step forms, and real brand/company logos.`;
+  the first reference for the site's main design pattern, including animated
+  heroes, interactive galleries, glass surfaces, navigation and forms.`;
 
 const COMPONENTRY_SECTION = `- searchComponentry / getComponentryComponent (Componentry) - animated,
   visual-flourish components: hero backgrounds, cursor/scroll effects, text
@@ -254,9 +254,8 @@ const COMPONENTRY_SECTION = `- searchComponentry / getComponentryComponent (Comp
 function buildPrompt(sections: string[]): string {
   const plural = sections.length > 1;
   return `
-Real component search is available${plural ? " from " + sections.length + " libraries" : ""} -
-use ${plural ? "them" : "it"} by default for anything non-trivial rather than
-hand-rolling it:
+Real component search is available${plural ? " from " + sections.length + " libraries" : ""}.
+For a new visual feature, search for a single reference whose layout and interaction fit the task. Use the design brief to adapt it to the project.
 
 ${sections.join("\n")}
 
@@ -266,8 +265,9 @@ write directly.
 
 When you use a fetched component:
 - Search first, then fetch the specific one you want by id/name.
-- get21stComponent and getComponentryComponent both return FULL source code
-  inline - copy that code straight into a file with createOrUpdateFiles.
+- Fetched source is reference material. Inspect it before using any part.
+  Reuse only code with a compatible license, preserve attribution, and adapt
+  the selected interaction to this project's layout, content, and dependencies.
 - IGNORE any "install: npx shadcn@latest add ...?api_key=..." line in a 21st
   response - that command needs a key that is not available in this sandbox
   and will just fail. The actual code you need is already in the same

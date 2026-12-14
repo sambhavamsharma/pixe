@@ -1,5 +1,5 @@
 import type { AppSpec } from "@/lib/app-spec/schema";
-import { createCheckpoint, readWorkspaceFiles, syncLiveFilesAfterRestore, type SnapshotSandbox } from "@/lib/checkpoints";
+import { saveWebsiteVersion, syncLiveFilesAfterRestore, type SnapshotSandbox } from "@/lib/checkpoints";
 import prisma from "@/lib/db";
 import { completeQualityRun, failQualityRun, setQualityStage, startQualityRun } from "@/lib/quality-store";
 import { runRepairLoop, type AgentRepairResult } from "@/lib/repair/engine";
@@ -113,24 +113,24 @@ export async function runQualityPipeline(args: QualityPipelineArgs): Promise<Qua
       await args.log(headline(final));
     }
 
-    await completeQualityRun(qualityRunId, final);
+    const recorded = await completeQualityRun(qualityRunId, final);
 
     // The state this report describes, kept so it can always be returned to.
     let checkpointId: string | null = null;
     try {
-      const passing = final.outcome === "verified" || final.outcome === "verified_with_warnings";
-      const files = await readWorkspaceFiles(args.sandbox);
-      const cp = await createCheckpoint({
+      const passing = recorded && (final.outcome === "verified" || final.outcome === "verified_with_warnings");
+      const cp = await saveWebsiteVersion({
         projectId: args.projectId,
         kind: passing ? "known-good" : "build",
         label: `${passing ? "Verified" : "Unverified"} build (${final.outcome.replace(/_/g, " ")})`,
-        files,
+        sandbox: args.sandbox,
         generation: args.generation,
         runId: qualityRunId,
+        isCancelled: args.isCancelled,
       });
-      checkpointId = cp.id;
-      if (passing) {
-        await prisma.project.update({ where: { id: args.projectId }, data: { knownGoodCheckpointId: cp.id } });
+      checkpointId = cp?.id ?? null;
+      if (passing && cp && !args.isCancelled?.()) {
+        await prisma.project.updateMany({ where: { id: args.projectId, generation: args.generation }, data: { knownGoodCheckpointId: cp.id } });
       }
     } catch (e) {
       console.warn("[quality] could not checkpoint the verified state:", (e as Error)?.message);

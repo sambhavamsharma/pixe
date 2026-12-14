@@ -32,8 +32,8 @@ export async function setQualityStage(id: string | null, stage: string): Promise
   }
 }
 
-export async function completeQualityRun(id: string | null, report: VerificationReport): Promise<void> {
-  if (!id) return;
+export async function completeQualityRun(id: string | null, report: VerificationReport): Promise<boolean> {
+  if (!id) return false;
   try {
     await prisma.qualityRun.update({
       where: { id },
@@ -52,8 +52,10 @@ export async function completeQualityRun(id: string | null, report: Verification
         completedAt: new Date(),
       },
     });
+    return true;
   } catch (e) {
     warn("could not save the report", e);
+    return false;
   }
 }
 

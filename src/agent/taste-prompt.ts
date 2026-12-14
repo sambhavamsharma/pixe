@@ -1,4 +1,5 @@
 import { detectCliches } from "@/lib/taste/anti-cliche";
+import { WEBSITE_DESIGN_BASELINE } from "@/lib/taste/design-reference";
 import type { AssetManifestEntry, ClicheFlag } from "@/lib/taste/types";
 import {
   APP_SPEC_INSTRUCTIONS,
@@ -52,16 +53,16 @@ export function flagsSection(flags: ClicheFlag[]): string {
 }
 
 export function planningPromptFor(data?: TasteState): string {
-  return WEBSITE_PLAN_PROMPT + APP_SPEC_INSTRUCTIONS + briefSection(data) + assetSection(data) + backendSection(data);
+  return WEBSITE_PLAN_PROMPT + APP_SPEC_INSTRUCTIONS + WEBSITE_DESIGN_BASELINE + briefSection(data) + assetSection(data) + backendSection(data);
 }
 
 export function scaffoldPromptFor(data?: TasteState): string {
-  return WEBSITE_SCAFFOLD_PROMPT + briefSection(data) + assetSection(data) + backendSection(data);
+  return WEBSITE_SCAFFOLD_PROMPT + WEBSITE_DESIGN_BASELINE + briefSection(data) + assetSection(data) + backendSection(data);
 }
 
 export function codePromptFor(useCompact: boolean, data?: TasteState): string {
   const base = useCompact ? WEBSITE_BUILD_PROMPT_COMPACT : WEBSITE_BUILD_PROMPT;
-  return base + briefSection(data) + assetSection(data) + backendSection(data);
+  return base + WEBSITE_DESIGN_BASELINE + briefSection(data) + assetSection(data) + backendSection(data);
 }
 
 /**
@@ -71,7 +72,8 @@ export function codePromptFor(useCompact: boolean, data?: TasteState): string {
  */
 export function qaPromptFor(data?: TasteState, opts: { review?: boolean } = {}): string {
   const flags = opts.review !== false && data?.files ? detectCliches(data.files) : [];
-  return WEBSITE_QA_PROMPT + flagsSection(flags) + backendSection(data);
+  const designReview = opts.review === false ? "" : "\nCheck the chosen interaction on mobile, with a keyboard, and with reduced motion. Keep automated checks distinct from any visual or manual checks you could not perform.\n";
+  return WEBSITE_QA_PROMPT + designReview + flagsSection(flags) + backendSection(data);
 }
 
 /** A request that is a specification: no brief, only what was downloaded for it, if anything. */
@@ -81,7 +83,7 @@ export function specPromptFor(data?: TasteState): string {
 
 export function designPromptFor(data?: TasteState): string {
   const flags = data?.files ? detectCliches(data.files) : [];
-  return WEBSITE_DESIGN_PROMPT + briefSection(data) + flagsSection(flags) + backendSection(data);
+  return WEBSITE_DESIGN_PROMPT + WEBSITE_DESIGN_BASELINE + briefSection(data) + flagsSection(flags) + backendSection(data);
 }
 
 /** Formats the Asset Scout's manifest into agent-facing path guidance. */

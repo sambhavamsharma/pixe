@@ -195,6 +195,45 @@ describe("checkpoints on disk", () => {
     expect(JSON.parse(row!.liveFiles!)).toEqual({ "app/page.tsx": "old", "app/restored.tsx": "r" });
   });
 
+  it("saves and restores the exact bytes of historical website assets", async () => {
+    const fs = await import("node:fs/promises");
+    const dir = tempDir("version-assets");
+    const sandbox = dirSandbox(dir);
+    const workspace = { ...sandbox, files: { ...sandbox.files, readBinary: (file: string) => fs.readFile(path.join(dir, file)) } };
+    const project = await prisma.project.create({ data: { name: "Asset version", userId: "u", mode: "website", generation: 2 } });
+    const image = Buffer.from([137, 80, 78, 71, 0, 255]);
+    await writeTree(dir, { "package.json": "{}", "package-lock.json": '{"lockfileVersion":3}', "app/page.tsx": "version 2" });
+    await sandbox.files.writeBinary("public/example.png", image);
+    const version = await cp.saveWebsiteVersion({ projectId: project.id, sandbox: workspace, generation: 2, kind: "version", label: "Website version" });
+    expect(version && cp.checkpointVersionMetadata(version.manifest)?.assets).toBe(true);
+    expect(version && cp.parseManifest(version.manifest)["package-lock.json"]).toBeDefined();
+    await sandbox.files.writeBinary("public/example.png", Buffer.from([0, 127, 12]));
+    const current = await cp.readVersionFiles(workspace);
+    const plan = cp.planRestore({ target: cp.parseManifest(version!.manifest), current: cp.manifestOf(current.files), pixeOwned: new Set() });
+    await cp.applyPlan(workspace, plan);
+    expect(await workspace.files.readBinary("public/example.png")).toEqual(image);
+
+    await cp.nextGeneration(project.id);
+    expect(await cp.saveWebsiteVersion({ projectId: project.id, sandbox: workspace, generation: 2, kind: "known-good", label: "Stale verification" })).toBeNull();
+  });
+
+  it("groups repeated verification by saved revision and retains the previous stable milestone", async () => {
+    const { websiteVersions } = await import("@/modules/quality/server/versions");
+    const project = await prisma.project.create({ data: { name: "Timeline", userId: "u", mode: "website", generation: 2 } });
+    const baseline = { projectId: project.id, generation: 1, files: { "app/page.tsx": "first" } };
+    await cp.createCheckpoint({ ...baseline, kind: "known-good", label: "First verification" });
+    const stable = await cp.createCheckpoint({ ...baseline, kind: "known-good", label: "Recheck" });
+    // Keep ordering deterministic even if both inserts happened in one millisecond.
+    await prisma.checkpoint.update({ where: { id: stable.id }, data: { createdAt: new Date(stable.createdAt.getTime() + 1) } });
+    await cp.createCheckpoint({ ...baseline, generation: 2, kind: "pre-edit", label: "Undo point" });
+    await cp.createCheckpoint({ ...baseline, generation: 2, files: { "app/page.tsx": "second" }, kind: "version", label: "Changed header", version: { assets: true, request: "Update the header" } });
+    const timeline = await websiteVersions({ projectId: project.id, ownerId: "u", currentGeneration: 2, stableCheckpointId: stable.id });
+    expect(timeline.versions).toMatchObject([
+      { generation: 2, title: "Changed header", request: "Update the header", current: true, stable: false },
+      { generation: 1, id: stable.id, outcome: "verified", current: false, stable: true },
+    ]);
+  });
+
   it("increments the generation atomically", async () => {
     const project = await prisma.project.create({ data: { name: "g", userId: "u", mode: "website" } });
     expect(await cp.nextGeneration(project.id)).toBe(1);

@@ -90,6 +90,13 @@ export async function checkKeys(config: ResolvedProviderConfig, fetchImpl: typeo
   }
 
   if (!config.apiKeys.length) {
+    if (config.provider === "foundry") {
+      const url = `${config.baseUrl.replace(/\/$/, "")}/models`;
+      const r = await probe(url, {}, fetchImpl);
+      return r.ok
+        ? { ...base, status: "ok", message: "Foundry Local is running." }
+        : { ...base, status: "unreachable", message: `Foundry Local is not answering at ${url}. Check the endpoint or run \`foundry server start\`.` };
+    }
     // A custom endpoint on this machine may need no key at all.
     if (config.provider === "custom") return { ...base, status: "unknown", message: "No key set; the endpoint may not need one." };
     return { ...base, status: "no-key", message: `No ${name} API key is set. Add one in Settings.` };

@@ -57,6 +57,8 @@ export interface PixeSandbox {
     write(filePath: string, content: string): Promise<unknown>;
     /** For images and anything else a string write would corrupt. */
     writeBinary(filePath: string, content: Uint8Array): Promise<unknown>;
+    readBinary?(filePath: string, limit: number): Promise<Uint8Array>;
+    checkPath?(filePath: string): Promise<void>;
     read(filePath: string): Promise<string>;
   };
   commands: {
@@ -708,6 +710,24 @@ class LocalSandbox implements PixeSandbox {
   }
 
   files = {
+    checkPath: async (filePath: string) => {
+      const root = await fs.realpath(this.ws.dir);
+      let candidate = resolveLocalPath(this.ws, filePath);
+      while (true) {
+        const stat = await fs.lstat(candidate).catch((error: NodeJS.ErrnoException) => {
+          if (error.code !== "ENOENT") throw error;
+          return null;
+        });
+        if (stat) {
+          const relative = path.relative(root, await fs.realpath(candidate));
+          if (relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
+            throw new Error(`Path escapes the sandbox workspace: ${filePath}`);
+          }
+          return;
+        }
+        candidate = path.dirname(candidate);
+      }
+    },
     write: async (filePath: string, content: string) => {
       const abs = resolveLocalPath(this.ws, filePath);
       await fs.mkdir(path.dirname(abs), { recursive: true });
@@ -717,6 +737,16 @@ class LocalSandbox implements PixeSandbox {
       const abs = resolveLocalPath(this.ws, filePath);
       await fs.mkdir(path.dirname(abs), { recursive: true });
       await fs.writeFile(abs, content);
+    },
+    readBinary: async (filePath: string, limit: number) => {
+      const abs = resolveLocalPath(this.ws, filePath);
+      await this.files.checkPath(filePath);
+      const handle = await fs.open(abs, "r");
+      try {
+        const { size } = await handle.stat();
+        if (size > limit) throw new Error(`Asset is too large to snapshot: ${filePath}`);
+        return await handle.readFile();
+      } finally { await handle.close(); }
     },
     read: async (filePath: string) => {
       const abs = resolveLocalPath(this.ws, filePath);
@@ -906,6 +936,7 @@ export async function setSandboxOwner(projectId: string): Promise<void> {
 export async function restoreProjectFiles(
   projectId: string,
   files: Record<string, string>,
+  assets: Record<string, Uint8Array> = {},
 ): Promise<string | null> {
   if (!IS_LOCAL_SANDBOX) return null;
 
@@ -932,6 +963,10 @@ export async function restoreProjectFiles(
         (e as Error)?.message,
       );
     }
+  }
+  for (const [file, contents] of Object.entries(assets)) {
+    await sandbox.files.checkPath(file);
+    await sandbox.files.writeBinary(file, contents);
   }
 
   await setSandboxOwner(projectId);

@@ -63,7 +63,11 @@ export async function runProjectTask(input: {
   providerOverride?: ProviderOverride;
   /** Chat only: which team answers (src/lib/chat-intent.ts). */
   intent?: ChatIntent;
+  /** Website Operator jobs reserve their approved revision atomically before a run starts. */
+  prepareWebsiteRun?: () => Promise<{ runId: string; project: { mode: string; userId: string }; value: string }>;
+  operatorJobId?: string;
 }) {
+  const prepared = input.prepareWebsiteRun ? await input.prepareWebsiteRun() : null;
   // Pace provider calls and retry rate limits before any model runs.
   installProviderThrottle();
   // Record key cooldowns where the Settings page - another process - can see them.
@@ -79,10 +83,10 @@ export async function runProjectTask(input: {
    */
   await clearProgress(input.projectId);
   // A stop request from a previous run must not cancel this one.
-  clearCancel(input.projectId);
+  if (!prepared) clearCancel(input.projectId);
   markRunActive(input.projectId);
 
-  const project = await prisma.project.findUnique({
+  const project = prepared?.project ?? await prisma.project.findUnique({
     where: { id: input.projectId },
     select: { mode: true, userId: true },
   });
@@ -119,7 +123,7 @@ export async function runProjectTask(input: {
   // A persisted record of this run, so a restart that kills it is reported as
   // an interruption rather than left spinning (see src/lib/run-records.ts).
   const mode = project?.mode ?? "chat";
-  const { runId } = await startRun(input.projectId, mode);
+  const { runId } = prepared ?? await startRun(input.projectId, mode);
   let runStatus: RunStatus = "completed";
   let runError: string | undefined;
 
@@ -202,8 +206,9 @@ export async function runProjectTask(input: {
     // Tags every provider call made inside, so the throttle can report a
     // retry against the right project. The runners return different shapes, so
     // the union is collapsed here - the caller treats it as unknown anyway.
-    const run = runner as (i: typeof input) => Promise<unknown>;
-    lastResult = await withRunContext(input.projectId, () => run(input), runId, input.providerOverride);
+    const run = runner as (i: typeof input & { previewOnly?: boolean }) => Promise<unknown>;
+    const request = prepared ? { ...input, value: prepared.value, previewOnly: true } : input;
+    lastResult = await withRunContext(input.projectId, () => run(request), runId, input.providerOverride);
 
     if (!isProviderRejection(lastResult)) {
       if (apiKey) markKeyOk(apiKey);

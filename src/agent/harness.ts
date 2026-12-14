@@ -139,6 +139,7 @@ export function createRunHarness(opts: RunHarnessOptions): RunHarness {
         let prompt = started.prompt;
         let history = started.history ?? [];
         noteAgent(opts.projectId, agent.name);
+        appendTrace(opts.projectId, runId, { kind: "note", agent: agent.name, label: "agent: turn started" });
         const network = args.network as NetworkRun<StateData> | undefined;
 
         // This phase's own work in full; other phases by their reports only.

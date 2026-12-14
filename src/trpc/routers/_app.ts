@@ -3,6 +3,7 @@ import { editsRouter } from '@/modules/edits/server/procedures';
 import { harnessRouter } from '@/modules/harness/server/procedures';
 import { jobsRouter } from '@/modules/jobs/server/procedures';
 import { messagesRouter } from '@/modules/messages/server/procedures';
+import { operatorRouter } from '@/modules/operator/server/procedures';
 
 import { createTRPCRouter } from '../init';
 import { profilesRouter } from '@/modules/profiles/server/procedures';
@@ -20,6 +21,7 @@ export const appRouter = createTRPCRouter({
   harness: harnessRouter,
   jobs: jobsRouter,
   messages: messagesRouter,
+  operator: operatorRouter,
   profiles: profilesRouter,
   projects: projectsRouter,
   publish: publishRouter,

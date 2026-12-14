@@ -63,4 +63,16 @@ describe("checking a provider key", () => {
     expect(down.status).toBe("unreachable");
     expect(down.message).toMatch(/ollama serve/);
   });
+
+  it("checks Foundry Local without requiring an API key", async () => {
+    const local = config({ provider: "foundry", apiKey: "local", apiKeys: [], baseUrl: "http://127.0.0.1:5273/v1/" });
+    const url = "http://127.0.0.1:5273/v1/models";
+    const fetchLocal = (async (input: string, init?: RequestInit) => {
+      expect(input).toBe(url);
+      expect(init?.headers).toEqual({});
+      return new Response('{}');
+    }) as typeof fetch;
+    expect((await checkKeys(local, fetchLocal)).status).toBe("ok");
+    expect((await checkKeys(local, fakeFetch({ [url]: "down" }))).status).toBe("unreachable");
+  });
 });

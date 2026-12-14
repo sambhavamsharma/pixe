@@ -17,6 +17,7 @@ import prisma from "./db";
 
 export type JobKind =
   | "project-task"
+  | "operator-website"
   | "quality"
   | "verify-after-edit"
   | "edit-text"

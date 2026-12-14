@@ -3,11 +3,8 @@ import { z } from "zod";
 
 import { listTraces, readTrace, summarizeTrace, type TraceEntry } from "@/lib/call-trace";
 import prisma from "@/lib/db";
-import { projectActivity } from "@/lib/jobs";
-import { resolveProviderConfig } from "@/lib/providers";
-import { rosterFor } from "@/lib/team-roster";
-import { buildTeamStatus } from "@/lib/team-status";
 import { createTRPCRouter, protectedProcedure } from "@/trpc/init";
+import { readTeamWorkflow } from "./workflow";
 
 /**
  * The run trace and the lessons, for the project page's Trace tab and the
@@ -15,7 +12,7 @@ import { createTRPCRouter, protectedProcedure } from "@/trpc/init";
  */
 
 async function ownedProject(projectId: string, userId: string) {
-  const project = await prisma.project.findFirst({ where: { id: projectId, userId }, select: { id: true } });
+  const project = await prisma.project.findFirst({ where: { id: projectId, userId }, select: { id: true, mode: true } });
   if (!project) throw new TRPCError({ code: "NOT_FOUND", message: "Project not found" });
   return project;
 }
@@ -43,72 +40,11 @@ export const harnessRouter = createTRPCRouter({
       return { runId, summary: summarizeTrace(entries), entries: entries.map(slim) };
     }),
 
-  /*
-   * The Team view: the mode's roster (src/lib/team-roster.ts) filled in from a
-   * run's trace (src/lib/team-status.ts), plus the few facts the trace does
-   * not hold - whether the project is busy, how the run ended, the latest
-   * verification - and which model each role runs on.
-   */
   team: protectedProcedure
     .input(z.object({ projectId: z.string().min(1), runId: z.string().min(1).nullable() }))
     .query(async ({ input, ctx }) => {
-      const project = await prisma.project.findFirst({ where: { id: input.projectId, userId: ctx.auth.userId }, select: { id: true, mode: true } });
-      if (!project) throw new TRPCError({ code: "NOT_FOUND", message: "Project not found" });
-      const roster = rosterFor(project.mode);
-      const runs = listTraces(project.id).map(({ runId, bytes, modified }) => ({ runId, bytes, modified }));
-      const runId = input.runId ?? runs[0]?.runId ?? null;
-      const entries = runId ? readTrace(project.id, runId) : [];
-
-      const [activity, run, settings, quality] = await Promise.all([
-        projectActivity(project.id),
-        runId ? prisma.run.findUnique({ where: { id: runId }, select: { status: true, error: true, startedAt: true, completedAt: true } }) : null,
-        prisma.settings.findUnique({ where: { userId: ctx.auth.userId } }),
-        project.mode === "website" ? prisma.qualityRun.findFirst({ where: { projectId: project.id }, orderBy: { startedAt: "desc" }, select: { outcome: true } }) : null,
-      ]);
-      const reply = run
-        ? await prisma.message.findFirst({
-            where: { projectId: project.id, role: "ASSISTANT", createdAt: { gte: run.startedAt } },
-            orderBy: { createdAt: "asc" },
-            select: { type: true, fragment: { select: { checksPassed: true } } },
-          })
-        : null;
-      const isLatest = runId === runs[0]?.runId;
-      const running = isLatest && activity.busy;
-      const status = buildTeamStatus(roster, entries, {
-        running,
-        outcome: reply?.type ?? null,
-        verification: quality?.outcome ?? null,
-        checksPassed: reply?.fragment?.checksPassed ?? null,
-      });
-      const config = resolveProviderConfig(settings, process.env);
-      const stopped =
-        running
-          ? null
-          : reply?.type === "QUESTION"
-            ? "Waiting for your answer to the planner's question."
-            : reply?.type === "ERROR"
-              ? "Ended with an error - see the last message."
-              : reply?.type === "CANCELLED"
-                ? "Stopped."
-                : reply?.type === "PARTIAL"
-                  ? "Ran out of turns with a working result - Continue finishes it."
-                  : run?.status === "interrupted"
-                    ? "Interrupted by a restart."
-                    : reply
-                      ? "Finished."
-                      : runId
-                        ? "No reply was recorded for this run."
-                        : null;
-      return {
-        mode: project.mode,
-        roster,
-        runs,
-        runId,
-        running,
-        stopped,
-        models: { reasoning: config.reasoningModel, coding: config.codingModel, utility: config.utilityModel },
-        ...status,
-      };
+      const project = await ownedProject(input.projectId, ctx.auth.userId);
+      return readTeamWorkflow(project, input.runId);
     }),
 
   lessons: protectedProcedure.query(async ({ ctx }) =>

@@ -32,6 +32,7 @@ import {
 import {
   clearCancel,
   clearProgress,
+  currentRunId,
   isCancelled,
   isRunActive,
   readLiveFiles,
@@ -47,6 +48,8 @@ import {
   manifestOf,
   planRollback,
   readWorkspaceFiles,
+  readVersionFiles,
+  saveWebsiteVersion,
   syncLiveFilesAfterRestore,
 } from "@/lib/checkpoints";
 import { recordingSteps } from "@/lib/run-records";
@@ -58,6 +61,7 @@ import { agentGatePassed, formatForAgent, headline } from "@/lib/verification/fo
 import type { VerifyTarget } from "@/lib/verification/context";
 import type { CheckResult, VerificationReport } from "@/lib/verification/types";
 import type { AppSpec } from "@/lib/app-spec/schema";
+import { appendTrace } from "@/lib/call-trace";
 import { deriveAppSpec } from "@/lib/app-spec/derive";
 import { mergeAppSpec, parseSpecFromText, readStoredSpec, specFingerprint, syncSpecWithCode } from "@/lib/app-spec/parse";
 import { backendNote as composeBackendNote } from "@/lib/fullstack/codegen";
@@ -287,6 +291,8 @@ const parseAgentOutput = (value: unknown): string => {
 export async function runWebsiteTask(input: {
   projectId: string;
   value: string;
+  previewOnly?: boolean;
+  operatorJobId?: string;
 }) {
   // Stand-in for Inngest's step API: runs each step directly and records it
   // against the run, so an interrupted run says where it stopped.
@@ -319,7 +325,7 @@ export async function runWebsiteTask(input: {
      * at most one review round, and repairs only what needs no model.
      */
     const fastMode = owner.fast;
-    const designPass = ENABLE_DESIGN_PASS && !fastMode;
+    const designPass = ENABLE_DESIGN_PASS && !fastMode && !input.previewOnly;
     const critiqueRounds = fastMode ? Math.min(1, VISUAL_CRITIQUE_ROUNDS) : VISUAL_CRITIQUE_ROUNDS;
     /*
      * Local-only mode: the model provider was already checked before this run
@@ -637,12 +643,13 @@ export async function runWebsiteTask(input: {
      */
     await step.run("checkpoint-before-run", async () => {
       try {
-        const files = await readWorkspaceFiles(await getSandbox(sandboxId));
+        const snapshot = await readVersionFiles(await getSandbox(sandboxId));
         await createCheckpoint({
           projectId: input.projectId,
           kind: "pre-run",
           label: `Before: ${promptValue.replace(/\s+/g, " ").slice(0, 120)}`,
-          files,
+          files: snapshot.files,
+          version: { assets: snapshot.assets },
           generation: await currentGeneration(input.projectId),
         });
       } catch (e) {
@@ -891,6 +898,7 @@ export async function runWebsiteTask(input: {
         logActivity: (phase, label, detail) => logActivity(input.projectId, phase, label, detail),
         verify: verifyForAgent,
       });
+    const terminalTools = input.previewOnly ? [] : [terminalTool];
 
     // The one Taste Engine retrieval function wired as a real tool - see
     // src/agent/taste-tools.ts for why only this one, not all 8.
@@ -1025,7 +1033,7 @@ export async function runWebsiteTask(input: {
         componentMemoryPrompt,
       model: model(codingModel, 0.1),
       tools: [
-        terminalTool,
+        ...terminalTools,
         createOrUpdateFilesTool,
         readFileTool,
         verifyAppTool,
@@ -1061,7 +1069,7 @@ export async function runWebsiteTask(input: {
       description: "Makes the build pass",
       system: ({ network }) => qaPromptFor(network?.state.data, { review: !specMode }),
       model: model(codingModel, 0.1),
-      tools: [terminalTool, createOrUpdateFilesTool, readFileTool, verifyAppTool],
+      tools: [...terminalTools, createOrUpdateFilesTool, readFileTool, verifyAppTool],
       lifecycle: {
         onResponse: async ({ result, network }) => {
           const text = lastAssistantTextMessageContent(result);
@@ -1083,7 +1091,7 @@ export async function runWebsiteTask(input: {
         designPromptFor(network?.state.data) + componentMemoryPrompt,
       model: model(reasoningModel, 0.6),
       tools: [
-        terminalTool,
+        ...terminalTools,
         createOrUpdateFilesTool,
         readFileTool,
         verifyAppTool,
@@ -1364,6 +1372,7 @@ export async function runWebsiteTask(input: {
      * it ran - and why not - is part of an honest report.
      */
     const runVisualReview = async (isStopped: () => boolean): Promise<CheckResult> => {
+      if (input.previewOnly) return visualReviewSkipped("The approved Operator preview runs the standard website checks.");
       if (!(ENABLE_VISUAL_CRITIQUE && !specMode && (!isFollowUp || tasteChanged) && designBrief)) {
         return visualReviewSkipped(
           !ENABLE_VISUAL_CRITIQUE
@@ -1479,7 +1488,7 @@ export async function runWebsiteTask(input: {
         try {
           const sandbox = await getSandbox(sandboxId);
           // The repair agent only when the coding model can actually call tools.
-          const canRepair = !fastMode && await assessRole({ ...publicConfig, apiKey }, codingModel, "tool-calling")
+          const canRepair = !input.previewOnly && !fastMode && await assessRole({ ...publicConfig, apiKey }, codingModel, "tool-calling")
             .then((a) => a.ok || !a.definitive)
             .catch(() => true);
           return await runQualityPipeline({
@@ -1579,8 +1588,12 @@ export async function runWebsiteTask(input: {
       ? await step.run("quick-gate", async () => {
           try {
             const report = await runVerification(await verificationTarget(), { mode: "quick" });
-            if (!agentGatePassed(report)) await logActivity(input.projectId, "verify", "Quick checks failed", headline(report));
-            return agentGatePassed(report);
+            const passed = agentGatePassed(report);
+            appendTrace(input.projectId, currentRunId(), {
+              kind: "note", agent: "quick-gate", label: `gate: Quick checks ${passed ? "passed" : "failed"}`, detail: headline(report),
+            });
+            if (!passed) await logActivity(input.projectId, "verify", "Quick checks failed", headline(report));
+            return passed;
           } catch (e) {
             console.warn("[website] quick gate failed to run:", (e as Error)?.message);
             return false;
@@ -1588,8 +1601,27 @@ export async function runWebsiteTask(input: {
         })
       : false;
 
-    if (quickPassed && Object.keys(await currentFiles()).length > 0) {
-      const files = await currentFiles();
+    const filesBeforeFullChecks = await currentFiles();
+    if (Object.keys(filesBeforeFullChecks).length > 0) {
+      await step.run("save-website-version", async () => {
+        const checkpoint = await saveWebsiteVersion({
+          projectId: input.projectId,
+          kind: "version",
+          label: fragmentTitle === "Fragment" ? (isFollowUp ? "Website changes" : "Website build") : fragmentTitle,
+          request: input.value,
+          operatorJobId: input.operatorJobId,
+          sandbox: await getSandbox(sandboxId),
+          generation,
+          isCancelled: () => isCancelled(input.projectId),
+        }).catch(async (error: Error) => {
+          await logActivity(input.projectId, "verify", "Could not save the website version", error.message);
+          return null;
+        });
+        return checkpoint?.id ?? null;
+      });
+    }
+    if (quickPassed && Object.keys(filesBeforeFullChecks).length > 0) {
+      const files = filesBeforeFullChecks;
       const baseText = unfinished
         ? `I ran out of turns (${AGENT_MAX_ITER}) before finishing, but what is built so far works - the preview shows it. ` +
           "Press Continue to carry on from here; nothing that was written is thrown away."

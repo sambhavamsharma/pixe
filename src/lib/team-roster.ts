@@ -27,6 +27,7 @@ export interface TeamMember {
 export interface TeamStage {
   /** Members of a stage run one after another or take turns; stages run in order. */
   members: TeamMember[];
+  phase?: string;
 }
 
 export interface TeamBranch {
@@ -45,6 +46,7 @@ export interface TeamRoster {
 const a = (id: string, label: string, job: string, modelRole: ModelRole, tools: string[] = []): TeamMember => ({ id, kind: "agent", label, job, modelRole, tools });
 const c = (id: string, label: string, job: string): TeamMember => ({ id, kind: "code", label, job });
 const stage = (...members: TeamMember[]): TeamStage => ({ members });
+const phase = (label: string, ...members: TeamMember[]): TeamStage => ({ phase: label, members });
 
 export const ROSTERS: Record<string, TeamRoster> = {
   website: {
@@ -54,19 +56,19 @@ export const ROSTERS: Record<string, TeamRoster> = {
         id: "build",
         label: "Build",
         stages: [
-          stage(a("taste-agent", "Taste", "Picks the design style before anything is built", "utility")),
-          stage(a("planning-agent", "Planner", "Turns the request into a plan and a checklist; may ask you one question", "reasoning", ["readFile", "askUser", "updateChecklist"])),
-          stage(a("scaffold-agent", "Scaffold", "Builds the shared header, footer and layout", "coding", ["createOrUpdateFiles", "readFile"])),
+          phase("Plan", a("taste-agent", "Design direction", "Defines the site’s visual direction", "utility")),
+          stage(a("planning-agent", "Planner", "Turns the request into a plan and checklist", "reasoning", ["readFile", "askUser", "updateChecklist"])),
+          phase("Build", a("scaffold-agent", "Scaffold", "Builds the shared header, footer and layout", "coding", ["createOrUpdateFiles", "readFile"])),
           stage(
-            a("code-agent", "Coder", "Writes the pages and keeps the checklist", "coding", ["createOrUpdateFiles", "readFile", "terminal", "verifyApp", "updateChecklist", "loadSkill"]),
-            a("qa-agent", "QA", "Gets the checks to pass, and nothing else", "coding", ["createOrUpdateFiles", "readFile", "terminal", "verifyApp"]),
+            a("code-agent", "Coder", "Implements pages and tracks the checklist", "coding", ["createOrUpdateFiles", "readFile", "terminal", "verifyApp", "updateChecklist", "loadSkill"]),
+            a("qa-agent", "QA", "Fixes issues found by the build checks", "coding", ["createOrUpdateFiles", "readFile", "terminal", "verifyApp"]),
           ),
-          stage(a("design-agent", "Designer", "Restyles the site so it does not look generic", "reasoning", ["createOrUpdateFiles", "readFile", "verifyApp", "critiqueDesign"])),
-          stage(c("quick-gate", "Quick checks", "Type check, every page loads, a real browser load of each")),
+          stage(a("design-agent", "Designer", "Refines the visual design and layout", "reasoning", ["createOrUpdateFiles", "readFile", "verifyApp", "critiqueDesign"])),
+          phase("Verify", c("quick-gate", "Quick checks", "Checks types and opens pages in a browser")),
           stage(a("visual-refinement-agent", "Visual fixer", "Fixes what the screenshot review found", "coding", ["createOrUpdateFiles", "readFile"])),
           stage(
             c("full-checks", "Full checks", "Production build, links, forms, accessibility, acceptance tests"),
-            a("repair-agent", "Repair", "Tries to fix what the full checks found; rolled back if it made things worse", "coding", ["createOrUpdateFiles", "readFile"]),
+            a("repair-agent", "Repair agent", "Attempts fixes for the full verification findings", "coding", ["createOrUpdateFiles", "readFile"]),
           ),
         ],
       },
@@ -79,10 +81,10 @@ export const ROSTERS: Record<string, TeamRoster> = {
         id: "change",
         label: "Change",
         stages: [
-          stage(a("explore-agent", "Explorer", "Reads the repository and reports what it found", "reasoning", ["listFiles", "searchRepo", "readFiles", "runCommand"])),
+          phase("Plan", a("explore-agent", "Explorer", "Reads the repository and records findings", "reasoning", ["listFiles", "searchRepo", "readFiles", "runCommand"])),
           stage(a("plan-agent", "Planner", "Plans the change and writes the checklist; may ask you one question", "reasoning", ["searchRepo", "readFiles", "askUser", "updateChecklist"])),
-          stage(a("edit-agent", "Editor", "Makes the change and gets the repository's own tests passing", "coding", ["editFile", "writeFile", "readFiles", "runCommand", "runChecks", "updateChecklist"])),
-          stage(a("integration-agent", "Integrator", "Checks the branch has no conflicts and merges cleanly", "reasoning", ["verifyIntegration", "editFile", "runCommand"])),
+          phase("Build", a("edit-agent", "Editor", "Edits the code and runs the repository’s checks", "coding", ["editFile", "writeFile", "readFiles", "runCommand", "runChecks", "updateChecklist"])),
+          phase("Verify", a("integration-agent", "Integrator", "Checks for merge conflicts and integration issues", "reasoning", ["verifyIntegration", "editFile", "runCommand"])),
           stage(c("integration-gate", "Merge check", "No conflict markers, nothing half-applied, merges into the base, tests still pass")),
         ],
       },

@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 
@@ -25,8 +25,8 @@ import prisma from "./db";
 const ROOT = process.env.PIXE_CHECKPOINT_DIR ?? path.join(process.cwd(), ".checkpoints");
 const BLOBS = path.join(ROOT, "blobs");
 
-/** Directories a project's source lives in. Binary assets are out of scope. */
-const SNAPSHOT_DIRS = ["app", "components", "lib", "hooks", "types", "prisma", "tests"];
+/** Directories tracked by source and repair snapshots. */
+const SNAPSHOT_DIRS = ["app", "components", "lib", "hooks", "types", "prisma", "tests", "content", "data", "src"];
 const ROOT_FILES = [
   "package.json",
   "tsconfig.json",
@@ -43,6 +43,10 @@ const TEXT_FILE = /\.(tsx?|jsx?|mjs|cjs|css|json|md|mdx|prisma|txt|svg|html|ya?m
 const EXCLUDED = /(^|\/)(node_modules|\.next|generated|migrations\/dev)(\/|$)|\.db(-journal)?$/;
 const MAX_FILE_BYTES = 1_000_000;
 const MAX_SNAPSHOT_BYTES = 25_000_000;
+const MAX_ASSET_BYTES = 12_000_000;
+const MAX_ASSETS_BYTES = 64_000_000;
+const VERSION_ASSET = /^public\/.*\.(?:png|jpe?g|avif|gif|webp|ico|bmp|woff2?|ttf|otf|eot|mp[34]|webm|ogg|wav|pdf)$/i;
+export const isVersionAsset = (file: string) => VERSION_ASSET.test(file);
 
 /** Files a restore must never delete: removing them under a dev server wedges it (T2). */
 const NEVER_DELETE = new Set(["app/layout.tsx", "app/page.tsx", "app/globals.css", "package.json", "tsconfig.json"]);
@@ -53,6 +57,9 @@ export interface SnapshotSandbox {
   files: {
     read(filePath: string): Promise<string>;
     write(filePath: string, content: string): Promise<unknown>;
+    readBinary?(filePath: string, limit: number): Promise<Uint8Array>;
+    writeBinary?(filePath: string, content: Uint8Array): Promise<unknown>;
+    checkPath?(filePath: string): Promise<void>;
   };
   commands: {
     run(command: string): Promise<{ stdout: string; stderr: string; exitCode: number }>;
@@ -122,6 +129,37 @@ export function manifestOf(files: Record<string, string>): Manifest {
   return Object.fromEntries(Object.entries(files).map(([p, c]) => [p, sha256(c)]));
 }
 
+export async function readVersionFiles(sandbox: SnapshotSandbox): Promise<{ files: Record<string, string>; assets: boolean }> {
+  const files = await readWorkspaceFiles(sandbox);
+  const result = await sandbox.commands.run("cd /home/user && if [ -d public ]; then find public -type f; fi").catch(() => null);
+  let bytes = 0;
+  let assets = result?.exitCode === 0;
+  for (const raw of result?.stdout.split("\n") ?? []) {
+    const file = safeProjectPath(raw.trim());
+    if (!file?.startsWith("public/") || (!isVersionAsset(file) && !/\.(svg|css|json|txt|webmanifest)$/i.test(file))) continue;
+    try {
+      if (isVersionAsset(file)) {
+        if (!sandbox.files.readBinary) { assets = false; continue; }
+        const snapshot = await sandbox.files.readBinary(file, MAX_ASSET_BYTES);
+        if (bytes + snapshot.byteLength > MAX_ASSETS_BYTES) { assets = false; continue; }
+        files[file] = Buffer.from(snapshot).toString("base64");
+        bytes += snapshot.byteLength;
+      } else {
+        const content = await sandbox.files.read(file);
+        const size = Buffer.byteLength(content, "utf8");
+        if (size > MAX_FILE_BYTES || bytes + size > MAX_ASSETS_BYTES) { assets = false; continue; }
+        files[file] = content;
+        bytes += size;
+      }
+    } catch { assets = false; }
+  }
+  for (const lock of ["package-lock.json", "pnpm-lock.yaml", "yarn.lock"]) {
+    const content = await sandbox.files.read(lock).catch(() => null);
+    if (content && Buffer.byteLength(content, "utf8") <= MAX_FILE_BYTES) files[lock] = content;
+  }
+  return { files, assets };
+}
+
 async function writeBlob(hash: string, content: string): Promise<void> {
   const file = path.join(BLOBS, hash.slice(0, 2), hash);
   try {
@@ -131,7 +169,7 @@ async function writeBlob(hash: string, content: string): Promise<void> {
     // Not stored yet.
   }
   await fs.mkdir(path.dirname(file), { recursive: true });
-  const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
+  const tmp = `${file}.${process.pid}.${randomUUID()}.tmp`;
   await fs.writeFile(tmp, content, "utf8");
   await fs.rename(tmp, file).catch(async (e) => {
     // Another writer stored the same content first.
@@ -155,6 +193,30 @@ export interface CheckpointInput {
   files: Record<string, string>;
   generation: number;
   runId?: string | null;
+  version?: VersionMetadata;
+}
+
+export interface VersionMetadata { assets: boolean; restoredFrom?: string; request?: string; operatorJobId?: string }
+
+export const WEBSITE_VERSION_KINDS = ["version", "known-good", "build"];
+
+/** Save the workspace at the generation the caller owns. */
+export async function saveWebsiteVersion(input: Omit<CheckpointInput, "files" | "version"> & {
+  sandbox: SnapshotSandbox;
+  request?: string;
+  restoredFrom?: string;
+  operatorJobId?: string;
+  isCancelled?: () => boolean;
+}) {
+  const isCurrent = async () => !input.isCancelled?.() && await currentGeneration(input.projectId) === input.generation;
+  if (!await isCurrent()) return null;
+  const { files, assets } = await readVersionFiles(input.sandbox);
+  if (!Object.keys(files).length || !await isCurrent()) return null;
+  return createCheckpoint({
+    ...input,
+    files,
+    version: { assets, restoredFrom: input.restoredFrom, request: input.request?.slice(0, 600), operatorJobId: input.operatorJobId },
+  });
 }
 
 export async function createCheckpoint(input: CheckpointInput) {
@@ -165,7 +227,7 @@ export async function createCheckpoint(input: CheckpointInput) {
       projectId: input.projectId,
       kind: input.kind,
       label: input.label.slice(0, 200),
-      manifest: JSON.stringify(manifest),
+      manifest: JSON.stringify(input.version ? { files: manifest, version: input.version } : manifest),
       fileCount: Object.keys(manifest).length,
       bytes: Object.values(input.files).reduce((n, c) => n + Buffer.byteLength(c, "utf8"), 0),
       generation: input.generation,
@@ -176,7 +238,8 @@ export async function createCheckpoint(input: CheckpointInput) {
 
 export function parseManifest(raw: string): Manifest {
   try {
-    const parsed = JSON.parse(raw) as unknown;
+    const decoded = JSON.parse(raw) as unknown;
+    const parsed = decoded && typeof decoded === "object" && "version" in decoded && "files" in decoded ? decoded.files : decoded;
     if (!parsed || typeof parsed !== "object") return {};
     const out: Manifest = {};
     for (const [p, h] of Object.entries(parsed as Record<string, unknown>)) {
@@ -186,6 +249,13 @@ export function parseManifest(raw: string): Manifest {
   } catch {
     return {};
   }
+}
+
+export function checkpointVersionMetadata(raw: string): VersionMetadata | null {
+  try {
+    const data = JSON.parse(raw)?.version as Partial<VersionMetadata> | undefined;
+    return typeof data?.assets === "boolean" ? data as VersionMetadata : null;
+  } catch { return null; }
 }
 
 /** A checkpoint's files, verified against their hashes. Scoped to the project it belongs to. */
@@ -317,13 +387,19 @@ export async function applyPlan(
     const p = safeProjectPath(w.path);
     if (!p) throw new Error(`Refusing to write ${w.path}`);
     const content = await readBlob(w.hash);
-    await sandbox.files.write(p, content);
+    if (isVersionAsset(p) && !sandbox.files.writeBinary) throw new Error(`The workspace cannot restore the asset ${p}.`);
+    await sandbox.files.checkPath?.(p);
     written[p] = content;
   }
+  const deletes = plan.deletes.map(safeProjectPath).filter((p): p is string => p !== null && !NEVER_DELETE.has(p));
+  for (const p of deletes) await sandbox.files.checkPath?.(p);
+  // Validate the complete set before writing any file.
+  for (const [p, content] of Object.entries(written)) {
+    if (isVersionAsset(p) && sandbox.files.writeBinary) await sandbox.files.writeBinary(p, Buffer.from(content, "base64"));
+    else await sandbox.files.write(p, content);
+  }
   const deleted: string[] = [];
-  for (const raw of plan.deletes) {
-    const p = safeProjectPath(raw);
-    if (!p || NEVER_DELETE.has(p)) continue;
+  for (const p of deletes) {
     // Quoted and already validated to a plain relative path.
     await sandbox.commands.run(`cd /home/user && rm -f -- '${p.replace(/'/g, "")}'`);
     deleted.push(p);
@@ -367,7 +443,7 @@ export async function syncLiveFilesAfterRestore(
   }
   for (const [p, c] of Object.entries(written)) {
     // app/ is reset on every run, so anything there must be in the record.
-    if (p in live || p.startsWith("app/") || p.startsWith("prisma/") || p === ".env.example") live[p] = c;
+    if (!isVersionAsset(p) && (p in live || p.startsWith("app/") || p.startsWith("prisma/") || p === ".env.example")) live[p] = c;
   }
   for (const p of deleted) delete live[p];
   await prisma.project.update({ where: { id: projectId }, data: { liveFiles: JSON.stringify(live) } });
